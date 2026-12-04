@@ -103,6 +103,7 @@ func _relayout() -> void:
 			"chips": [],
 			"up": Rect2(),
 			"down": Rect2(),
+			"warning": builder.stage_warning(stage),
 		}
 		var chip_y: float = y + (CARD_HEADER + CARD_PAD) * ui_scale
 		var chips: Array[Dictionary] = []
@@ -129,6 +130,12 @@ func _relayout() -> void:
 		y += height + CARD_GAP * ui_scale
 	_content_height = y
 	_clamp_scroll()
+
+
+## Rebuilds the cards after the assembly or the staging changed.
+func rebuild() -> void:
+	_relayout()
+	queue_redraw()
 
 
 func _clamp_scroll() -> void:
@@ -232,6 +239,9 @@ func _draw() -> void:
 		draw_style_box(_card_style, card_rect)
 
 		var stage: int = int(card["stage"])
+		# While dragging a decoupler, outline the cards that would refuse it.
+		if _drag_entry != null and not builder.staging_move_error(_drag_entry, stage).is_empty():
+			draw_rect(card_rect.grow(-1.0), DANGER, false, maxf(1.0, 2.0 * ui_scale))
 		var label: String = "STAGE %d" % (stage + 1)
 		var label_color: Color = ACCENT if stage == 0 else TEXT_MAIN
 		_text(
@@ -243,9 +253,15 @@ func _draw() -> void:
 		var delta_v: float = builder.stage_delta_v(stage)
 		var fuel: float = builder.stage_fuel_kg(stage)
 		var detail: String = "%s m/s" % _fmt_int(delta_v)
+		var detail_color: Color = TEXT_DIM
 		if fuel <= 0.0:
 			detail = "no propellant"
-		var detail_color: Color = TEXT_DIM if fuel > 0.0 else DANGER
+			detail_color = DANGER
+		# A staging problem matters more than the delta-v figure.
+		var warning: String = str(card.get("warning", ""))
+		if not warning.is_empty():
+			detail = warning
+			detail_color = AMBER if warning.begins_with("DECOUPLER") else DANGER
 		_text(
 			Vector2(12.0 * ui_scale, top + 42.0 * ui_scale),
 			detail,

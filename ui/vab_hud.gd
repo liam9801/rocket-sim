@@ -85,7 +85,7 @@ func refresh() -> void:
 	stage_list.builder = builder
 	queue_redraw()
 	part_list.queue_redraw()
-	stage_list.queue_redraw()
+	stage_list.rebuild()
 
 
 ## Shows a transient message above the bottom hint.

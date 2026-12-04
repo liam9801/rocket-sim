@@ -5,6 +5,8 @@ extends Node
 
 signal staged(from_stage: int, to_stage: int)
 signal stage_denied(reason: String)
+## Something about the stage hardware is wrong but the sequence still ran.
+signal stage_warning(message: String)
 
 @export var vessel: FlightController
 @export var debris_root: Node3D
@@ -24,8 +26,15 @@ func request_stage() -> bool:
 
 	var from_stage: int = vessel.active_stage
 	var stage: RocketStage = vessel.stages[from_stage]
-	if stage.decoupler != null:
-		stage.decoupler.fire()
+	# Fire every charge in the stage: a blueprint may carry more than one, and
+	# the parts below are released together anyway.
+	var charges: int = 0
+	for part in stage.parts:
+		if part is DecouplerPart:
+			(part as DecouplerPart).fire()
+			charges += 1
+	if charges == 0:
+		stage_warning.emit("STAGE %d HAS NO DECOUPLER - FORCED SEPARATION" % (from_stage + 1))
 
 	vessel.separate_stage(from_stage, debris_root)
 	vessel.activate_stage(from_stage + 1)

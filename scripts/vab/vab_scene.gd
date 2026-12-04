@@ -55,7 +55,11 @@ func _on_symmetry_changed(value: int) -> void:
 
 
 func _on_part_moved(entry: VABPartEntry, stage_index: int) -> void:
-	builder.move_entry_to_stage(entry, stage_index)
+	var error: String = builder.move_entry_to_stage(entry, stage_index)
+	if not error.is_empty():
+		hud.flash(error, true)
+		hud.refresh()
+		return
 	_rebuild()
 
 

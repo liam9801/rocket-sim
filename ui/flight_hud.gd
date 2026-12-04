@@ -77,6 +77,8 @@ func bind(flight_controller: FlightController, staging_controller: StagingContro
 			staging.staged.connect(_on_staged)
 		if not staging.stage_denied.is_connected(_on_stage_denied):
 			staging.stage_denied.connect(_on_stage_denied)
+		if not staging.stage_warning.is_connected(_on_stage_warning):
+			staging.stage_warning.connect(_on_stage_warning)
 
 
 func _on_staged(from_stage: int, to_stage: int) -> void:
@@ -86,6 +88,10 @@ func _on_staged(from_stage: int, to_stage: int) -> void:
 
 func _on_stage_denied(reason: String) -> void:
 	_flash(reason, DANGER)
+
+
+func _on_stage_warning(message: String) -> void:
+	_flash(message, AMBER)
 
 
 func _flash(message: String, color: Color) -> void:

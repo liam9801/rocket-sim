@@ -165,10 +165,79 @@ func entries_in_stage(stage_index: int) -> Array[VABPartEntry]:
 
 
 ## Moves one part into another stage (drag and drop in the staging list).
-func move_entry_to_stage(entry: VABPartEntry, stage_index: int) -> void:
+## Returns an empty string on success, otherwise the reason the drop was refused.
+##
+## A decoupler is the hardware that releases its stage, so dragging one takes the
+## stage boundary with it: the stages it spans are merged, because a stage with
+## no decoupler left in it could never separate. Dropping a second decoupler into
+## a stage is refused - only one charge can be the boundary.
+func move_entry_to_stage(entry: VABPartEntry, stage_index: int) -> String:
+	var error: String = staging_move_error(entry, stage_index)
+	if not error.is_empty() or entry.stage == stage_index:
+		return error
+	if entry.is_decoupler():
+		_merge_stages(entry.stage, stage_index)
+	else:
+		entry.stage = stage_index
+	return ""
+
+
+## Why a chip cannot be dropped on a stage, or "" when the drop is allowed.
+func staging_move_error(entry: VABPartEntry, stage_index: int) -> String:
 	if entry == null:
+		return "UNKNOWN PART"
+	if stage_index < 0 or stage_index >= stage_count():
+		return "NO SUCH STAGE"
+	if stage_index == entry.stage:
+		return ""
+	if entry.is_decoupler() and decouplers_in_stage(stage_index) > 0:
+		return "STAGE %d ALREADY HAS A DECOUPLER" % (stage_index + 1)
+	return ""
+
+
+## How many decouplers sit in one stage.
+func decouplers_in_stage(stage_index: int) -> int:
+	var count: int = 0
+	for entry in stack:
+		if entry.stage == stage_index and entry.is_decoupler():
+			count += 1
+	for entry in radials:
+		if entry.stage == stage_index and entry.is_decoupler():
+			count += 1
+	return count
+
+
+## The staging problem shown on one stage card, or "" when the stage is fine.
+func stage_warning(stage_index: int) -> String:
+	if stage_index < 0 or stage_index >= stage_count():
+		return ""
+	var decouplers: int = decouplers_in_stage(stage_index)
+	var last: int = stage_count() - 1
+	if decouplers > 1:
+		return "%d DECOUPLERS" % decouplers
+	if decouplers == 0 and stage_index < last:
+		return "NO DECOUPLER"
+	if decouplers > 0 and stage_index == last:
+		return "DECOUPLER NEVER FIRES"
+	return ""
+
+
+## Collapses the stages between `a` and `b` into one, renumbering the stages above.
+func _merge_stages(a: int, b: int) -> void:
+	var low: int = mini(a, b)
+	var high: int = maxi(a, b)
+	if low == high:
 		return
-	entry.stage = clampi(stage_index, 0, maxi(stage_count() - 1, 0))
+	for entry in stack:
+		if entry.stage >= low and entry.stage <= high:
+			entry.stage = low
+		elif entry.stage > high:
+			entry.stage -= high - low
+	for entry in radials:
+		if entry.stage >= low and entry.stage <= high:
+			entry.stage = low
+		elif entry.stage > high:
+			entry.stage -= high - low
 
 
 ## Swaps the contents of two stages, i.e. changes their firing order.
