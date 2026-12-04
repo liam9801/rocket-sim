@@ -25,6 +25,8 @@ func _ready() -> void:
 	hud.part_moved.connect(_on_part_moved)
 	hud.stage_swapped.connect(_on_stage_swapped)
 	hud.launch_requested.connect(_on_launch_requested)
+	hud.blueprint_load_requested.connect(_on_blueprint_load_requested)
+	hud.view_mode_changed.connect(_on_view_mode_changed)
 	builder.load_stock()
 	_rebuild()
 
@@ -69,6 +71,23 @@ func _on_stage_swapped(stage_index: int, direction: int) -> void:
 		return
 	builder.swap_stages(stage_index, other)
 	_rebuild()
+
+
+func _on_blueprint_load_requested(blueprint_name: String) -> void:
+	var error: String = builder.load_preset(blueprint_name)
+	if not error.is_empty():
+		hud.flash(error, true)
+		return
+	_rebuild()
+	hud.flash("%s LOADED - %d PARTS" % [blueprint_name, builder.total_parts()])
+
+
+## Switches the assembly camera between the orbiting 3D view and the 2D side
+## elevation. The framing is refreshed so the stack stays fully in view.
+func _on_view_mode_changed(is_2d: bool) -> void:
+	camera_rig.set_2d(is_2d)
+	camera_rig.frame(builder.stack_height_m(), builder.max_radius_m())
+	hud.refresh()
 
 
 # --- Launch handoff ---------------------------------------------------------

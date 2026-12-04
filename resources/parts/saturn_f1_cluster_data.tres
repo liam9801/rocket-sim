@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="PartData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/parts/part_data.gd" id="1_part_data"]
+
+[resource]
+script = ExtResource("1_part_data")
+part_name = "F-1 Engine Cluster (5x)"
+part_type = 1
+stage_index = 0
+dry_mass_kg = 42000.0
+fuel_mass_kg = 0.0
+max_thrust_kn = 33850.0
+isp_sea_level = 263.0
+isp_vacuum = 304.0
+drag_coefficient = 0.34
+max_gimbal_deg = 5.0
+engine_count = 5
+radius_m = 5.05
+height_m = 5.6
+body_color = Color(0.74, 0.75, 0.78, 1)
+accent_color = Color(0.13, 0.14, 0.16, 1)

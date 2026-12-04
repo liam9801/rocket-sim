@@ -15,6 +15,8 @@ const ACCENT := Color(0.38, 0.83, 1.0, 1.0)
 const AMBER := Color(1.0, 0.72, 0.30, 1.0)
 const DANGER := Color(1.0, 0.38, 0.36, 1.0)
 const GOOD := Color(0.45, 0.94, 0.62, 1.0)
+## Fraction of the joystick travel that is ignored, so a resting thumb is neutral.
+const JOY_DEADZONE := 0.12
 
 var vessel: FlightController
 var staging: StagingController
@@ -645,7 +647,7 @@ func _draw_banner() -> void:
 
 
 func _draw_footer() -> void:
-	var hint: String = "W/S pitch  A/D yaw  SHIFT/CTRL throttle  SPACE stage  1-5 warp  M map  G gear  P pause"
+	var hint: String = "W/S pitch  A/D yaw  SHIFT/CTRL throttle  SPACE stage  1-5 warp  M map  G gear  drag: camera  C: recentre  P pause"
 	var hint_size: int = int(round(11.0 * _scale))
 	var hint_width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_size).x
 	if hint_width > size.x - 40.0 * _scale:
@@ -772,40 +774,50 @@ func _handle_pointer(index: int, position: Vector2, pressed: bool) -> void:
 		if _map_button.has_point(position):
 			_finger_roles[index] = &"map"
 			_toggle_map()
+			get_viewport().set_input_as_handled()
 			return
 		for i in _warp_rects.size():
 			if _warp_rects[i].has_point(position):
 				_finger_roles[index] = &"warp"
 				if vessel != null:
 					vessel.set_time_warp(TimeWarp.STEPS[i])
+				get_viewport().set_input_as_handled()
 				return
 		if _gear_rect.has_point(position):
 			_finger_roles[index] = &"gear"
 			if vessel != null and not vessel.destroyed:
 				vessel.toggle_gear()
+			get_viewport().set_input_as_handled()
 			return
 		if _pause_button.has_point(position):
 			_finger_roles[index] = &"pause"
 			_set_paused(true)
+			get_viewport().set_input_as_handled()
 			return
 		if _joy_hit.has_point(position) and _joy_touch == -99:
 			_joy_touch = index
 			_finger_roles[index] = &"joystick"
 			_update_joystick(position)
+			get_viewport().set_input_as_handled()
 		elif _throttle_hit.has_point(position) and _throttle_touch == -99:
 			_throttle_touch = index
 			_finger_roles[index] = &"throttle"
 			_update_throttle(position)
+			get_viewport().set_input_as_handled()
 		elif _stage_rect.has_point(position):
 			_finger_roles[index] = &"stage"
 			_press_stage()
+			get_viewport().set_input_as_handled()
 		elif _lock_rect.grow(12.0 * _scale).has_point(position):
 			_finger_roles[index] = &"safety"
 			if staging != null:
 				staging.toggle_safety()
+			get_viewport().set_input_as_handled()
 	else:
 		var role: StringName = _finger_roles.get(index, &"")
 		_finger_roles.erase(index)
+		if not role.is_empty():
+			get_viewport().set_input_as_handled()
 		if role == &"joystick" and _joy_touch == index:
 			_joy_touch = -99
 			_joy_vector = Vector2.ZERO
@@ -820,16 +832,22 @@ func _handle_pointer_move(index: int, position: Vector2) -> void:
 	var role: StringName = _finger_roles.get(index, &"")
 	if role == &"joystick":
 		_update_joystick(position)
+		get_viewport().set_input_as_handled()
 	elif role == &"throttle":
 		_update_throttle(position)
+		get_viewport().set_input_as_handled()
 
 
+## Stick position, with a deadzone so a resting thumb cannot drift the vehicle.
 func _update_joystick(position: Vector2) -> void:
 	var offset: Vector2 = position - _joy_center
 	var normalized: Vector2 = offset / maxf(_joy_radius, 1.0)
-	if normalized.length() > 1.0:
-		normalized = normalized.normalized()
-	_joy_vector = normalized
+	var magnitude: float = normalized.length()
+	if magnitude <= JOY_DEADZONE:
+		_joy_vector = Vector2.ZERO
+		return
+	var scaled: float = minf((magnitude - JOY_DEADZONE) / (1.0 - JOY_DEADZONE), 1.0)
+	_joy_vector = normalized.normalized() * scaled
 
 
 func _update_throttle(position: Vector2) -> void:

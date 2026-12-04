@@ -87,11 +87,13 @@ var roll_command: float = 0.0
 var gimbal_pitch: float = 0.0
 var gimbal_yaw: float = 0.0
 
-## Multiplier that makes the physical gimbal torque flyable on a touch screen.
-var attitude_authority: float = 7.0
-## Reaction-control authority, in rad/s^2.
-var rcs_authority: float = 0.12
-var max_angular_rate: float = 0.5
+## Turn rates the stick commands, in rad/s. Roughly 17 deg/s of pitch and yaw
+## turns the stack briskly without snapping it out of the camera's view.
+var pitch_rate_limit: float = 0.30
+var yaw_rate_limit: float = 0.30
+var roll_rate_limit: float = 0.90
+## How quickly the vehicle reaches the commanded rate, in 1/s.
+var attitude_response: float = 9.0
 
 var mission_time: float = 0.0
 ## Thrust produced by the last physics step, in newtons.
@@ -336,7 +338,15 @@ func _gimbal_basis() -> Basis:
 	return Basis(Vector3.RIGHT, -gimbal_pitch) * Basis(Vector3.BACK, gimbal_yaw)
 
 
-func _integrate_attitude(delta: float, pressure_ratio: float, mass: float) -> void:
+## Turns stick input into a body rate. This is a fly-by-wire controller: the
+## stick asks for a turn rate and the vehicle holds exactly that rate, so the
+## same input flies the same way on a full first stage, a coasting upper stage
+## or an empty tank. Releasing the stick stops the rotation instead of leaving
+## the stack tumbling, which is what made the old torque model so hard to fly.
+##
+## The gimbal deflection still drives the thrust vector, so the exhaust visibly
+## swings and the vehicle picks up a small sideways push while turning.
+func _integrate_attitude(delta: float, _pressure_ratio: float, _mass: float) -> void:
 	var stage: RocketStage = get_active_stage()
 	var max_gimbal: float = deg_to_rad(6.0)
 	if stage != null and not stage.engines.is_empty() and stage.engines[0].data != null:
@@ -346,26 +356,15 @@ func _integrate_attitude(delta: float, pressure_ratio: float, mass: float) -> vo
 	gimbal_pitch = move_toward(gimbal_pitch, target_pitch, delta * max_gimbal * 4.0)
 	gimbal_yaw = move_toward(gimbal_yaw, target_yaw, delta * max_gimbal * 4.0)
 
-	var inertia: Vector3 = _inertia_estimate(mass)
-	var torque: Vector3 = Vector3.ZERO
-	if thrust_n > 1.0:
-		# Gimbal force acting at the engine pivot below the centre of mass.
-		var lever: Vector3 = get_exhaust_local() - get_center_of_mass_local()
-		var force: Vector3 = _gimbal_basis() * (Vector3.UP * thrust_n)
-		torque += lever.cross(force) * attitude_authority
-	# Reaction control thrusters keep the vehicle steerable while coasting.
-	var rcs: Vector3 = Vector3(
-		clampf(pitch_command, -1.0, 1.0),
-		clampf(roll_command, -1.0, 1.0),
-		-clampf(yaw_command, -1.0, 1.0)
+	var target_rate := Vector3(
+		clampf(pitch_command, -1.0, 1.0) * pitch_rate_limit,
+		clampf(roll_command, -1.0, 1.0) * roll_rate_limit,
+		-clampf(yaw_command, -1.0, 1.0) * yaw_rate_limit
 	)
-	torque += rcs * inertia * rcs_authority
-
-	var damping: float = 0.45 + pressure_ratio * 2.2
-	angular_velocity += (torque / inertia) * delta
-	angular_velocity *= clampf(1.0 - damping * delta, 0.0, 1.0)
-	if angular_velocity.length() > max_angular_rate:
-		angular_velocity = angular_velocity.normalized() * max_angular_rate
+	# Exact exponential approach: direct enough to feel responsive, smooth enough
+	# that a tap of the joystick does not spin the vehicle.
+	var blend: float = 1.0 - exp(-attitude_response * delta)
+	angular_velocity = angular_velocity.lerp(target_rate, blend)
 	_rotate_attitude(angular_velocity, delta)
 
 
@@ -403,17 +402,6 @@ func _update_engine_visuals(pressure_ratio: float) -> void:
 		)
 		for engine in stage.engines:
 			engine.set_engine_state(burning, throttle if burning else 0.0, pressure_ratio)
-
-
-## Approximate body inertia (roll, pitch/yaw axes) for a slim cylinder.
-func _inertia_estimate(mass: float) -> Vector3:
-	var length: float = get_stack_height()
-	var radius: float = 1.83
-	if not parts.is_empty() and parts[0].data != null:
-		radius = parts[0].data.radius_m
-	var roll: float = 0.5 * mass * radius * radius
-	var pitch: float = mass * (3.0 * radius * radius + length * length) / 12.0
-	return Vector3(maxf(pitch, 1000.0), maxf(roll, 500.0), maxf(pitch, 1000.0))
 
 
 # --- Time warp --------------------------------------------------------------

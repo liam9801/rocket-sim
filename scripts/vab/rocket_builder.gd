@@ -49,6 +49,30 @@ func load_stock() -> void:
 			add_part(entry)
 
 
+## Replaces the assembly with a ready-made vehicle (see RocketBlueprints).
+## Returns an empty string on success, otherwise the reason nothing was loaded.
+func load_preset(preset_name: String) -> String:
+	var layout: Array[String] = RocketBlueprints.stack_for(preset_name)
+	if layout.is_empty():
+		return "UNKNOWN BLUEPRINT"
+	clear()
+	var placed: int = 0
+	for scene_name in layout:
+		var entry: VABCatalogEntry = PartCatalog.find_by_scene(scene_name)
+		if entry == null:
+			continue
+		# Presets are complete stacks, so parts go on in the listed order and the
+		# decouplers decide the stages afterwards.
+		var item := VABPartEntry.new(entry)
+		stack.append(item)
+		_history.append(item)
+		placed += 1
+	if placed == 0:
+		return "BLUEPRINT PARTS ARE MISSING"
+	auto_assign_stages()
+	return ""
+
+
 ## Adds a part. Returns an empty string on success, otherwise the reason.
 func add_part(entry: VABCatalogEntry) -> String:
 	if entry == null:

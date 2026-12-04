@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="PartData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/parts/part_data.gd" id="1_part_data"]
+
+[resource]
+script = ExtResource("1_part_data")
+part_name = "Apollo Command + Service Module"
+part_type = 3
+stage_index = 3
+dry_mass_kg = 11900.0
+fuel_mass_kg = 0.0
+max_thrust_kn = 0.0
+isp_sea_level = 0.0
+isp_vacuum = 0.0
+drag_coefficient = 0.42
+max_gimbal_deg = 0.0
+engine_count = 1
+radius_m = 1.95
+height_m = 11.0
+body_color = Color(0.93, 0.94, 0.96, 1)
+accent_color = Color(0.16, 0.17, 0.2, 1)

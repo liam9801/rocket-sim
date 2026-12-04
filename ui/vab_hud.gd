@@ -13,6 +13,10 @@ signal symmetry_changed(value: int)
 signal part_moved(entry: VABPartEntry, stage_index: int)
 signal stage_swapped(stage_index: int, direction: int)
 signal launch_requested
+## Load a ready-made vehicle from RocketBlueprints.
+signal blueprint_load_requested(blueprint_name: String)
+## Switch the assembly camera between the 3D orbit and the 2D elevation.
+signal view_mode_changed(is_2d: bool)
 
 const PANEL_BG := Color(0.035, 0.055, 0.085, 0.88)
 const PANEL_EDGE := Color(0.42, 0.76, 1.0, 0.26)
@@ -45,6 +49,8 @@ var _right_panel: Rect2
 var _launch_rect: Rect2
 var _undo_rect: Rect2
 var _clear_rect: Rect2
+var _load_rect: Rect2
+var _view_rect: Rect2
 var _readout_rects: Array[Rect2] = []
 var _symmetry_rects: Array[Rect2] = []
 
@@ -142,21 +148,29 @@ func _layout() -> void:
 	stage_list.position = _right_panel.position + Vector2(10.0 * _scale, 44.0 * _scale)
 	stage_list.size = Vector2(_right_panel.size.x - 20.0 * _scale, _right_panel.size.y - 54.0 * _scale)
 
-	_launch_rect = Rect2(Vector2(size.x - 188.0 * _scale, 17.0 * _scale), Vector2(168.0, 54.0) * _scale)
+	_launch_rect = Rect2(Vector2(size.x - 172.0 * _scale, 15.0 * _scale), Vector2(156.0, 58.0) * _scale)
 	_clear_rect = Rect2(
-		Vector2(_launch_rect.position.x - 92.0 * _scale, 17.0 * _scale),
-		Vector2(84.0, 54.0) * _scale
+		Vector2(_launch_rect.position.x - 82.0 * _scale, 15.0 * _scale),
+		Vector2(74.0, 58.0) * _scale
 	)
 	_undo_rect = Rect2(
-		Vector2(_clear_rect.position.x - 92.0 * _scale, 17.0 * _scale),
-		Vector2(84.0, 54.0) * _scale
+		Vector2(_clear_rect.position.x - 82.0 * _scale, 15.0 * _scale),
+		Vector2(74.0, 58.0) * _scale
+	)
+	_load_rect = Rect2(
+		Vector2(_undo_rect.position.x - 156.0 * _scale, 15.0 * _scale),
+		Vector2(148.0, 58.0) * _scale
+	)
+	_view_rect = Rect2(
+		Vector2(_load_rect.position.x - 70.0 * _scale, 15.0 * _scale),
+		Vector2(62.0, 58.0) * _scale
 	)
 
 	_readout_rects.clear()
-	var tile := Vector2(140.0, 58.0) * _scale
+	var tile := Vector2(112.0, 58.0) * _scale
 	for i in 3:
 		_readout_rects.append(Rect2(
-			Vector2(430.0 * _scale + float(i) * (tile.x + 8.0 * _scale), 15.0 * _scale),
+			Vector2(356.0 * _scale + float(i) * (tile.x + 6.0 * _scale), 15.0 * _scale),
 			tile
 		))
 
@@ -213,6 +227,12 @@ func _build_styles() -> void:
 
 func _input(event: InputEvent) -> void:
 	_layout()
+	if event is InputEventKey:
+		var key_event := event as InputEventKey
+		if key_event.pressed and not key_event.echo and key_event.physical_keycode == KEY_TAB:
+			view_mode_changed.emit(camera_rig == null or not camera_rig.is_2d)
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		_handle_press(touch.index, touch.position, touch.pressed)
@@ -245,6 +265,12 @@ func _handle_press(index: int, position: Vector2, pressed: bool) -> void:
 			return
 		if _clear_rect.has_point(position):
 			clear_requested.emit()
+			return
+		if _load_rect.has_point(position):
+			blueprint_load_requested.emit(RocketBlueprints.SATURN_V)
+			return
+		if _view_rect.has_point(position):
+			view_mode_changed.emit(camera_rig == null or not camera_rig.is_2d)
 			return
 		for i in _symmetry_rects.size():
 			if _symmetry_rects[i].has_point(position):
@@ -355,6 +381,13 @@ func _draw_top_bar() -> void:
 	_draw_readout(1, "TWR (SEA LEVEL)", "%.2f" % twr, _twr_color(twr))
 	_draw_readout(2, "TOTAL dV", _fmt_delta_v(delta_v), ACCENT)
 
+	# Blueprint load and the 2D / 3D camera switch.
+	draw_style_box(_button_style, _load_rect)
+	_centered(_load_rect, "LOAD %s" % RocketBlueprints.SATURN_V, int(round(13.0 * _scale)), ACCENT)
+	var is_2d: bool = camera_rig != null and camera_rig.is_2d
+	draw_style_box(_toggle_active_style if is_2d else _button_style, _view_rect)
+	_centered(_view_rect, "2D" if is_2d else "3D", int(round(18.0 * _scale)), TEXT_MAIN)
+
 	# Launch and edit buttons.
 	draw_style_box(_launch_style, _launch_rect)
 	_centered(_launch_rect, "LAUNCH", int(round(20.0 * _scale)), Color(0.86, 1.0, 0.92, 1.0))
@@ -449,7 +482,7 @@ func _draw_toast() -> void:
 
 
 func _draw_hint() -> void:
-	var hint: String = "1 finger: orbit   2 fingers: pan / pinch    tap a part to add it"
+	var hint: String = "1 finger: orbit   2 fingers: pan / pinch   tap a part to add it   TAB: 2D / 3D"
 	var font_size: int = int(round(11.0 * _scale))
 	var width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left_edge: float = _left_panel.end.x + 12.0 * _scale

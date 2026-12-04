@@ -27,6 +27,12 @@ const FAR_PLANE_MAX := 1.0e13
 
 var system := CelestialSystem.new()
 
+# Camera input: one finger (or the mouse) orbits around the vehicle, two fingers
+# pinch to zoom. The vehicle stays centred the whole time.
+var _camera_touches: Dictionary = {}
+var _pinch_distance: float = 0.0
+var _mouse_orbiting: bool = false
+
 
 func _ready() -> void:
 	system.setup()
@@ -67,6 +73,7 @@ func _ready() -> void:
 	floating_origin.update_origin()
 
 	chase_camera.target = vessel
+	chase_camera.reset_view()
 	sky_controller.setup(vessel, world_environment, sun)
 	hud.map_view = map_view
 	hud.bind(vessel, staging)
@@ -83,6 +90,59 @@ func _process(_delta: float) -> void:
 	terrain.visible = terrain_visible
 	pad.visible = terrain_visible
 	_update_camera_far(terrain_visible)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if chase_camera == null or (map_view != null and map_view.is_open()):
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			_camera_touches[touch.index] = touch.position
+		else:
+			_camera_touches.erase(touch.index)
+			if _camera_touches.size() < 2:
+				_pinch_distance = 0.0
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if not _camera_touches.has(drag.index):
+			return
+		_camera_touches[drag.index] = drag.position
+		if _camera_touches.size() >= 2:
+			_pinch_to_zoom()
+		else:
+			chase_camera.orbit(drag.relative)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.button_index == MOUSE_BUTTON_WHEEL_UP and mouse.pressed:
+			chase_camera.zoom_by(0.9)
+		elif mouse.button_index == MOUSE_BUTTON_WHEEL_DOWN and mouse.pressed:
+			chase_camera.zoom_by(1.1)
+		elif mouse.button_index == MOUSE_BUTTON_LEFT:
+			_mouse_orbiting = mouse.pressed
+	elif event is InputEventMouseMotion and _mouse_orbiting:
+		var motion := event as InputEventMouseMotion
+		chase_camera.orbit(motion.relative)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and key.physical_keycode == KEY_C:
+			chase_camera.reset_view()
+
+
+## Spreads or closes the two camera touches into a zoom step.
+func _pinch_to_zoom() -> void:
+	var points: Array[Vector2] = []
+	for key in _camera_touches:
+		points.append(_camera_touches[key] as Vector2)
+	if points.size() < 2:
+		return
+	var spacing: float = points[0].distance_to(points[1])
+	if _pinch_distance > 1.0 and spacing > 1.0:
+		chase_camera.zoom_by(clampf(_pinch_distance / spacing, 0.8, 1.25))
+	_pinch_distance = spacing
 
 
 ## Keeps the far plane just large enough to hold every rendered body, which is
