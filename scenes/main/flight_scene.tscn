@@ -1,0 +1,126 @@
+[gd_scene load_steps=22 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/flight_scene.gd" id="1_scene"]
+[ext_resource type="Resource" path="res://resources/planets/earth.tres" id="2_planet"]
+[ext_resource type="Script" path="res://scripts/core/flight_controller.gd" id="3_vessel"]
+[ext_resource type="Script" path="res://scripts/core/floating_origin.gd" id="4_floating_origin"]
+[ext_resource type="Script" path="res://scripts/core/staging_controller.gd" id="5_staging"]
+[ext_resource type="Script" path="res://scripts/core/chase_camera.gd" id="6_camera"]
+[ext_resource type="Script" path="res://scripts/environment/local_terrain.gd" id="7_terrain"]
+[ext_resource type="Script" path="res://scripts/environment/launchpad.gd" id="8_pad"]
+[ext_resource type="Script" path="res://scripts/environment/sky_controller.gd" id="9_sky"]
+[ext_resource type="PackedScene" path="res://ui/flight_hud.tscn" id="10_hud"]
+[ext_resource type="Shader" path="res://shaders/sky_atmosphere.gdshader" id="11_sky_shader"]
+[ext_resource type="Shader" path="res://shaders/earth_surface.gdshader" id="12_earth_shader"]
+[ext_resource type="Shader" path="res://shaders/atmosphere_shell.gdshader" id="13_atmosphere_shader"]
+
+[sub_resource type="ShaderMaterial" id="SkyMaterial"]
+shader = ExtResource("11_sky_shader")
+shader_parameter/zenith_color = Color(0.1, 0.3, 0.66, 1)
+shader_parameter/horizon_color = Color(0.62, 0.78, 0.95, 1)
+shader_parameter/ground_color = Color(0.24, 0.27, 0.3, 1)
+shader_parameter/space_color = Color(0.008, 0.01, 0.02, 1)
+shader_parameter/sun_color = Color(1, 0.96, 0.86, 1)
+shader_parameter/sun_direction = Vector3(0.35, 0.55, 0.75)
+shader_parameter/atmosphere_amount = 1.0
+shader_parameter/star_brightness = 0.0
+shader_parameter/sun_disc_size = 0.9992
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.42, 0.52, 0.66, 1)
+ambient_light_energy = 0.5
+tonemap_mode = 2
+
+[sub_resource type="SphereMesh" id="EarthMesh"]
+radius = 6371000.0
+height = 12742000.0
+radial_segments = 128
+rings = 96
+
+[sub_resource type="ShaderMaterial" id="EarthMaterial"]
+shader = ExtResource("12_earth_shader")
+shader_parameter/ocean_color = Color(0.045, 0.16, 0.36, 1)
+shader_parameter/shallow_color = Color(0.09, 0.32, 0.52, 1)
+shader_parameter/land_color = Color(0.2, 0.29, 0.15, 1)
+shader_parameter/desert_color = Color(0.52, 0.45, 0.27, 1)
+shader_parameter/ice_color = Color(0.85, 0.9, 0.95, 1)
+
+[sub_resource type="SphereMesh" id="AtmosphereMesh"]
+radius = 6441000.0
+height = 12882000.0
+radial_segments = 96
+rings = 64
+
+[sub_resource type="ShaderMaterial" id="AtmosphereMaterial"]
+shader = ExtResource("13_atmosphere_shader")
+shader_parameter/atmosphere_color = Color(0.32, 0.56, 1, 1)
+shader_parameter/intensity = 1.1
+
+[node name="FlightScene" type="Node3D"]
+script = ExtResource("1_scene")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-42, -128, 0)
+light_color = Color(1, 0.96, 0.9, 1)
+light_energy = 1.5
+shadow_enabled = true
+directional_shadow_max_distance = 500.0
+
+[node name="WorldRoot" type="Node3D" parent="."]
+
+[node name="Earth" type="MeshInstance3D" parent="WorldRoot"]
+cast_shadow = 0
+mesh = SubResource("EarthMesh")
+material_override = SubResource("EarthMaterial")
+
+[node name="AtmosphereShell" type="MeshInstance3D" parent="WorldRoot"]
+cast_shadow = 0
+mesh = SubResource("AtmosphereMesh")
+material_override = SubResource("AtmosphereMaterial")
+
+[node name="SurfaceAnchor" type="Node3D" parent="."]
+
+[node name="Terrain" type="MeshInstance3D" parent="SurfaceAnchor"]
+script = ExtResource("7_terrain")
+extent_m = 400000.0
+segments = 160
+
+[node name="LaunchPad" type="Node3D" parent="SurfaceAnchor"]
+script = ExtResource("8_pad")
+pad_radius_m = 34.0
+pad_height_m = 2.0
+tower_height_m = 64.0
+
+[node name="DebrisRoot" type="Node3D" parent="SurfaceAnchor"]
+
+[node name="FloatingOrigin" type="Node" parent="."]
+script = ExtResource("4_floating_origin")
+
+[node name="Vessel" type="Node3D" parent="."]
+script = ExtResource("3_vessel")
+planet = ExtResource("2_planet")
+
+[node name="StagingController" type="Node" parent="."]
+script = ExtResource("5_staging")
+safety_locked = true
+
+[node name="ChaseCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16, -58)
+near = 0.5
+far = 20000000.0
+fov = 62.0
+script = ExtResource("6_camera")
+
+[node name="SkyController" type="Node" parent="."]
+script = ExtResource("9_sky")
+
+[node name="FlightHUD" parent="." instance=ExtResource("10_hud")]

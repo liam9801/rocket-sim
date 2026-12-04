@@ -1,0 +1,733 @@
+class_name FlightHUD
+extends Control
+## iPad / desktop flight HUD, drawn entirely in code so it scales to any screen
+## and handles multi-touch reliably.
+##
+## Layout: telemetry top-left, vehicle status top-right, pitch/yaw joystick
+## bottom-left, vertical throttle + STAGE button bottom-right.
+
+const PANEL_BG := Color(0.035, 0.055, 0.085, 0.82)
+const PANEL_BG_SOFT := Color(0.05, 0.075, 0.11, 0.66)
+const PANEL_EDGE := Color(0.42, 0.76, 1.0, 0.30)
+const TEXT_MAIN := Color(0.94, 0.97, 1.0, 1.0)
+const TEXT_DIM := Color(0.60, 0.71, 0.82, 1.0)
+const ACCENT := Color(0.38, 0.83, 1.0, 1.0)
+const AMBER := Color(1.0, 0.72, 0.30, 1.0)
+const DANGER := Color(1.0, 0.38, 0.36, 1.0)
+const GOOD := Color(0.45, 0.94, 0.62, 1.0)
+
+var vessel: FlightController
+var staging: StagingController
+
+var _font: Font
+var _scale: float = 1.0
+var _style_scale: float = -1.0
+
+var _panel_style: StyleBoxFlat
+var _panel_soft_style: StyleBoxFlat
+var _button_style: StyleBoxFlat
+var _button_locked_style: StyleBoxFlat
+var _restart_style: StyleBoxFlat
+var _track_style: StyleBoxFlat
+var _fill_style: StyleBoxFlat
+
+# Layout (recomputed on resize).
+var _telemetry_rect: Rect2
+var _status_rect: Rect2
+var _lock_rect: Rect2
+var _stage_rect: Rect2
+var _pause_button: Rect2
+var _resume_button: Rect2
+var _restart_button: Rect2
+var _throttle_rect: Rect2
+var _throttle_hit: Rect2
+var _joy_center: Vector2 = Vector2.ZERO
+var _joy_radius: float = 100.0
+var _joy_hit: Rect2
+
+# Touch state.
+var _finger_roles: Dictionary = {}
+var _joy_touch: int = -99
+var _throttle_touch: int = -99
+var _joy_vector: Vector2 = Vector2.ZERO
+var _throttle: float = 0.0
+var _flash_timer: float = 0.0
+var _flash_text: String = ""
+var _flash_color: Color = ACCENT
+var _paused: bool = false
+
+
+func _ready() -> void:
+	_font = ThemeDB.fallback_font
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	focus_mode = Control.FOCUS_NONE
+	# The HUD keeps drawing and reading input while the tree is paused.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process_input(true)
+	_build_styles()
+	_layout()
+
+
+## Connects the HUD to the vehicle and its staging controller.
+func bind(flight_controller: FlightController, staging_controller: StagingController) -> void:
+	vessel = flight_controller
+	staging = staging_controller
+	if staging != null:
+		if not staging.staged.is_connected(_on_staged):
+			staging.staged.connect(_on_staged)
+		if not staging.stage_denied.is_connected(_on_stage_denied):
+			staging.stage_denied.connect(_on_stage_denied)
+
+
+func _on_staged(from_stage: int, to_stage: int) -> void:
+	_flash("STAGE SEPARATION - STAGE %d IGNITION" % (to_stage + 1), ACCENT)
+	_flash_timer = 2.2
+
+
+func _on_stage_denied(reason: String) -> void:
+	_flash(reason, DANGER)
+
+
+func _flash(message: String, color: Color) -> void:
+	_flash_text = message
+	_flash_color = color
+	_flash_timer = 1.6
+
+
+func _process(delta: float) -> void:
+	if _flash_timer > 0.0:
+		_flash_timer = maxf(_flash_timer - delta, 0.0)
+	if vessel == null:
+		queue_redraw()
+		return
+	if not _paused:
+		# Push joystick input into the vehicle.
+		vessel.touch_pitch = -_joy_vector.y
+		vessel.touch_yaw = _joy_vector.x
+		if _throttle_touch == -99:
+			# Follow keyboard throttle changes when no finger is on the slider.
+			_throttle = vessel.throttle_command
+		else:
+			vessel.throttle_command = _throttle
+	queue_redraw()
+
+
+# --- Layout ----------------------------------------------------------------
+
+func _layout() -> void:
+	if size.x < 100.0 or size.y < 100.0:
+		return
+	_scale = clampf(minf(size.x / 1280.0, size.y / 800.0), 0.55, 2.2)
+	if absf(_scale - _style_scale) > 0.001:
+		_build_styles()
+
+	var margin: float = 22.0 * _scale
+	# Extra bottom inset keeps the touch controls clear of the iOS home indicator.
+	var bottom_margin: float = 46.0 * _scale
+
+	_telemetry_rect = Rect2(
+		Vector2(margin, margin),
+		Vector2(336.0 * _scale, 252.0 * _scale)
+	)
+	_status_rect = Rect2(
+		Vector2(size.x - margin - 336.0 * _scale, margin),
+		Vector2(336.0 * _scale, 150.0 * _scale)
+	)
+
+	_joy_radius = 112.0 * _scale
+	_joy_center = Vector2(margin + _joy_radius, size.y - bottom_margin - _joy_radius)
+	var joy_grab: float = _joy_radius + 34.0 * _scale
+	_joy_hit = Rect2(
+		_joy_center - Vector2(joy_grab, joy_grab),
+		Vector2(joy_grab * 2.0, joy_grab * 2.0)
+	)
+
+	var throttle_size := Vector2(92.0 * _scale, 272.0 * _scale)
+	_throttle_rect = Rect2(
+		Vector2(size.x - margin - throttle_size.x, size.y - bottom_margin - throttle_size.y),
+		throttle_size
+	)
+
+	var stage_size := Vector2(212.0 * _scale, 86.0 * _scale)
+	_stage_rect = Rect2(
+		Vector2(_throttle_rect.position.x - stage_size.x - 16.0 * _scale, size.y - bottom_margin - stage_size.y),
+		stage_size
+	)
+
+	# Grab zone is wider than the slider, but must stop short of the STAGE
+	# button or a tap on its right edge would move the throttle instead.
+	_throttle_hit = _throttle_rect.grow(28.0 * _scale)
+	_throttle_hit.position.x = maxf(_throttle_hit.position.x, _stage_rect.end.x + 2.0 * _scale)
+
+	_lock_rect = Rect2(
+		Vector2(_status_rect.position.x + 18.0 * _scale, _status_rect.position.y + 104.0 * _scale),
+		Vector2(176.0 * _scale, 34.0 * _scale)
+	)
+
+	_pause_button = Rect2(
+		Vector2(size.x * 0.5 - 26.0 * _scale, margin),
+		Vector2(52.0 * _scale, 52.0 * _scale)
+	)
+
+	var overlay_origin: Vector2 = (size - Vector2(440.0, 292.0) * _scale) * 0.5
+	_resume_button = Rect2(overlay_origin + Vector2(40.0, 138.0) * _scale, Vector2(360.0, 56.0) * _scale)
+	_restart_button = Rect2(overlay_origin + Vector2(40.0, 210.0) * _scale, Vector2(360.0, 56.0) * _scale)
+
+
+func _build_styles() -> void:
+	_style_scale = _scale
+	var radius: int = int(round(14.0 * _scale))
+
+	_panel_style = StyleBoxFlat.new()
+	_panel_style.bg_color = PANEL_BG
+	_panel_style.border_color = PANEL_EDGE
+	_panel_style.set_border_width_all(1)
+	_panel_style.set_corner_radius_all(radius)
+
+	_panel_soft_style = StyleBoxFlat.new()
+	_panel_soft_style.bg_color = PANEL_BG_SOFT
+	_panel_soft_style.border_color = Color(0.42, 0.76, 1.0, 0.14)
+	_panel_soft_style.set_border_width_all(1)
+	_panel_soft_style.set_corner_radius_all(radius)
+
+	_button_style = StyleBoxFlat.new()
+	_button_style.bg_color = Color(0.10, 0.24, 0.36, 0.92)
+	_button_style.border_color = ACCENT
+	_button_style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
+	_button_style.set_corner_radius_all(radius)
+
+	_button_locked_style = StyleBoxFlat.new()
+	_button_locked_style.bg_color = Color(0.16, 0.16, 0.18, 0.9)
+	_button_locked_style.border_color = Color(0.45, 0.47, 0.5, 0.9)
+	_button_locked_style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
+	_button_locked_style.set_corner_radius_all(radius)
+
+	_restart_style = StyleBoxFlat.new()
+	_restart_style.bg_color = Color(0.20, 0.14, 0.06, 0.95)
+	_restart_style.border_color = AMBER
+	_restart_style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
+	_restart_style.set_corner_radius_all(radius)
+
+	_track_style = StyleBoxFlat.new()
+	_track_style.bg_color = Color(0.06, 0.08, 0.12, 0.9)
+	_track_style.border_color = PANEL_EDGE
+	_track_style.set_border_width_all(1)
+	_track_style.set_corner_radius_all(int(round(18.0 * _scale)))
+
+	_fill_style = StyleBoxFlat.new()
+	_fill_style.bg_color = Color(0.24, 0.62, 0.86, 0.55)
+	_fill_style.set_corner_radius_all(int(round(16.0 * _scale)))
+
+
+# --- Drawing ---------------------------------------------------------------
+
+func _draw() -> void:
+	_layout()
+	_draw_telemetry()
+	_draw_status()
+	_draw_pause_button()
+	_draw_joystick()
+	_draw_throttle()
+	_draw_stage_button()
+	_draw_banner()
+	_draw_footer()
+	if _paused:
+		_draw_pause_overlay()
+
+
+func _draw_telemetry() -> void:
+	draw_style_box(_panel_style, _telemetry_rect)
+	var pad: float = 18.0 * _scale
+	var left: float = _telemetry_rect.position.x + pad
+	var right: float = _telemetry_rect.end.x - pad
+	var y: float = _telemetry_rect.position.y + pad + 14.0 * _scale
+
+	_text(Vector2(left, y), "FLIGHT TELEMETRY", int(round(13.0 * _scale)), ACCENT)
+	y += 26.0 * _scale
+
+	if vessel == null:
+		_text(Vector2(left, y), "NO VEHICLE", int(round(16.0 * _scale)), TEXT_DIM)
+		return
+
+	var altitude: float = vessel.get_altitude_m()
+	var orbit: Dictionary = vessel.get_orbit_elements()
+	var row: float = 27.0 * _scale
+	var label_size: int = int(round(13.0 * _scale))
+	var value_size: int = int(round(19.0 * _scale))
+
+	_row(left, right, y, "ALTITUDE", _fmt_distance(altitude), TEXT_MAIN, label_size, value_size)
+	y += row
+	_row(left, right, y, "SURFACE SPEED", _fmt_speed(vessel.get_surface_speed()), TEXT_MAIN, label_size, value_size)
+	y += row
+	_row(left, right, y, "ORBITAL SPEED", _fmt_speed(vessel.get_orbital_speed()), TEXT_DIM, label_size, value_size)
+	y += row
+	var twr: float = vessel.get_twr()
+	var twr_color: Color = GOOD if twr >= 1.0 else AMBER
+	_row(left, right, y, "TWR", "%.2f" % twr, twr_color, label_size, value_size)
+	y += row
+	var fuel: float = vessel.get_fuel_fraction()
+	var fuel_color: Color = TEXT_MAIN
+	if fuel < 0.25:
+		fuel_color = AMBER
+	if fuel < 0.08:
+		fuel_color = DANGER
+	_row(left, right, y, "PROPELLANT", "%d%%" % int(round(fuel * 100.0)), fuel_color, label_size, value_size)
+	y += row
+	_row(left, right, y, "APOAPSIS", _fmt_apsis(float(orbit["apoapsis_m"])), TEXT_DIM, label_size, int(round(16.0 * _scale)))
+	y += row * 0.85
+	_row(left, right, y, "PERIAPSIS", _fmt_apsis(float(orbit["periapsis_m"])), TEXT_DIM, label_size, int(round(16.0 * _scale)))
+
+
+func _draw_status() -> void:
+	draw_style_box(_panel_style, _status_rect)
+	var pad: float = 18.0 * _scale
+	var left: float = _status_rect.position.x + pad
+	var right: float = _status_rect.end.x - pad
+	var top: float = _status_rect.position.y + pad + 12.0 * _scale
+
+	var clock_seconds: float = vessel.mission_time if vessel != null else 0.0
+	_text(Vector2(left, top), "VEHICLE STATUS", int(round(13.0 * _scale)), ACCENT)
+	_text_right(right, top, "T+ %s" % _fmt_clock(clock_seconds), int(round(13.0 * _scale)), TEXT_DIM)
+
+	# Stage pips.
+	var pip_y: float = _status_rect.position.y + 46.0 * _scale
+	if vessel != null:
+		var pip_width: float = (right - left) / float(maxi(vessel.stages.size(), 1))
+		for i in vessel.stages.size():
+			var pip_rect := Rect2(
+				Vector2(left + pip_width * float(i), pip_y),
+				Vector2(pip_width - 8.0 * _scale, 34.0 * _scale)
+			)
+			var stage_color: Color = Color(0.16, 0.22, 0.30, 0.9)
+			var border: Color = Color(0.4, 0.5, 0.6, 0.35)
+			var text_color: Color = TEXT_DIM
+			if i == vessel.active_stage:
+				stage_color = Color(0.12, 0.36, 0.52, 0.95)
+				border = ACCENT
+				text_color = TEXT_MAIN
+			elif i < vessel.active_stage:
+				stage_color = Color(0.10, 0.14, 0.18, 0.8)
+				border = Color(0.35, 0.4, 0.45, 0.25)
+				text_color = Color(0.40, 0.46, 0.52, 1.0)
+			var style := StyleBoxFlat.new()
+			style.bg_color = stage_color
+			style.border_color = border
+			style.set_border_width_all(1)
+			style.set_corner_radius_all(int(round(8.0 * _scale)))
+			draw_style_box(style, pip_rect)
+			var label: String = "S%d" % (i + 1)
+			if i < vessel.active_stage:
+				label = "S%d X" % (i + 1)
+			var text_size: int = int(round(13.0 * _scale))
+			var text_width: float = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, text_size).x
+			_text(
+				Vector2(pip_rect.position.x + pip_rect.size.x * 0.5 - text_width * 0.5, pip_rect.position.y + 22.0 * _scale),
+				label, text_size, text_color
+			)
+
+	# Safety toggle.
+	var locked: bool = staging == null or staging.safety_locked
+	var label_size: int = int(round(13.0 * _scale))
+	_text(
+		Vector2(_lock_rect.position.x, _lock_rect.position.y + 22.0 * _scale),
+		"SAFETY LOCK", label_size,
+		AMBER if locked else GOOD
+	)
+	var switch_rect := Rect2(
+		Vector2(_lock_rect.end.x - 58.0 * _scale, _lock_rect.position.y + 3.0 * _scale),
+		Vector2(58.0 * _scale, 26.0 * _scale)
+	)
+	var switch_style := StyleBoxFlat.new()
+	switch_style.bg_color = Color(0.34, 0.26, 0.10, 0.95) if locked else Color(0.10, 0.32, 0.20, 0.95)
+	switch_style.border_color = AMBER if locked else GOOD
+	switch_style.set_border_width_all(1)
+	switch_style.set_corner_radius_all(int(round(13.0 * _scale)))
+	draw_style_box(switch_style, switch_rect)
+	var knob_radius: float = 9.0 * _scale
+	var knob_x: float = switch_rect.position.x + (14.0 * _scale if locked else switch_rect.size.x - 14.0 * _scale)
+	draw_circle(Vector2(knob_x, switch_rect.position.y + switch_rect.size.y * 0.5), knob_radius, TEXT_MAIN)
+
+
+func _draw_joystick() -> void:
+	draw_circle(_joy_center, _joy_radius, Color(0.04, 0.07, 0.10, 0.55))
+	draw_arc(_joy_center, _joy_radius, 0.0, TAU, 64, Color(0.42, 0.76, 1.0, 0.35), 2.0, true)
+	draw_arc(_joy_center, _joy_radius * 0.55, 0.0, TAU, 48, Color(0.42, 0.76, 1.0, 0.18), 1.5, true)
+	draw_line(_joy_center - Vector2(_joy_radius * 0.75, 0.0), _joy_center + Vector2(_joy_radius * 0.75, 0.0), Color(1, 1, 1, 0.10), 1.0)
+	draw_line(_joy_center - Vector2(0.0, _joy_radius * 0.75), _joy_center + Vector2(0.0, _joy_radius * 0.75), Color(1, 1, 1, 0.10), 1.0)
+
+	var knob := _joy_center + _joy_vector * _joy_radius * 0.72
+	draw_circle(knob, 34.0 * _scale, Color(0.16, 0.34, 0.48, 0.95))
+	draw_arc(knob, 34.0 * _scale, 0.0, TAU, 48, ACCENT, 2.0, true)
+	_text(
+		_joy_center - Vector2(0.0, _joy_radius + 14.0 * _scale),
+		"PITCH / YAW",
+		int(round(11.0 * _scale)),
+		TEXT_DIM
+	)
+
+
+func _draw_throttle() -> void:
+	draw_style_box(_track_style, _throttle_rect)
+	var value: float = _throttle
+	var inner := _throttle_rect.grow(-6.0 * _scale)
+	var fill_height: float = inner.size.y * clampf(value, 0.0, 1.0)
+	if fill_height > 1.0:
+		var fill_rect := Rect2(
+			Vector2(inner.position.x, inner.end.y - fill_height),
+			Vector2(inner.size.x, fill_height)
+		)
+		draw_style_box(_fill_style, fill_rect)
+
+	# Tick marks at 25% intervals.
+	for i in 5:
+		var t: float = float(i) / 4.0
+		var y: float = inner.end.y - inner.size.y * t
+		var tick_width: float = 14.0 * _scale if i % 2 == 0 else 8.0 * _scale
+		draw_line(
+			Vector2(inner.position.x + 6.0 * _scale, y),
+			Vector2(inner.position.x + 6.0 * _scale + tick_width, y),
+			Color(1, 1, 1, 0.28),
+			1.0
+		)
+
+	# Thumb.
+	var thumb_y: float = inner.end.y - inner.size.y * clampf(value, 0.0, 1.0)
+	var thumb_rect := Rect2(
+		Vector2(_throttle_rect.position.x + 4.0 * _scale, thumb_y - 7.0 * _scale),
+		Vector2(_throttle_rect.size.x - 8.0 * _scale, 14.0 * _scale)
+	)
+	var thumb_style := StyleBoxFlat.new()
+	thumb_style.bg_color = Color(0.70, 0.90, 1.0, 0.95)
+	thumb_style.set_corner_radius_all(int(round(6.0 * _scale)))
+	draw_style_box(thumb_style, thumb_rect)
+
+	_text(
+		Vector2(_throttle_rect.position.x, _throttle_rect.position.y - 46.0 * _scale),
+		"THROTTLE",
+		int(round(12.0 * _scale)),
+		ACCENT
+	)
+	var percent: String = "%d%%" % int(round(value * 100.0))
+	var percent_size: int = int(round(22.0 * _scale))
+	var percent_width: float = _font.get_string_size(percent, HORIZONTAL_ALIGNMENT_LEFT, -1, percent_size).x
+	_text(
+		Vector2(_throttle_rect.position.x + _throttle_rect.size.x * 0.5 - percent_width * 0.5, _throttle_rect.position.y - 14.0 * _scale),
+		percent,
+		percent_size,
+		TEXT_MAIN
+	)
+
+
+func _draw_stage_button() -> void:
+	var locked: bool = staging == null or staging.safety_locked
+	var style: StyleBoxFlat = _button_locked_style if locked else _button_style
+	draw_style_box(style, _stage_rect)
+
+	var center_y: float = _stage_rect.position.y + _stage_rect.size.y * 0.5
+	var title_size: int = int(round(24.0 * _scale))
+	var subtitle_size: int = int(round(11.0 * _scale))
+	var title: String = "STAGE"
+	var subtitle: String = "SAFETY LOCKED"
+	var title_color: Color = Color(0.62, 0.65, 0.68, 1.0) if locked else TEXT_MAIN
+	var subtitle_color: Color = AMBER if locked else GOOD
+	if vessel != null and vessel.active_stage + 1 >= vessel.stages.size():
+		subtitle = "FINAL STAGE"
+		subtitle_color = TEXT_DIM
+
+	var title_width: float = _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	_text(
+		Vector2(_stage_rect.position.x + _stage_rect.size.x * 0.5 - title_width * 0.5, center_y - 4.0 * _scale),
+		title, title_size, title_color
+	)
+	var subtitle_width: float = _font.get_string_size(subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, subtitle_size).x
+	_text(
+		Vector2(_stage_rect.position.x + _stage_rect.size.x * 0.5 - subtitle_width * 0.5, center_y + 20.0 * _scale),
+		subtitle, subtitle_size, subtitle_color
+	)
+
+
+func _draw_banner() -> void:
+	if _flash_timer <= 0.0 or _flash_text.is_empty():
+		return
+	var banner_size: int = int(round(16.0 * _scale))
+	var text_width: float = _font.get_string_size(_flash_text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size).x
+	var banner_rect := Rect2(
+		Vector2(size.x * 0.5 - text_width * 0.5 - 22.0 * _scale, _status_rect.position.y + _status_rect.size.y + 16.0 * _scale),
+		Vector2(text_width + 44.0 * _scale, 40.0 * _scale)
+	)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.05, 0.08, 0.88)
+	style.border_color = Color(_flash_color.r, _flash_color.g, _flash_color.b, 0.7)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(int(round(10.0 * _scale)))
+	draw_style_box(style, banner_rect)
+	_text(
+		Vector2(banner_rect.position.x + 22.0 * _scale, banner_rect.position.y + 26.0 * _scale),
+		_flash_text, banner_size, _flash_color
+	)
+
+
+func _draw_footer() -> void:
+	var hint: String = "W/S pitch  A/D yaw  Q/E roll  SHIFT/CTRL throttle  SPACE stage  T safety  X cut  P pause"
+	var hint_size: int = int(round(11.0 * _scale))
+	var hint_width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_size).x
+	if hint_width > size.x - 40.0 * _scale:
+		return
+	_text(
+		Vector2(size.x * 0.5 - hint_width * 0.5, size.y - 30.0 * _scale),
+		hint, hint_size, Color(0.55, 0.65, 0.75, 0.55)
+	)
+
+
+# --- Text helpers ----------------------------------------------------------
+
+func _text(position: Vector2, message: String, font_size: int, color: Color) -> void:
+	draw_string(_font, position, message, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color)
+
+
+func _text_right(right_x: float, baseline_y: float, message: String, font_size: int, color: Color) -> void:
+	var text_width: float = _font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	draw_string(_font, Vector2(right_x - text_width, baseline_y), message, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, color)
+
+
+func _row(
+	left: float,
+	right: float,
+	baseline_y: float,
+	label: String,
+	value: String,
+	value_color: Color,
+	label_size: int,
+	value_size: int
+) -> void:
+	_text(Vector2(left, baseline_y), label, label_size, TEXT_DIM)
+	_text_right(right, baseline_y, value, value_size, value_color)
+
+
+func _fmt_distance(meters: float) -> String:
+	if absf(meters) < 1000.0:
+		return "%d m" % int(round(meters))
+	if absf(meters) < 100000.0:
+		return "%.2f km" % (meters / 1000.0)
+	if absf(meters) < 10000000.0:
+		return "%.0f km" % (meters / 1000.0)
+	return "%.2f Mm" % (meters / 1000000.0)
+
+
+func _fmt_speed(mps: float) -> String:
+	if absf(mps) < 1000.0:
+		return "%d m/s" % int(round(mps))
+	return "%.2f km/s" % (mps / 1000.0)
+
+
+func _fmt_apsis(meters: float) -> String:
+	if meters < 0.0:
+		return "---"
+	return _fmt_distance(meters)
+
+
+func _fmt_clock(seconds: float) -> String:
+	var total: int = int(floor(seconds))
+	var minutes: int = int(total / 60.0)
+	var secs: int = total % 60
+	return "%02d:%02d" % [minutes, secs]
+
+
+# --- Touch / mouse input ---------------------------------------------------
+
+func _input(event: InputEvent) -> void:
+	_layout()
+	if event is InputEventKey:
+		var key_event := event as InputEventKey
+		if key_event.pressed and not key_event.echo:
+			var key: int = key_event.physical_keycode
+			if key == KEY_ESCAPE or key == KEY_P:
+				_set_paused(not _paused)
+				get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if _paused:
+			if touch.pressed:
+				_handle_paused_press(touch.position)
+			return
+		_handle_pointer(touch.index, touch.position, touch.pressed)
+	elif event is InputEventScreenDrag:
+		if _paused:
+			return
+		var drag := event as InputEventScreenDrag
+		_handle_pointer_move(drag.index, drag.position)
+	elif event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.button_index == MOUSE_BUTTON_LEFT:
+			if _paused:
+				if mouse.pressed:
+					_handle_paused_press(mouse.position)
+				return
+			_handle_pointer(-1, mouse.position, mouse.pressed)
+	elif event is InputEventMouseMotion:
+		if _paused:
+			return
+		var motion := event as InputEventMouseMotion
+		if (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_handle_pointer_move(-1, motion.position)
+
+
+func _handle_pointer(index: int, position: Vector2, pressed: bool) -> void:
+	if pressed:
+		if _pause_button.has_point(position):
+			_finger_roles[index] = &"pause"
+			_set_paused(true)
+			return
+		if _joy_hit.has_point(position) and _joy_touch == -99:
+			_joy_touch = index
+			_finger_roles[index] = &"joystick"
+			_update_joystick(position)
+		elif _throttle_hit.has_point(position) and _throttle_touch == -99:
+			_throttle_touch = index
+			_finger_roles[index] = &"throttle"
+			_update_throttle(position)
+		elif _stage_rect.has_point(position):
+			_finger_roles[index] = &"stage"
+			_press_stage()
+		elif _lock_rect.grow(12.0 * _scale).has_point(position):
+			_finger_roles[index] = &"safety"
+			if staging != null:
+				staging.toggle_safety()
+	else:
+		var role: StringName = _finger_roles.get(index, &"")
+		_finger_roles.erase(index)
+		if role == &"joystick" and _joy_touch == index:
+			_joy_touch = -99
+			_joy_vector = Vector2.ZERO
+			if vessel != null:
+				vessel.touch_pitch = 0.0
+				vessel.touch_yaw = 0.0
+		elif role == &"throttle" and _throttle_touch == index:
+			_throttle_touch = -99
+
+
+func _handle_pointer_move(index: int, position: Vector2) -> void:
+	var role: StringName = _finger_roles.get(index, &"")
+	if role == &"joystick":
+		_update_joystick(position)
+	elif role == &"throttle":
+		_update_throttle(position)
+
+
+func _update_joystick(position: Vector2) -> void:
+	var offset: Vector2 = position - _joy_center
+	var normalized: Vector2 = offset / maxf(_joy_radius, 1.0)
+	if normalized.length() > 1.0:
+		normalized = normalized.normalized()
+	_joy_vector = normalized
+
+
+func _update_throttle(position: Vector2) -> void:
+	var t: float = 1.0 - (position.y - _throttle_rect.position.y) / maxf(_throttle_rect.size.y, 1.0)
+	_throttle = clampf(t, 0.0, 1.0)
+	if vessel != null:
+		vessel.throttle_command = _throttle
+
+
+func _press_stage() -> void:
+	if staging == null:
+		_flash("NO STAGING SYSTEM", DANGER)
+		return
+	staging.request_stage()
+	if staging.safety_locked:
+		_flash("SAFETY LOCK ENGAGED - TAP SAFETY", AMBER)
+
+
+# --- Pause / restart -------------------------------------------------------
+
+func _draw_pause_button() -> void:
+	draw_style_box(_panel_soft_style, _pause_button)
+	var center: Vector2 = _pause_button.get_center()
+	var bar_width: float = 6.0 * _scale
+	var bar_height: float = 20.0 * _scale
+	var bar_top: float = center.y - bar_height * 0.5
+	draw_rect(Rect2(Vector2(center.x - bar_width * 1.5, bar_top), Vector2(bar_width, bar_height)), TEXT_MAIN)
+	draw_rect(Rect2(Vector2(center.x + bar_width * 0.5, bar_top), Vector2(bar_width, bar_height)), TEXT_MAIN)
+
+
+func _draw_pause_overlay() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.01, 0.02, 0.04, 0.74))
+
+	var panel := Rect2(
+		(size - Vector2(440.0, 292.0) * _scale) * 0.5,
+		Vector2(440.0, 292.0) * _scale
+	)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.07, 0.11, 0.97)
+	style.border_color = PANEL_EDGE
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(int(round(18.0 * _scale)))
+	draw_style_box(style, panel)
+
+	var title := "PAUSED"
+	var title_size := int(round(38.0 * _scale))
+	var title_width: float = _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	_text(
+		Vector2(panel.position.x + panel.size.x * 0.5 - title_width * 0.5, panel.position.y + 66.0 * _scale),
+		title, title_size, TEXT_MAIN
+	)
+
+	var subtitle := "Flight frozen"
+	var subtitle_size := int(round(13.0 * _scale))
+	var subtitle_width: float = _font.get_string_size(subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, subtitle_size).x
+	_text(
+		Vector2(panel.position.x + panel.size.x * 0.5 - subtitle_width * 0.5, panel.position.y + 94.0 * _scale),
+		subtitle, subtitle_size, TEXT_DIM
+	)
+
+	_draw_action_button(_resume_button, "RESUME", _button_style, TEXT_MAIN)
+	_draw_action_button(_restart_button, "RESTART FLIGHT", _restart_style, AMBER)
+
+	var hint := "P / ESC"
+	var hint_size := int(round(11.0 * _scale))
+	var hint_width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_size).x
+	_text(
+		Vector2(panel.position.x + panel.size.x * 0.5 - hint_width * 0.5, panel.end.y - 20.0 * _scale),
+		hint, hint_size, Color(0.55, 0.65, 0.75, 0.7)
+	)
+
+
+func _draw_action_button(rect: Rect2, label: String, style: StyleBoxFlat, color: Color) -> void:
+	draw_style_box(style, rect)
+	var font_size := int(round(18.0 * _scale))
+	var text_width: float = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	_text(
+		Vector2(rect.position.x + rect.size.x * 0.5 - text_width * 0.5, rect.position.y + rect.size.y * 0.5 + font_size * 0.35),
+		label, font_size, color
+	)
+
+
+func _handle_paused_press(position: Vector2) -> void:
+	if _resume_button.has_point(position):
+		_set_paused(false)
+	elif _restart_button.has_point(position):
+		_restart_flight()
+
+
+func _set_paused(value: bool) -> void:
+	_paused = value
+	_joy_vector = Vector2.ZERO
+	_joy_touch = -99
+	_throttle_touch = -99
+	_finger_roles.clear()
+	if vessel != null:
+		vessel.touch_pitch = 0.0
+		vessel.touch_yaw = 0.0
+	get_tree().paused = value
+	queue_redraw()
+
+
+## Reloads the flight scene: fresh vehicle on the pad, no app restart needed.
+func _restart_flight() -> void:
+	_paused = false
+	get_tree().paused = false
+	var error: Error = get_tree().reload_current_scene()
+	if error != OK:
+		push_error("FlightHUD: could not reload the flight scene (error %d)." % error)

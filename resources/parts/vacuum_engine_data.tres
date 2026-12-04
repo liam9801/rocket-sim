@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="PartData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/parts/part_data.gd" id="1_part_data"]
+
+[resource]
+script = ExtResource("1_part_data")
+part_name = "Merlin Vacuum Engine"
+part_type = 1
+stage_index = 1
+dry_mass_kg = 500.0
+fuel_mass_kg = 0.0
+max_thrust_kn = 981.0
+isp_sea_level = 348.0
+isp_vacuum = 348.0
+drag_coefficient = 0.32
+max_gimbal_deg = 5.0
+engine_count = 1
+radius_m = 1.83
+height_m = 5.0
+body_color = Color(0.7, 0.71, 0.74, 1)
+accent_color = Color(0.1, 0.11, 0.13, 1)
