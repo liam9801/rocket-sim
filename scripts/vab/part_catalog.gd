@@ -8,8 +8,9 @@ const TANKS := "FUEL TANKS"
 const ENGINES := "ENGINES"
 const DECOUPLERS := "DECOUPLERS"
 const AERODYNAMICS := "AERODYNAMICS"
+const LANDING := "LANDING LEGS"
 
-const GROUP_ORDER: Array[String] = [PODS, TANKS, ENGINES, DECOUPLERS, AERODYNAMICS]
+const GROUP_ORDER: Array[String] = [PODS, TANKS, ENGINES, DECOUPLERS, AERODYNAMICS, LANDING]
 
 const PART_FOLDER := "res://scenes/parts/"
 const DATA_FOLDER := "res://resources/parts/"
@@ -57,6 +58,7 @@ static func _build() -> void:
 	_add(DECOUPLERS, "interstage_decoupler", "Pyrotechnic interstage that releases the stage below.")
 	_add(AERODYNAMICS, "fairing", "Payload fairing cone that caps the stack.")
 	_add(AERODYNAMICS, "radial_fin", "Swept fin for aerodynamic stability. Mounts radially.")
+	_add(LANDING, "landing_leg", "Deployable leg. Survives a 6 m/s touchdown on airless ground.")
 
 
 static func _add(group: String, scene_name: String, blurb: String) -> void:

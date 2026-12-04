@@ -11,6 +11,7 @@ enum PartType {
 	DECOUPLER,
 	COMMAND_POD,
 	AERODYNAMIC,
+	LANDING_LEG,
 }
 
 @export_group("Identity")

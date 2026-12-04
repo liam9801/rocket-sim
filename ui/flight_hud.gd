@@ -56,6 +56,12 @@ var _flash_text: String = ""
 var _flash_color: Color = ACCENT
 var _paused: bool = false
 
+## Orbital map overlay, owned by the flight scene.
+var map_view: MapView
+var _map_button: Rect2
+var _gear_rect: Rect2
+var _warp_rects: Array[Rect2] = []
+
 
 func _ready() -> void:
 	_font = ThemeDB.fallback_font
@@ -72,6 +78,18 @@ func _ready() -> void:
 func bind(flight_controller: FlightController, staging_controller: StagingController) -> void:
 	vessel = flight_controller
 	staging = staging_controller
+	if vessel != null:
+		vessel.warp_changed.connect(_on_warp_changed)
+		vessel.warp_refused.connect(_on_warp_refused)
+		vessel.warp_dropped.connect(_on_warp_dropped)
+		vessel.soi_changed.connect(_on_soi_changed)
+		vessel.touchdown.connect(_on_landed)
+		vessel.crashed.connect(_on_crashed)
+		vessel.gear_changed.connect(_on_gear_changed)
+	if map_view != null:
+		map_view.bind(vessel)
+		if not map_view.close_requested.is_connected(_on_map_closed):
+			map_view.close_requested.connect(_on_map_closed)
 	if staging != null:
 		if not staging.staged.is_connected(_on_staged):
 			staging.staged.connect(_on_staged)
@@ -92,6 +110,56 @@ func _on_stage_denied(reason: String) -> void:
 
 func _on_stage_warning(message: String) -> void:
 	_flash(message, AMBER)
+
+
+func _on_warp_changed(value: int) -> void:
+	if value > 1:
+		_flash("TIME WARP %s" % TimeWarp.label(value), ACCENT)
+
+
+func _on_warp_refused(reason: String) -> void:
+	_flash(reason, DANGER)
+
+
+func _on_warp_dropped(reason: String) -> void:
+	_flash(reason, AMBER)
+
+
+func _on_soi_changed(body_name: String) -> void:
+	_flash("SPHERE OF INFLUENCE: %s" % body_name.to_upper(), ACCENT)
+
+
+func _on_landed(body_name: String, impact_speed_mps: float) -> void:
+	_flash("TOUCHDOWN ON %s - %.1f M/S" % [body_name.to_upper(), impact_speed_mps], GOOD)
+	_flash_timer = 6.0
+
+
+func _on_crashed(body_name: String, impact_speed_mps: float) -> void:
+	_flash("LOSS OF VEHICLE ON %s - %.1f M/S" % [body_name.to_upper(), impact_speed_mps], DANGER)
+	_flash_timer = 6.0
+
+
+func _on_gear_changed(deployed: bool) -> void:
+	_flash("LANDING GEAR %s" % ("DEPLOYED" if deployed else "STOWED"), GOOD if deployed else TEXT_DIM)
+
+
+func _on_map_closed() -> void:
+	queue_redraw()
+
+
+## Opens or closes the orbital map, releasing the flight controls while it is up.
+func _toggle_map() -> void:
+	if map_view == null:
+		_flash("MAP VIEW UNAVAILABLE", DANGER)
+		return
+	map_view.toggle_open()
+	_joy_vector = Vector2.ZERO
+	_joy_touch = -99
+	_finger_roles.clear()
+	if vessel != null:
+		vessel.touch_pitch = 0.0
+		vessel.touch_yaw = 0.0
+	queue_redraw()
 
 
 func _flash(message: String, color: Color) -> void:
@@ -179,6 +247,32 @@ func _layout() -> void:
 	_resume_button = Rect2(overlay_origin + Vector2(40.0, 138.0) * _scale, Vector2(360.0, 56.0) * _scale)
 	_restart_button = Rect2(overlay_origin + Vector2(40.0, 210.0) * _scale, Vector2(360.0, 56.0) * _scale)
 
+	_map_button = Rect2(
+		Vector2(_pause_button.end.x + 12.0 * _scale, _pause_button.position.y),
+		Vector2(104.0 * _scale, 52.0 * _scale)
+	)
+
+	# Landing gear sits directly above the STAGE button, inside thumb reach.
+	_gear_rect = Rect2(
+		Vector2(_stage_rect.position.x, _stage_rect.position.y - 52.0 * _scale),
+		Vector2(_stage_rect.size.x, 44.0 * _scale)
+	)
+
+	# Time warp ladder along the bottom centre, clear of the joystick and STAGE.
+	var chip_width: float = 96.0 * _scale
+	var chip_height: float = 50.0 * _scale
+	var chip_gap: float = 10.0 * _scale
+	var step_count: int = TimeWarp.STEPS.size()
+	var row_width: float = chip_width * float(step_count) + chip_gap * float(step_count - 1)
+	var row_start: float = size.x * 0.5 - row_width * 0.5
+	var row_y: float = size.y - bottom_margin - chip_height - 8.0 * _scale
+	_warp_rects.clear()
+	for i in step_count:
+		_warp_rects.append(Rect2(
+			Vector2(row_start + float(i) * (chip_width + chip_gap), row_y),
+			Vector2(chip_width, chip_height)
+		))
+
 
 func _build_styles() -> void:
 	_style_scale = _scale
@@ -235,6 +329,9 @@ func _draw() -> void:
 	_draw_joystick()
 	_draw_throttle()
 	_draw_stage_button()
+	_draw_gear_button()
+	_draw_warp_bar()
+	_draw_map_button()
 	_draw_banner()
 	_draw_footer()
 	if _paused:
@@ -248,7 +345,10 @@ func _draw_telemetry() -> void:
 	var right: float = _telemetry_rect.end.x - pad
 	var y: float = _telemetry_rect.position.y + pad + 14.0 * _scale
 
-	_text(Vector2(left, y), "FLIGHT TELEMETRY", int(round(13.0 * _scale)), ACCENT)
+	var header: String = "FLIGHT TELEMETRY"
+	if vessel != null:
+		header = "TELEMETRY  %s" % vessel.get_body_name().to_upper()
+	_text(Vector2(left, y), header, int(round(13.0 * _scale)), ACCENT)
 	y += 26.0 * _scale
 
 	if vessel == null:
@@ -452,6 +552,77 @@ func _draw_stage_button() -> void:
 	)
 
 
+func _draw_gear_button() -> void:
+	var deployed: bool = vessel != null and vessel.gear_deployed
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.10, 0.30, 0.22, 0.95) if deployed else Color(0.07, 0.11, 0.16, 0.9)
+	style.border_color = GOOD if deployed else Color(0.42, 0.76, 1.0, 0.28)
+	style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
+	style.set_corner_radius_all(int(round(12.0 * _scale)))
+	draw_style_box(style, _gear_rect)
+
+	var title: String = "GEAR DOWN" if deployed else "GEAR UP"
+	var subtitle: String = "6.0 m/s LIMIT" if deployed else "1.5 m/s LIMIT"
+	var center_y: float = _gear_rect.position.y + _gear_rect.size.y * 0.5
+	var title_size: int = int(round(15.0 * _scale))
+	var subtitle_size: int = int(round(9.0 * _scale))
+	var title_width: float = _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	_text(
+		Vector2(_gear_rect.position.x + _gear_rect.size.x * 0.5 - title_width * 0.5, center_y - 1.0 * _scale),
+		title, title_size,
+		GOOD if deployed else TEXT_DIM
+	)
+	var subtitle_width: float = _font.get_string_size(subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, subtitle_size).x
+	_text(
+		Vector2(_gear_rect.position.x + _gear_rect.size.x * 0.5 - subtitle_width * 0.5, center_y + 15.0 * _scale),
+		subtitle, subtitle_size, Color(0.55, 0.68, 0.80, 0.85)
+	)
+
+
+func _draw_warp_bar() -> void:
+	if _warp_rects.is_empty():
+		return
+	var active: int = vessel.time_warp if vessel != null else 1
+	for i in _warp_rects.size():
+		var rect: Rect2 = _warp_rects[i]
+		var step: int = TimeWarp.STEPS[i]
+		var is_active: bool = step == active
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.10, 0.32, 0.46, 0.96) if is_active else Color(0.04, 0.08, 0.12, 0.82)
+		style.border_color = ACCENT if is_active else Color(0.42, 0.76, 1.0, 0.22)
+		style.set_border_width_all(int(maxf(1.0, (2.0 if is_active else 1.0) * _scale)))
+		style.set_corner_radius_all(int(round(10.0 * _scale)))
+		draw_style_box(style, rect)
+		var label: String = TimeWarp.label(step)
+		var font_size: int = int(round(16.0 * _scale))
+		var width: float = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		_text(
+			Vector2(rect.position.x + rect.size.x * 0.5 - width * 0.5, rect.position.y + rect.size.y * 0.5 + 5.0 * _scale),
+			label, font_size, TEXT_MAIN if is_active else Color(0.68, 0.78, 0.88, 1.0)
+		)
+
+	var title: String = "TIME WARP"
+	var title_size: int = int(round(10.0 * _scale))
+	var title_width: float = _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	var first: Rect2 = _warp_rects[0]
+	_text(
+		Vector2(first.position.x, first.position.y - 7.0 * _scale),
+		title, title_size, Color(0.55, 0.68, 0.80, 0.75)
+	)
+
+
+func _draw_map_button() -> void:
+	var open: bool = map_view != null and map_view.is_open()
+	draw_style_box(_button_style if open else _panel_soft_style, _map_button)
+	var label: String = "MAP"
+	var font_size: int = int(round(15.0 * _scale))
+	var width: float = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	_text(
+		Vector2(_map_button.position.x + _map_button.size.x * 0.5 - width * 0.5, _map_button.get_center().y + 5.0 * _scale),
+		label, font_size, TEXT_MAIN
+	)
+
+
 func _draw_banner() -> void:
 	if _flash_timer <= 0.0 or _flash_text.is_empty():
 		return
@@ -474,7 +645,7 @@ func _draw_banner() -> void:
 
 
 func _draw_footer() -> void:
-	var hint: String = "W/S pitch  A/D yaw  Q/E roll  SHIFT/CTRL throttle  SPACE stage  T safety  X cut  P pause"
+	var hint: String = "W/S pitch  A/D yaw  SHIFT/CTRL throttle  SPACE stage  1-5 warp  M map  G gear  P pause"
 	var hint_size: int = int(round(11.0 * _scale))
 	var hint_width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_size).x
 	if hint_width > size.x - 40.0 * _scale:
@@ -533,7 +704,12 @@ func _fmt_apsis(meters: float) -> String:
 
 
 func _fmt_clock(seconds: float) -> String:
-	var total: int = int(floor(seconds))
+	var total: int = int(maxf(floor(seconds), 0.0))
+	if total >= 86400:
+		var days: int = int(total / 86400.0)
+		var hours: int = int(total % 86400 / 3600.0)
+		var minutes: int = int(total % 3600 / 60.0)
+		return "%dd %02d:%02d" % [days, hours, minutes]
 	var minutes: int = int(total / 60.0)
 	var secs: int = total % 60
 	return "%02d:%02d" % [minutes, secs]
@@ -543,12 +719,23 @@ func _fmt_clock(seconds: float) -> String:
 
 func _input(event: InputEvent) -> void:
 	_layout()
+	if map_view != null and map_view.is_open():
+		# The map owns the screen; it closes itself and the HUD keeps pause.
+		if event is InputEventKey:
+			var map_key := event as InputEventKey
+			if map_key.pressed and not map_key.echo and map_key.physical_keycode == KEY_P:
+				_set_paused(not _paused)
+				get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey:
 		var key_event := event as InputEventKey
 		if key_event.pressed and not key_event.echo:
 			var key: int = key_event.physical_keycode
 			if key == KEY_ESCAPE or key == KEY_P:
 				_set_paused(not _paused)
+				get_viewport().set_input_as_handled()
+			elif key == KEY_M:
+				_toggle_map()
 				get_viewport().set_input_as_handled()
 		return
 
@@ -582,6 +769,21 @@ func _input(event: InputEvent) -> void:
 
 func _handle_pointer(index: int, position: Vector2, pressed: bool) -> void:
 	if pressed:
+		if _map_button.has_point(position):
+			_finger_roles[index] = &"map"
+			_toggle_map()
+			return
+		for i in _warp_rects.size():
+			if _warp_rects[i].has_point(position):
+				_finger_roles[index] = &"warp"
+				if vessel != null:
+					vessel.set_time_warp(TimeWarp.STEPS[i])
+				return
+		if _gear_rect.has_point(position):
+			_finger_roles[index] = &"gear"
+			if vessel != null and not vessel.destroyed:
+				vessel.toggle_gear()
+			return
 		if _pause_button.has_point(position):
 			_finger_roles[index] = &"pause"
 			_set_paused(true)

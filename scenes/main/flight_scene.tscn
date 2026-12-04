@@ -1,4 +1,4 @@
-[gd_scene load_steps=22 format=3]
+[gd_scene load_steps=19 format=3]
 
 [ext_resource type="Script" path="res://scripts/core/flight_scene.gd" id="1_scene"]
 [ext_resource type="Resource" path="res://resources/planets/earth.tres" id="2_planet"]
@@ -10,12 +10,14 @@
 [ext_resource type="Script" path="res://scripts/environment/launchpad.gd" id="8_pad"]
 [ext_resource type="Script" path="res://scripts/environment/sky_controller.gd" id="9_sky"]
 [ext_resource type="PackedScene" path="res://ui/flight_hud.tscn" id="10_hud"]
-[ext_resource type="Shader" path="res://shaders/sky_atmosphere.gdshader" id="11_sky_shader"]
-[ext_resource type="Shader" path="res://shaders/earth_surface.gdshader" id="12_earth_shader"]
-[ext_resource type="Shader" path="res://shaders/atmosphere_shell.gdshader" id="13_atmosphere_shader"]
+[ext_resource type="PackedScene" path="res://ui/map_view.tscn" id="11_map"]
+[ext_resource type="PackedScene" path="res://scenes/planets/earth.tscn" id="12_earth"]
+[ext_resource type="PackedScene" path="res://scenes/planets/moon.tscn" id="13_moon"]
+[ext_resource type="PackedScene" path="res://scenes/planets/mars.tscn" id="14_mars"]
+[ext_resource type="Shader" path="res://shaders/sky_atmosphere.gdshader" id="15_sky_shader"]
 
 [sub_resource type="ShaderMaterial" id="SkyMaterial"]
-shader = ExtResource("11_sky_shader")
+shader = ExtResource("15_sky_shader")
 shader_parameter/zenith_color = Color(0.1, 0.3, 0.66, 1)
 shader_parameter/horizon_color = Color(0.62, 0.78, 0.95, 1)
 shader_parameter/ground_color = Color(0.24, 0.27, 0.3, 1)
@@ -37,31 +39,6 @@ ambient_light_color = Color(0.42, 0.52, 0.66, 1)
 ambient_light_energy = 0.5
 tonemap_mode = 2
 
-[sub_resource type="SphereMesh" id="EarthMesh"]
-radius = 6371000.0
-height = 12742000.0
-radial_segments = 128
-rings = 96
-
-[sub_resource type="ShaderMaterial" id="EarthMaterial"]
-shader = ExtResource("12_earth_shader")
-shader_parameter/ocean_color = Color(0.045, 0.16, 0.36, 1)
-shader_parameter/shallow_color = Color(0.09, 0.32, 0.52, 1)
-shader_parameter/land_color = Color(0.2, 0.29, 0.15, 1)
-shader_parameter/desert_color = Color(0.52, 0.45, 0.27, 1)
-shader_parameter/ice_color = Color(0.85, 0.9, 0.95, 1)
-
-[sub_resource type="SphereMesh" id="AtmosphereMesh"]
-radius = 6441000.0
-height = 12882000.0
-radial_segments = 96
-rings = 64
-
-[sub_resource type="ShaderMaterial" id="AtmosphereMaterial"]
-shader = ExtResource("13_atmosphere_shader")
-shader_parameter/atmosphere_color = Color(0.32, 0.56, 1, 1)
-shader_parameter/intensity = 1.1
-
 [node name="FlightScene" type="Node3D"]
 script = ExtResource("1_scene")
 
@@ -75,17 +52,13 @@ light_energy = 1.5
 shadow_enabled = true
 directional_shadow_max_distance = 500.0
 
-[node name="WorldRoot" type="Node3D" parent="."]
+[node name="Bodies" type="Node3D" parent="."]
 
-[node name="Earth" type="MeshInstance3D" parent="WorldRoot"]
-cast_shadow = 0
-mesh = SubResource("EarthMesh")
-material_override = SubResource("EarthMaterial")
+[node name="Earth" parent="Bodies" instance=ExtResource("12_earth")]
 
-[node name="AtmosphereShell" type="MeshInstance3D" parent="WorldRoot"]
-cast_shadow = 0
-mesh = SubResource("AtmosphereMesh")
-material_override = SubResource("AtmosphereMaterial")
+[node name="Moon" parent="Bodies" instance=ExtResource("13_moon")]
+
+[node name="Mars" parent="Bodies" instance=ExtResource("14_mars")]
 
 [node name="SurfaceAnchor" type="Node3D" parent="."]
 
@@ -124,3 +97,5 @@ script = ExtResource("6_camera")
 script = ExtResource("9_sky")
 
 [node name="FlightHUD" parent="." instance=ExtResource("10_hud")]
+
+[node name="MapView" parent="FlightHUD" instance=ExtResource("11_map")]

@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/planets/planet_body.gd" id="1_body"]
+[ext_resource type="Resource" path="res://resources/planets/mars.tres" id="2_data"]
+
+[node name="Mars" type="Node3D"]
+script = ExtResource("1_body")
+data = ExtResource("2_data")
+atmosphere_intensity = 0.45
+
+[node name="Surface" type="MeshInstance3D" parent="."]
+cast_shadow = 0

@@ -1,7 +1,11 @@
 class_name SkyController
 extends Node
-## Drives the atmospheric sky gradient from the vessel's altitude and keeps the
-## sun direction in sync with the scene's DirectionalLight3D.
+## Drives the atmospheric sky gradient from the vessel's altitude above its
+## current body and keeps the sun direction in sync with the scene's
+## DirectionalLight3D.
+##
+## The Moon has no atmosphere, so its sky is black with stars the moment the
+## vessel crosses into its sphere of influence; Mars keeps its thin haze.
 
 var vessel: FlightController
 var world_environment: WorldEnvironment
@@ -27,11 +31,16 @@ func _process(_delta: float) -> void:
 
 
 func _update_sky() -> void:
-	if vessel == null:
+	if vessel == null or vessel.planet == null:
 		return
+	var planet: PlanetData = vessel.planet
 	var altitude: float = maxf(vessel.get_altitude_m(), 0.0)
-	# Sky thickness falls off over roughly two scale heights.
-	var density: float = clampf(exp(-altitude / 9000.0), 0.0, 1.0)
+	var density: float = 0.0
+	if planet.has_atmosphere():
+		var scale_height: float = maxf(planet.scale_height_m, 500.0)
+		density = clampf(exp(-altitude / (scale_height * 1.1)), 0.0, 1.0)
+		if altitude > planet.atmosphere_height_m:
+			density = 0.0
 	if _material == null:
 		return
 	_material.set_shader_parameter("atmosphere_amount", density)
