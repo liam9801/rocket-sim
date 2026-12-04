@@ -8,9 +8,13 @@ config_version=5
 
 config/name="Orbital Ascent"
 config/description="Realistic modular rocket simulator - vertical launch to orbit."
-run/main_scene="res://scenes/main/flight_scene.tscn"
+run/main_scene="res://scenes/vab/vab_scene.tscn"
 config/features=PackedStringArray("4.5", "Mobile")
 config/icon="res://icon.svg"
+
+[autoload]
+
+VABPayload="*res://scripts/vab/vab_payload.gd"
 
 [display]
 

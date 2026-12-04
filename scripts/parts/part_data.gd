@@ -10,6 +10,7 @@ enum PartType {
 	ENGINE,
 	DECOUPLER,
 	COMMAND_POD,
+	AERODYNAMIC,
 }
 
 @export_group("Identity")
@@ -39,6 +40,15 @@ enum PartType {
 @export_range(0.0, 30.0, 0.5, "suffix:°") var max_gimbal_deg: float = 0.0
 ## Number of bells in an engine cluster (visual only, thrust comes from max_thrust_kn).
 @export_range(1, 9, 1) var engine_count: int = 1
+
+@export_group("Attachment")
+## Radial parts mount around the side of a host tank instead of stacking on top.
+@export var radial: bool = false
+## Gap from the host tank skin to this part's origin, in meters (radial only).
+## Negative values embed the part root into the tank.
+@export_range(-1.0, 10.0, 0.01, "suffix:m") var radial_offset_m: float = 0.0
+## Height fraction along the host tank where a radial part is mounted (0 = base).
+@export_range(0.0, 1.0, 0.01) var radial_mount_ratio: float = 0.05
 
 @export_group("Geometry")
 ## Outer radius of the part, in meters.

@@ -6,7 +6,8 @@ extends RefCounted
 var index: int = 0
 var parts: Array[RocketPart] = []
 var engines: Array[EnginePart] = []
-var tanks: Array[FuelTankPart] = []
+## Every part that carries propellant, including strap-on boosters.
+var tanks: Array[RocketPart] = []
 var decoupler: DecouplerPart = null
 
 var fuel_remaining_kg: float = 0.0

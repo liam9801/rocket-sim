@@ -32,8 +32,16 @@ func _ready() -> void:
 	terrain.position = Vector3.ZERO
 	pad.position = Vector3.ZERO
 
-	# Build the vehicle before launch so cold mass and fuel are known.
-	RocketAssembly.build_stock_rocket(vessel)
+	# Build the vehicle before launch so cold mass and fuel are known. The VAB
+	# hands over whatever the player assembled; a direct flight run is stock.
+	var blueprint: Dictionary = {}
+	var payload: Node = get_node_or_null("/root/VABPayload")
+	if payload != null and payload.has_method("take_blueprint"):
+		blueprint = payload.call("take_blueprint")
+	if blueprint.is_empty():
+		RocketAssembly.build_stock_rocket(vessel)
+	else:
+		RocketAssembly.build_from_blueprint(vessel, blueprint)
 	vessel.launch(planet, site_eci + Vector3.UP * SITE_ALTITUDE_M, site_eci)
 	vessel.staging = staging
 

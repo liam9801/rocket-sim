@@ -1,0 +1,44 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/vab/vab_scene.gd" id="1_scene"]
+[ext_resource type="Script" path="res://scripts/vab/vab_hangar.gd" id="2_hangar"]
+[ext_resource type="Script" path="res://scripts/vab/vab_camera.gd" id="3_camera"]
+[ext_resource type="PackedScene" path="res://ui/vab_hud.tscn" id="4_hud"]
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 1
+background_color = Color(0.045, 0.055, 0.07, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.52, 0.6, 0.7, 1)
+ambient_light_energy = 0.6
+tonemap_mode = 2
+
+[node name="VABScene" type="Node3D"]
+script = ExtResource("1_scene")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-52, -38, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+light_energy = 1.15
+shadow_enabled = true
+directional_shadow_max_distance = 140.0
+
+[node name="Hangar" type="Node3D" parent="."]
+script = ExtResource("2_hangar")
+
+[node name="AssemblyRoot" type="Node3D" parent="."]
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("3_camera")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+position = Vector3(0, 0, 60)
+current = true
+fov = 50.0
+near = 0.15
+far = 600.0
+
+[node name="VABUI" parent="." instance=ExtResource("4_hud")]

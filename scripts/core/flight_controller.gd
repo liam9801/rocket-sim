@@ -90,13 +90,15 @@ func finalise_assembly() -> void:
 		stage.index = i
 		stages.append(stage)
 	for part in parts:
-		var stage: RocketStage = stages[part.stage_index]
+		var stage: RocketStage = stages[clampi(part.stage_index, 0, stages.size() - 1)]
 		stage.parts.append(part)
 		if part is EnginePart:
 			stage.engines.append(part as EnginePart)
-		elif part is FuelTankPart:
-			stage.tanks.append(part as FuelTankPart)
-		elif part is DecouplerPart:
+		# Any part holding propellant feeds the stage pool: tanks, and strap-on
+		# boosters that carry both a bell and their own fuel.
+		if part is FuelTankPart or part.fuel_remaining_kg > 0.0:
+			stage.tanks.append(part)
+		if part is DecouplerPart:
 			stage.decoupler = part as DecouplerPart
 	for stage in stages:
 		stage.initialise()
