@@ -16,7 +16,15 @@ const G0 := 9.80665
 @export var planet: PlanetData
 
 # --- Planet-centred state ---------------------------------------------------
-## Position relative to the planet centre, in meters.
+## Position relative to the planet centre, in meters, held as three 64-bit
+## floats. A `Vector3` is float32, so at Earth radius a physics step of a few
+## centimetres would round away to nothing and the vehicle would sit on the pad
+## through the first seconds of ascent.
+var position_x: float = 0.0
+var position_y: float = 0.0
+var position_z: float = 0.0
+## Float32 mirror of the position above, for the render side and the orbital
+## helpers. Its half-metre quantisation does not matter there.
 var orbital_position: Vector3 = Vector3.ZERO
 ## Velocity relative to the planet centre, in m/s.
 var orbital_velocity: Vector3 = Vector3.ZERO
@@ -59,6 +67,12 @@ var thrust_n: float = 0.0
 ## Launch site in planet-centred coordinates. The lander-free surface frame under
 ## the floating origin uses it to place separated stages.
 var launch_site_eci: Vector3 = Vector3.ZERO
+
+## True until the engines first out-pull the vehicle's weight. Until then the
+## launch clamps carry the stack, so a spooling engine cannot sink the vehicle
+## into the apron and a vehicle that never reaches TWR 1.0 never falls through
+## the planet.
+var _on_pad: bool = true
 
 ## StagingController (duck-typed to keep the two scripts decoupled).
 var staging: Node = null
@@ -116,10 +130,14 @@ func finalise_assembly() -> void:
 func launch(planet_data: PlanetData, start_position_eci: Vector3, surface_origin_eci: Vector3) -> void:
 	planet = planet_data
 	launch_site_eci = surface_origin_eci
-	orbital_position = start_position_eci
+	position_x = start_position_eci.x
+	position_y = start_position_eci.y
+	position_z = start_position_eci.z
+	_sync_orbital_position()
 	orbital_velocity = Vector3.ZERO
 	if planet != null:
-		orbital_velocity = planet.get_omega_vector().cross(start_position_eci)
+		orbital_velocity = planet.get_omega_vector().cross(orbital_position)
+	_on_pad = true
 	attitude = Quaternion.IDENTITY
 	angular_velocity = Vector3.ZERO
 	gimbal_pitch = 0.0
@@ -148,15 +166,28 @@ func _physics_process(delta: float) -> void:
 	var pressure_ratio: float = clampf(density / maxf(planet.sea_level_density, 0.001), 0.0, 1.0)
 	var mass: float = maxf(get_total_mass_kg(), 1.0)
 
-	var acceleration: Vector3 = OrbitalMath.gravity_acceleration(orbital_position, planet.mu)
+	var acceleration: Vector3 = OrbitalMath.gravity_acceleration_components(
+		position_x, position_y, position_z, planet.mu
+	)
 	thrust_n = _burn(delta, pressure_ratio)
 	if thrust_n > 0.0:
 		var thrust_direction: Vector3 = Basis(attitude) * (_gimbal_basis() * Vector3.UP)
 		acceleration += thrust_direction * (thrust_n / mass)
 	acceleration += _drag_acceleration(density, mass)
 
-	orbital_velocity += acceleration * delta
-	orbital_position += orbital_velocity * delta
+	if _on_pad:
+		# The clamps hold until thrust beats weight; the engines still burn.
+		if acceleration.dot(orbital_position.normalized()) > 0.0:
+			_on_pad = false
+		else:
+			orbital_velocity = planet.get_omega_vector().cross(orbital_position)
+
+	if not _on_pad:
+		orbital_velocity += acceleration * delta
+		position_x += orbital_velocity.x * delta
+		position_y += orbital_velocity.y * delta
+		position_z += orbital_velocity.z * delta
+		_sync_orbital_position()
 
 	_integrate_attitude(delta, pressure_ratio, mass)
 	_update_visual_transform()
@@ -245,6 +276,11 @@ func _rotate_attitude(omega: Vector3, delta: float) -> void:
 
 func _update_visual_transform() -> void:
 	transform = Transform3D(Basis(attitude), Vector3.ZERO)
+
+
+## Copies the 64-bit position into its float32 mirror for the render side.
+func _sync_orbital_position() -> void:
+	orbital_position = Vector3(position_x, position_y, position_z)
 
 
 func _update_engine_visuals(pressure_ratio: float) -> void:
@@ -348,6 +384,13 @@ func separate_stage(stage_index: int, debris_root: Node3D) -> DetachedStage:
 		return null
 	centre_of_mass /= combined_mass
 
+	# Offset from the launch site, computed in 64-bit floats so the debris starts
+	# exactly where the spent parts were drawn.
+	var local_origin := Vector3(
+		position_x - launch_site_eci.x,
+		position_y - launch_site_eci.y,
+		position_z - launch_site_eci.z
+	)
 	var body_basis := Basis(attitude)
 	var detached := DetachedStage.new()
 	detached.name = "DetachedStage%d" % stage_index
@@ -356,10 +399,7 @@ func separate_stage(stage_index: int, debris_root: Node3D) -> DetachedStage:
 	detached.drag_area_m2 = maxf(stage.drag_area_m2(), 1.0)
 	detached.origin_eci = launch_site_eci
 	debris_root.add_child(detached)
-	detached.transform = Transform3D(
-		body_basis,
-		orbital_position + body_basis * centre_of_mass - launch_site_eci
-	)
+	detached.transform = Transform3D(body_basis, local_origin + body_basis * centre_of_mass)
 
 	# Cut the engines before the parts leave the vehicle, otherwise the exhaust
 	# particles would keep burning on the spent stage forever.
@@ -422,13 +462,19 @@ func get_fuel_fraction() -> float:
 func get_altitude_m() -> float:
 	if planet == null:
 		return 0.0
-	return orbital_position.length() - planet.radius_m
+	return orbital_distance_m() - planet.radius_m
+
+
+## Distance from the planet centre, in 64-bit floats, so altitude reads in
+## centimetres instead of snapping to the float32 grid at planet scale.
+func orbital_distance_m() -> float:
+	return sqrt(position_x * position_x + position_y * position_y + position_z * position_z)
 
 
 func get_local_gravity() -> float:
 	if planet == null:
 		return 0.0
-	return OrbitalMath.gravity_magnitude(orbital_position, planet.mu)
+	return OrbitalMath.gravity_magnitude_components(position_x, position_y, position_z, planet.mu)
 
 
 ## Velocity relative to the rotating atmosphere / surface.

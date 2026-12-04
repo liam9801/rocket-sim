@@ -7,16 +7,27 @@ const G0 := 9.80665
 
 ## Gravitational acceleration toward a body centred at the origin.
 static func gravity_acceleration(position: Vector3, mu: float) -> Vector3:
-	var distance_squared: float = position.length_squared()
+	return gravity_acceleration_components(position.x, position.y, position.z, mu)
+
+
+## Same as `gravity_acceleration`, from the individual position components so a
+## 64-bit position keeps its precision at planet scale.
+static func gravity_acceleration_components(x: float, y: float, z: float, mu: float) -> Vector3:
+	var distance_squared: float = x * x + y * y + z * z
 	if distance_squared < 1.0:
 		return Vector3.ZERO
 	var distance: float = sqrt(distance_squared)
-	return -position / distance * (mu / distance_squared)
+	return Vector3(x, y, z) / distance * (-mu / distance_squared)
 
 
 ## Local gravitational acceleration magnitude.
 static func gravity_magnitude(position: Vector3, mu: float) -> float:
-	var distance_squared: float = position.length_squared()
+	return gravity_magnitude_components(position.x, position.y, position.z, mu)
+
+
+## Same as `gravity_magnitude`, from the individual position components.
+static func gravity_magnitude_components(x: float, y: float, z: float, mu: float) -> float:
+	var distance_squared: float = x * x + y * y + z * z
 	if distance_squared < 1.0:
 		return 0.0
 	return mu / distance_squared
