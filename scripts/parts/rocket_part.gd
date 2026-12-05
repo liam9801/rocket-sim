@@ -190,11 +190,19 @@ func _add_box(node_name: String, box_size: Vector3, center: Vector3, color: Colo
 
 
 ## Shared standard material factory for hull parts.
+##
+## A touch of self-illumination keeps the hull readable in every lighting case:
+## on the night side of a planet, against a black sky in orbit and while the
+## vehicle is still inside the launch tower's shadow, the rocket can no longer
+## turn into an invisible black silhouette.
 static func make_material(color: Color, metallic: float = 0.4, roughness: float = 0.5) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.metallic = metallic
 	material.roughness = roughness
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 0.22
 	return material
 
 

@@ -62,6 +62,8 @@ var _paused: bool = false
 
 ## Orbital map overlay, owned by the flight scene.
 var map_view: MapView
+## Chase camera, read-only here, used by the pause menu readout.
+var chase_camera: ChaseCamera
 var _map_button: Rect2
 var _gear_rect: Rect2
 var _warp_rects: Array[Rect2] = []
@@ -354,6 +356,7 @@ func _draw() -> void:
 	_draw_gear_button()
 	_draw_warp_bar()
 	_draw_map_button()
+	_draw_lock_box()
 	_draw_assists()
 	_draw_guidance()
 	_draw_banner()
@@ -645,6 +648,57 @@ func _draw_map_button() -> void:
 		Vector2(_map_button.position.x + _map_button.size.x * 0.5 - width * 0.5, _map_button.get_center().y + 5.0 * _scale),
 		label, font_size, TEXT_MAIN
 	)
+
+
+## Camera lock brackets around the vehicle.
+##
+## The stack is a thin needle on screen, so the brackets say exactly where the
+## camera is pointed, even when the hull is lost against the sky.
+func _draw_lock_box() -> void:
+	if vessel == null or chase_camera == null or vessel.parts.is_empty():
+		return
+	var bounds: Rect2 = _vessel_screen_rect()
+	if bounds.size.x <= 1.0 and bounds.size.y <= 1.0:
+		return
+	var colour := Color(0.38, 0.83, 1.0, 0.42)
+	var length: float = clampf(bounds.size.y * 0.06, 14.0 * _scale, 42.0 * _scale)
+	var thickness: float = maxf(1.0, 1.5 * _scale)
+	var box: Rect2 = bounds.grow(6.0 * _scale)
+	draw_line(box.position, box.position + Vector2(length, 0.0), colour, thickness)
+	draw_line(box.position, box.position + Vector2(0.0, length), colour, thickness)
+	draw_line(Vector2(box.end.x, box.position.y), Vector2(box.end.x - length, box.position.y), colour, thickness)
+	draw_line(Vector2(box.end.x, box.position.y), Vector2(box.end.x, box.position.y + length), colour, thickness)
+	draw_line(Vector2(box.position.x, box.end.y), Vector2(box.position.x + length, box.end.y), colour, thickness)
+	draw_line(Vector2(box.position.x, box.end.y), Vector2(box.position.x, box.end.y - length), colour, thickness)
+	draw_line(box.end, Vector2(box.end.x - length, box.end.y), colour, thickness)
+	draw_line(box.end, Vector2(box.end.x, box.end.y - length), colour, thickness)
+	var label: String = "LOCK %d m" % int(round(vessel.get_stack_height()))
+	_text(
+		Vector2(box.position.x, box.position.y - 6.0 * _scale),
+		label, int(round(10.0 * _scale)), Color(0.38, 0.83, 1.0, 0.55)
+	)
+
+
+## Screen rectangle the vehicle occupies, from the stack's local bounds.
+func _vessel_screen_rect() -> Rect2:
+	var height: float = vessel.get_stack_height()
+	var radius: float = maxf(vessel.get_stack_radius(), 0.5)
+	var basis: Basis = Basis(vessel.attitude)
+	var min_point := Vector2(INF, INF)
+	var max_point := Vector2(-INF, -INF)
+	for corner in 8:
+		var x: float = radius if (corner & 1) != 0 else -radius
+		var y: float = height if (corner & 2) != 0 else 0.0
+		var z: float = radius if (corner & 4) != 0 else -radius
+		var world: Vector3 = basis * Vector3(x, y, z)
+		if chase_camera.is_position_behind(world):
+			continue
+		var screen: Vector2 = chase_camera.unproject_position(world)
+		min_point = min_point.min(screen)
+		max_point = max_point.max(screen)
+	if min_point.x > max_point.x:
+		return Rect2()
+	return Rect2(min_point, max_point - min_point)
 
 
 ## Steering assist toggles: prograde, the automatic gravity turn, retrograde.
@@ -1055,6 +1109,19 @@ func _draw_pause_overlay() -> void:
 
 	_draw_action_button(_resume_button, "RESUME", _button_style, TEXT_MAIN)
 	_draw_action_button(_restart_button, "RESTART FLIGHT", _restart_style, AMBER)
+
+	# Camera and vehicle readout: the quickest way to see what the game thinks
+	# it is drawing when the vehicle is hard to spot.
+	var status: String = "NO VEHICLE"
+	if vessel != null:
+		status = "%d PARTS  %.0f m" % [vessel.parts.size(), vessel.get_stack_height()]
+		if chase_camera != null:
+			status += "   " + chase_camera.describe()
+	var status_size: int = int(round(11.0 * _scale))
+	_text(
+		Vector2(panel.position.x + panel.size.x * 0.5 - _font.get_string_size(status, HORIZONTAL_ALIGNMENT_LEFT, -1, status_size).x * 0.5, panel.end.y - 40.0 * _scale),
+		status, status_size, TEXT_DIM
+	)
 
 	var hint := "P / ESC"
 	var hint_size := int(round(11.0 * _scale))

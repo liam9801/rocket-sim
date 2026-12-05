@@ -74,8 +74,13 @@ func _ready() -> void:
 
 	chase_camera.target = vessel
 	chase_camera.reset_view()
+	chase_camera.snap_to_target()
 	sky_controller.setup(vessel, world_environment, sun)
+	hud.chase_camera = chase_camera
 	hud.map_view = map_view
+	print("Flight ready: %d parts, %.1f m stack, camera %.1f m away" % [
+		vessel.parts.size(), vessel.get_stack_height(), chase_camera.get_view_distance()
+	])
 	hud.bind(vessel, staging)
 	map_view.bind(vessel)
 
@@ -90,6 +95,20 @@ func _process(_delta: float) -> void:
 	terrain.visible = terrain_visible
 	pad.visible = terrain_visible
 	_update_camera_far(terrain_visible)
+	_update_atmosphere_shells()
+
+
+## Hides the reference body's atmosphere shell while the vessel is inside it.
+## The shell is double-sided so its rim reads from orbit, but from the ground it
+## would wash the whole sky with additive blue.
+func _update_atmosphere_shells() -> void:
+	var altitude: float = vessel.get_altitude_m()
+	for child in bodies_root.get_children():
+		var view: PlanetBody = child as PlanetBody
+		if view == null or view.data == null:
+			continue
+		var inside: bool = view.data == vessel.planet and altitude < view.data.atmosphere_height_m
+		view.set_atmosphere_visible(not inside)
 
 
 func _unhandled_input(event: InputEvent) -> void:

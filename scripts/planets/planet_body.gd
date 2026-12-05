@@ -72,6 +72,17 @@ func _build_atmosphere() -> void:
 		_atmosphere.material_override = material
 
 
+## Shows or hides the atmospheric limb.
+##
+## The shell is drawn double-sided so the blue rim reads from orbit. Seen from
+## inside it, the same surface adds a blue wash over the whole sky, so the
+## flight scene hides it while the vessel is under the atmosphere ceiling.
+func set_atmosphere_visible(value: bool) -> void:
+	if _atmosphere == null or data == null:
+		return
+	_atmosphere.visible = value and data.atmosphere_height_m > 0.0 and data.render_mesh
+
+
 func _ensure_child(child_name: String) -> MeshInstance3D:
 	var existing: MeshInstance3D = get_node_or_null(child_name) as MeshInstance3D
 	if existing != null:
