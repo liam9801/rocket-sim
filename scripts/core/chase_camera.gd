@@ -158,6 +158,11 @@ func is_reset() -> bool:
 	return is_zero_approx(orbit_yaw_deg) and is_zero_approx(orbit_pitch_deg) and is_equal_approx(zoom, 1.0)
 
 
+## Point the camera is aimed at: the middle of the stack, in world space.
+func get_focus_point() -> Vector3:
+	return _centre
+
+
 ## Distance from the camera to the middle of the stack, in metres.
 func get_view_distance() -> float:
 	return _centre.distance_to(global_position)

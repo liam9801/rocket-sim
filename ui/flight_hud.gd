@@ -6,6 +6,9 @@ extends Control
 ## Layout: telemetry top-left, vehicle status top-right, pitch/yaw joystick
 ## bottom-left, vertical throttle + STAGE button bottom-right.
 
+## Raised when SNAP is tapped; the flight scene writes the screenshot and report.
+signal debug_capture_requested
+
 const PANEL_BG := Color(0.035, 0.055, 0.085, 0.82)
 const PANEL_BG_SOFT := Color(0.05, 0.075, 0.11, 0.66)
 const PANEL_EDGE := Color(0.42, 0.76, 1.0, 0.30)
@@ -65,6 +68,7 @@ var map_view: MapView
 ## Chase camera, read-only here, used by the pause menu readout.
 var chase_camera: ChaseCamera
 var _map_button: Rect2
+var _snap_button: Rect2
 var _gear_rect: Rect2
 var _warp_rects: Array[Rect2] = []
 
@@ -166,6 +170,11 @@ func _toggle_map() -> void:
 		vessel.touch_pitch = 0.0
 		vessel.touch_yaw = 0.0
 	queue_redraw()
+
+
+## Shows a one-off status line, used to confirm the debug snapshot was written.
+func flash_message(message: String, good: bool = true) -> void:
+	_flash(message, GOOD if good else DANGER)
 
 
 func _flash(message: String, color: Color) -> void:
@@ -276,6 +285,13 @@ func _layout() -> void:
 		Vector2(104.0 * _scale, 52.0 * _scale)
 	)
 
+	# Debug snapshot: saves a PNG of the frame plus a text report, so what the
+	# game is actually drawing can be inspected on the iPad without a console.
+	_snap_button = Rect2(
+		Vector2(_map_button.end.x + 8.0 * _scale, _map_button.position.y),
+		Vector2(88.0 * _scale, 52.0 * _scale)
+	)
+
 	# Landing gear sits directly above the STAGE button, inside thumb reach.
 	_gear_rect = Rect2(
 		Vector2(_stage_rect.position.x, _stage_rect.position.y - 52.0 * _scale),
@@ -356,6 +372,7 @@ func _draw() -> void:
 	_draw_gear_button()
 	_draw_warp_bar()
 	_draw_map_button()
+	_draw_snap_button()
 	_draw_lock_box()
 	_draw_assists()
 	_draw_guidance()
@@ -648,6 +665,11 @@ func _draw_map_button() -> void:
 		Vector2(_map_button.position.x + _map_button.size.x * 0.5 - width * 0.5, _map_button.get_center().y + 5.0 * _scale),
 		label, font_size, TEXT_MAIN
 	)
+
+
+func _draw_snap_button() -> void:
+	draw_style_box(_panel_soft_style, _snap_button)
+	_centered(_snap_button, "SNAP", int(round(14.0 * _scale)), TEXT_DIM)
 
 
 ## Camera lock brackets around the vehicle.
@@ -961,6 +983,11 @@ func _handle_pointer(index: int, position: Vector2, pressed: bool) -> void:
 		if _map_button.has_point(position):
 			_finger_roles[index] = &"map"
 			_toggle_map()
+			get_viewport().set_input_as_handled()
+			return
+		if _snap_button.has_point(position):
+			_finger_roles[index] = &"snap"
+			debug_capture_requested.emit()
 			get_viewport().set_input_as_handled()
 			return
 		for i in _warp_rects.size():

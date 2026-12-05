@@ -82,6 +82,7 @@ func _ready() -> void:
 		vessel.parts.size(), vessel.get_stack_height(), chase_camera.get_view_distance()
 	])
 	hud.bind(vessel, staging)
+	hud.debug_capture_requested.connect(_capture_debug_shot)
 	map_view.bind(vessel)
 
 
@@ -147,8 +148,130 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey:
 		var key := event as InputEventKey
-		if key.pressed and not key.echo and key.physical_keycode == KEY_C:
+		if not key.pressed or key.echo:
+			return
+		if key.physical_keycode == KEY_C:
 			chase_camera.reset_view()
+		elif key.physical_keycode == KEY_F12:
+			_capture_debug_shot()
+			get_viewport().set_input_as_handled()
+
+
+# --- Debug snapshot --------------------------------------------------------
+
+## Saves a PNG of the current frame plus a text report of what the renderer is
+## being asked to draw, then prints the report. F12 or the SNAP button triggers
+## it, so the vehicle can be diagnosed on the iPad without a console.
+func _capture_debug_shot() -> void:
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree():
+		return
+	var image: Image = get_viewport().get_texture().get_image()
+	var path: String = _save_debug_shot(image, _debug_report())
+	if hud != null:
+		hud.flash_message("DEBUG SHOT SAVED" if not path.is_empty() else "DEBUG SHOT FAILED", not path.is_empty())
+
+
+## Writes `image` and `report` next to each other and prints the report.
+## Returns the PNG path, or an empty string when the image could not be saved.
+func _save_debug_shot(image: Image, report: String) -> String:
+	print(report)
+	var folder: String = _debug_shot_folder()
+	var made_error: Error = DirAccess.make_dir_recursive_absolute(folder)
+	if made_error != OK and not DirAccess.dir_exists_absolute(folder):
+		print("Debug shot: cannot create %s (error %d)" % [folder, made_error])
+		return ""
+	var stamp: String = Time.get_datetime_string_from_system().replace(":", "-")
+	var image_path: String = folder.path_join("shot_%s.png" % stamp)
+	var report_path: String = folder.path_join("shot_%s.txt" % stamp)
+	var report_file: FileAccess = FileAccess.open(report_path, FileAccess.WRITE)
+	if report_file != null:
+		report_file.store_string(report)
+		report_file.close()
+	if image == null or image.is_empty():
+		print("Debug shot: no frame image available; report is in %s" % ProjectSettings.globalize_path(report_path))
+		return ""
+	var image_error: Error = image.save_png(image_path)
+	if image_error != OK:
+		print("Debug shot: could not save %s (error %d)" % [ProjectSettings.globalize_path(image_path), image_error])
+		return ""
+	print("Debug shot saved: %s" % ProjectSettings.globalize_path(image_path))
+	return image_path
+
+
+## Documents folder when the platform exposes one (visible in the iPad Files
+## app), otherwise the project's user data folder.
+func _debug_shot_folder() -> String:
+	var documents: String = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if not documents.is_empty() and DirAccess.dir_exists_absolute(documents):
+		return documents.path_join("rocket_sim_shots")
+	return "user://debug_shots"
+
+
+## Everything the snapshot reports: parts, stack size, camera geometry and the
+## meshes the renderer is actually given.
+func _debug_report() -> String:
+	var lines: PackedStringArray = []
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	lines.append("=== ROCKET SIM FLIGHT DEBUG ===")
+	lines.append("time: %s" % Time.get_datetime_string_from_system())
+	lines.append("viewport: %d x %d" % [int(viewport_size.x), int(viewport_size.y)])
+	if vessel == null:
+		lines.append("parts: NO VEHICLE")
+		return "\n".join(lines)
+
+	lines.append("parts: %d   stack: %.1f m   radius: %.2f m" % [
+		vessel.parts.size(), vessel.get_stack_height(), vessel.get_stack_radius()
+	])
+	lines.append("vessel: pos %s   altitude %.1f m" % [
+		str(vessel.global_position), vessel.get_altitude_m()
+	])
+	if chase_camera != null:
+		var focus: Vector3 = chase_camera.get_focus_point()
+		lines.append("camera: %.1f m from stack   pos %s" % [
+			chase_camera.get_view_distance(), str(chase_camera.global_position)
+		])
+		lines.append("camera: focus %s   %s   fov %.0f   near %.2f" % [
+			str(focus),
+			"IN FRUSTUM" if chase_camera.is_position_in_frustum(focus) else "OUT OF FRUSTUM",
+			chase_camera.fov, chase_camera.near
+		])
+	lines.append_array(_mesh_report())
+	return "\n".join(lines)
+
+
+## Mesh census: how many meshes exist, how many are visible in the tree, and how
+## many of those are inside the camera frustum.
+func _mesh_report() -> PackedStringArray:
+	var lines: PackedStringArray = []
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(vessel, meshes)
+	var visible_count: int = 0
+	var in_frustum: int = 0
+	for mesh_instance in meshes:
+		if not mesh_instance.is_visible_in_tree():
+			continue
+		visible_count += 1
+		if chase_camera != null and chase_camera.is_position_in_frustum(_mesh_centre(mesh_instance)):
+			in_frustum += 1
+	lines.append("meshes: %d total   %d visible   %d in camera frustum" % [meshes.size(), visible_count, in_frustum])
+	for part in vessel.parts:
+		var part_meshes: Array[MeshInstance3D] = []
+		_collect_meshes(part, part_meshes)
+		lines.append("  %s: %d meshes   %.1f m" % [part.name, part_meshes.size(), part.get_height()])
+	return lines
+
+
+func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
+	var mesh_instance := node as MeshInstance3D
+	if mesh_instance != null and mesh_instance.mesh != null:
+		out.append(mesh_instance)
+	for child in node.get_children():
+		_collect_meshes(child, out)
+
+
+func _mesh_centre(mesh_instance: MeshInstance3D) -> Vector3:
+	return mesh_instance.global_transform * mesh_instance.get_aabb().get_center()
 
 
 ## Spreads or closes the two camera touches into a zoom step.
