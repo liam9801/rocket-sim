@@ -46,6 +46,8 @@ var _throttle_hit: Rect2
 var _joy_center: Vector2 = Vector2.ZERO
 var _joy_radius: float = 100.0
 var _joy_hit: Rect2
+var _assist_rects: Array[Rect2] = []
+var _guidance_rect: Rect2
 
 # Touch state.
 var _finger_roles: Dictionary = {}
@@ -218,6 +220,24 @@ func _layout() -> void:
 		Vector2(joy_grab * 2.0, joy_grab * 2.0)
 	)
 
+	# Assist buttons sit in thumb reach directly above the joystick, so a player
+	# can start the gravity turn without letting go of the stick.
+	_assist_rects.clear()
+	var assist_size := Vector2(106.0 * _scale, 46.0 * _scale)
+	var assist_y: float = _joy_center.y - _joy_radius - 60.0 * _scale
+	for i in 3:
+		_assist_rects.append(Rect2(
+			Vector2(margin + float(i) * (assist_size.x + 8.0 * _scale), assist_y),
+			assist_size
+		))
+
+	# The director lives in the right-hand column, under the status panel and the
+	# flash banner, so it never covers the vehicle in the middle of the view.
+	_guidance_rect = Rect2(
+		Vector2(_status_rect.position.x, _status_rect.end.y + 62.0 * _scale),
+		Vector2(_status_rect.size.x, 66.0 * _scale)
+	)
+
 	var throttle_size := Vector2(92.0 * _scale, 272.0 * _scale)
 	_throttle_rect = Rect2(
 		Vector2(size.x - margin - throttle_size.x, size.y - bottom_margin - throttle_size.y),
@@ -334,6 +354,8 @@ func _draw() -> void:
 	_draw_gear_button()
 	_draw_warp_bar()
 	_draw_map_button()
+	_draw_assists()
+	_draw_guidance()
 	_draw_banner()
 	_draw_footer()
 	if _paused:
@@ -625,6 +647,117 @@ func _draw_map_button() -> void:
 	)
 
 
+## Steering assist toggles: prograde, the automatic gravity turn, retrograde.
+func _draw_assists() -> void:
+	if _assist_rects.is_empty():
+		return
+	var modes: Array[int] = [FlightController.Assist.PROGRADE, FlightController.Assist.ASCENT, FlightController.Assist.RETROGRADE]
+	var labels: Array[String] = ["PROGRADE", "AUTO ORBIT", "RETROGRADE"]
+	var active: int = vessel.assist_mode if vessel != null else FlightController.Assist.OFF
+	for i in _assist_rects.size():
+		var rect: Rect2 = _assist_rects[i]
+		var is_active: bool = modes[i] == active
+		var style := StyleBoxFlat.new()
+		if is_active:
+			style.bg_color = Color(0.12, 0.42, 0.30, 0.96)
+			style.border_color = GOOD
+		else:
+			style.bg_color = Color(0.05, 0.09, 0.13, 0.88)
+			style.border_color = Color(0.42, 0.76, 1.0, 0.30)
+		style.set_border_width_all(int(maxf(1.0, (2.0 if is_active else 1.0) * _scale)))
+		style.set_corner_radius_all(int(round(11.0 * _scale)))
+		draw_style_box(style, rect)
+		_centered(rect, labels[i], int(round(12.0 * _scale)), TEXT_MAIN if is_active else TEXT_DIM)
+
+
+## Big, one-line flight director: what to do next to reach orbit.
+func _draw_guidance() -> void:
+	draw_style_box(_panel_style, _guidance_rect)
+	var centre_x: float = _guidance_rect.get_center().x
+	var header: String = "FLIGHT DIRECTOR"
+	var header_size: int = int(round(10.0 * _scale))
+	_text(
+		Vector2(centre_x - _font.get_string_size(header, HORIZONTAL_ALIGNMENT_LEFT, -1, header_size).x * 0.5, _guidance_rect.position.y + 18.0 * _scale),
+		header, header_size, Color(0.55, 0.68, 0.80, 0.9)
+	)
+	var action: String = _guidance_action()
+	var action_size: int = int(round(19.0 * _scale))
+	_text(
+		Vector2(centre_x - _font.get_string_size(action, HORIZONTAL_ALIGNMENT_LEFT, -1, action_size).x * 0.5, _guidance_rect.position.y + 42.0 * _scale),
+		action, action_size, AMBER if action.begins_with("TILT") else GOOD
+	)
+	var detail: String = ""
+	if vessel != null:
+		var assist: String = _assist_label(vessel.assist_mode)
+		detail = "PITCH %d   PROGRADE %d" % [int(round(vessel.get_pitch_from_vertical_deg())), int(round(vessel.get_prograde_offset_deg()))]
+		if not assist.is_empty():
+			detail = "%s   STICK CANCELS" % assist
+	var detail_size: int = int(round(11.0 * _scale))
+	_text(
+		Vector2(centre_x - _font.get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, detail_size).x * 0.5, _guidance_rect.end.y - 10.0 * _scale),
+		detail, detail_size, TEXT_DIM
+	)
+
+
+func _guidance_action() -> String:
+	if vessel == null:
+		return "---"
+	if vessel.destroyed:
+		return "VEHICLE LOST"
+	if vessel.landed:
+		return "LANDED"
+	var altitude: float = vessel.get_altitude_m()
+	var orbit: Dictionary = vessel.get_orbit_elements()
+	var apoapsis: float = float(orbit.get("apoapsis_m", -1.0))
+	var periapsis: float = float(orbit.get("periapsis_m", -1.0))
+	if periapsis >= 100000.0:
+		return "ORBIT ACHIEVED"
+	if vessel.throttle < 0.03:
+		if apoapsis >= 120000.0 and altitude < apoapsis - 20000.0:
+			return "COAST TO APOAPSIS"
+		return "THROTTLE UP"
+	var active: RocketStage = vessel.get_active_stage()
+	if (
+		active != null
+		and active.fuel_remaining_kg <= 1.0
+		and vessel.active_stage + 1 < vessel.stages.size()
+	):
+		return "TAP STAGE"
+	if vessel.assist_mode == FlightController.Assist.ASCENT:
+		if altitude < 900.0:
+			return "AUTO ORBIT: LIFT OFF"
+		return "AUTO ORBIT: CLIMB"
+	if vessel.assist_mode == FlightController.Assist.OFF and altitude < 20000.0:
+		return "TAP AUTO ORBIT"
+	if altitude < 900.0:
+		return "HOLD VERTICAL"
+	if apoapsis < 100000.0:
+		if vessel.get_pitch_from_vertical_deg() < 6.0:
+			return "TILT EAST 45 DEG"
+		return "KEEP BURNING"
+	return "TILT EAST TO CIRCULARISE"
+
+
+func _assist_label(mode: int) -> String:
+	match mode:
+		FlightController.Assist.PROGRADE:
+			return "PROGRADE HOLD"
+		FlightController.Assist.RETROGRADE:
+			return "RETROGRADE HOLD"
+		FlightController.Assist.ASCENT:
+			return "AUTO ORBIT"
+	return ""
+
+
+## Centres text in a rectangle.
+func _centered(rect: Rect2, message: String, font_size: int, color: Color) -> void:
+	var width: float = _font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	_text(
+		Vector2(rect.position.x + rect.size.x * 0.5 - width * 0.5, rect.get_center().y + font_size * 0.34),
+		message, font_size, color
+	)
+
+
 func _draw_banner() -> void:
 	if _flash_timer <= 0.0 or _flash_text.is_empty():
 		return
@@ -647,7 +780,7 @@ func _draw_banner() -> void:
 
 
 func _draw_footer() -> void:
-	var hint: String = "W/S pitch  A/D yaw  SHIFT/CTRL throttle  SPACE stage  1-5 warp  M map  G gear  drag: camera  C: recentre  P pause"
+	var hint: String = "W/S pitch  A/D yaw  SHIFT/CTRL throttle  SPACE stage  R AUTO ORBIT  F prograde  drag: camera  C: recentre"
 	var hint_size: int = int(round(11.0 * _scale))
 	var hint_width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_size).x
 	if hint_width > size.x - 40.0 * _scale:
@@ -794,6 +927,18 @@ func _handle_pointer(index: int, position: Vector2, pressed: bool) -> void:
 			_set_paused(true)
 			get_viewport().set_input_as_handled()
 			return
+		for i in _assist_rects.size():
+			if _assist_rects[i].has_point(position):
+				_finger_roles[index] = &"assist"
+				if vessel != null:
+					var modes: Array[int] = [
+						FlightController.Assist.PROGRADE,
+						FlightController.Assist.ASCENT,
+						FlightController.Assist.RETROGRADE,
+					]
+					vessel.toggle_assist(modes[i])
+				get_viewport().set_input_as_handled()
+				return
 		if _joy_hit.has_point(position) and _joy_touch == -99:
 			_joy_touch = index
 			_finger_roles[index] = &"joystick"

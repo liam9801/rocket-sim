@@ -24,6 +24,19 @@ signal warp_refused(reason: String)
 signal warp_dropped(reason: String)
 signal soi_changed(body_name: String)
 signal gear_changed(deployed: bool)
+signal assist_changed(mode: int)
+
+## Steering assists. They hold the nose on a direction for the player, which is
+## how an ascent to orbit is flown without fighting the stick.
+## * PROGRADE / RETROGRADE hold the velocity vector,
+## * ASCENT flies the gravity turn: vertical off the pad, then over to the east
+##   on an altitude schedule, then level at orbital altitude to circularise.
+enum Assist { OFF, PROGRADE, RETROGRADE, ASCENT }
+
+## Fastest the assist may swing the nose, in rad/s.
+const ASSIST_STEER_RATE := 0.55
+## Apoapsis that counts as a useful ascent, in metres.
+const ASSIST_APOAPSIS_M := 100000.0
 
 const G0 := 9.80665
 ## Descent speed a hull can survive without legs, in m/s.
@@ -82,6 +95,8 @@ var touch_yaw: float = 0.0
 var pitch_command: float = 0.0
 var yaw_command: float = 0.0
 var roll_command: float = 0.0
+## Active steering assist (`Assist`). Manual stick input clears it.
+var assist_mode: int = Assist.OFF
 
 ## Current gimbal deflection in radians (visual / telemetry only).
 var gimbal_pitch: float = 0.0
@@ -204,6 +219,7 @@ func launch(planet_data: PlanetData, start_position_eci: Vector3, surface_origin
 	throttle = 0.0
 	throttle_command = 0.0
 	thrust_n = 0.0
+	assist_mode = Assist.OFF
 	_rail_dirty = true
 	_update_visual_transform()
 
@@ -347,6 +363,14 @@ func _gimbal_basis() -> Basis:
 ## The gimbal deflection still drives the thrust vector, so the exhaust visibly
 ## swings and the vehicle picks up a small sideways push while turning.
 func _integrate_attitude(delta: float, _pressure_ratio: float, _mass: float) -> void:
+	# The stick always wins: taking the controls off the assist is what a player
+	# expects, and it keeps the assist from fighting a deliberate override.
+	if assist_mode != Assist.OFF and _has_manual_attitude_input():
+		set_assist(Assist.OFF)
+	if assist_mode != Assist.OFF:
+		_steer_assist(delta)
+		return
+
 	var stage: RocketStage = get_active_stage()
 	var max_gimbal: float = deg_to_rad(6.0)
 	if stage != null and not stage.engines.is_empty() and stage.engines[0].data != null:
@@ -366,6 +390,164 @@ func _integrate_attitude(delta: float, _pressure_ratio: float, _mass: float) -> 
 	var blend: float = 1.0 - exp(-attitude_response * delta)
 	angular_velocity = angular_velocity.lerp(target_rate, blend)
 	_rotate_attitude(angular_velocity, delta)
+
+
+## True when the player is pushing the stick (or a turn key) hard enough that
+## the assist should stand down.
+func _has_manual_attitude_input() -> bool:
+	return (
+		absf(pitch_command) > 0.02
+		or absf(yaw_command) > 0.02
+		or absf(roll_command) > 0.02
+	)
+
+
+## Requests a steering assist. `Assist.OFF` hands the controls back.
+func set_assist(mode: int) -> void:
+	var wanted: int = clampi(mode, Assist.OFF, Assist.ASCENT)
+	if wanted == assist_mode:
+		return
+	assist_mode = wanted
+	assist_changed.emit(assist_mode)
+
+
+## Toggles one assist: selecting the active one turns it off.
+func toggle_assist(mode: int) -> void:
+	set_assist(Assist.OFF if assist_mode == mode else mode)
+
+
+## Swings the nose onto the assist's target direction.
+##
+## The error is turned into a world rotation axis, brought into the body frame
+## and fed to the same rate controller the stick uses, so the assist is as
+## smooth as a thumb and never snaps the stack.
+func _steer_assist(delta: float) -> void:
+	if assist_mode == Assist.ASCENT:
+		_run_ascent_autopilot()
+
+	var nose: Vector3 = (Basis(attitude) * Vector3.UP).normalized()
+	var target: Vector3 = _assist_target_direction()
+	if target.length_squared() < 0.0001:
+		target = nose
+	target = target.normalized()
+
+	var world_rate := Vector3.ZERO
+	var axis: Vector3 = nose.cross(target)
+	var angle: float = nose.angle_to(target)
+	if axis.length_squared() > 1.0e-8 and angle > 0.001:
+		world_rate = axis.normalized() * minf(angle * 2.2, ASSIST_STEER_RATE)
+	var body_rate: Vector3 = attitude.inverse() * world_rate
+
+	# The assist steers with the gimbal neutral, so the exhaust keeps pointing
+	# down the stack instead of adding an unwanted sideways push.
+	gimbal_pitch = move_toward(gimbal_pitch, 0.0, delta * 0.4)
+	gimbal_yaw = move_toward(gimbal_yaw, 0.0, delta * 0.4)
+	angular_velocity = angular_velocity.lerp(body_rate, 1.0 - exp(-attitude_response * delta))
+	_rotate_attitude(angular_velocity, delta)
+
+
+## Shuts the engine down once the ascent has closed an orbit. The autopilot
+## never opens the throttle: the player still flies the burn, and only the
+## cut-off that finishes it is automatic.
+func _run_ascent_autopilot() -> void:
+	var periapsis: float = float(get_orbit_elements().get("periapsis_m", -1.0))
+	if periapsis >= ASSIST_APOAPSIS_M:
+		throttle_command = 0.0
+
+
+## Direction the active assist is aiming the nose at.
+func _assist_target_direction() -> Vector3:
+	match assist_mode:
+		Assist.PROGRADE:
+			if orbital_velocity.length() > 5.0:
+				return orbital_velocity.normalized()
+		Assist.RETROGRADE:
+			if orbital_velocity.length() > 5.0:
+				return -orbital_velocity.normalized()
+		Assist.ASCENT:
+			return ascent_target_direction()
+	return (Basis(attitude) * Vector3.UP).normalized()
+
+
+## Nose direction the ascent assist wants: a classic gravity turn to the east,
+## then level at orbital altitude so the burn raises the periapsis.
+## Nose direction for the ascent: a classic gravity turn to the east.
+##
+## Off the pad the stack climbs straight up, then it is tipped over in steps as
+## the air thins. Keeping a healthy climb until past 40 km is what makes the
+## turn work on a low-thrust second stage as well as a punchy first stage.
+func ascent_target_direction() -> Vector3:
+	var up: Vector3 = get_up_direction()
+	var east: Vector3 = get_east_direction()
+	var altitude: float = get_altitude_m()
+	var horizontal: Vector3 = orbital_velocity - up * orbital_velocity.dot(up)
+	if altitude < 50000.0 or horizontal.length() < 200.0:
+		var pitch: float = deg_to_rad(ascent_pitch_deg())
+		return (up * cos(pitch) + east * sin(pitch)).normalized()
+
+	# Out of the air the nose is held at the angle whose vertical thrust exactly
+	# cancels the weight left over after the centrifugal relief. The rest of the
+	# thrust accelerates sideways, the orbit closes, and the same law flattens
+	# the stack onto the horizon as the speed approaches orbital.
+	var radius: float = orbital_distance_m()
+	var centrifugal: float = horizontal.length_squared() / maxf(radius, 1.0)
+	# Damping the climb rate as well as the weight keeps the trajectory from
+	# ballooning the apoapsis: a stack that is still climbing is pointed flatter
+	# until the climb settles, which is what closes the orbit instead of
+	# stretching it.
+	var vertical_speed: float = orbital_velocity.dot(up)
+	var needed: float = maxf(get_local_gravity() - centrifugal - vertical_speed / 25.0, 0.0)
+	var accel: float = maxf(thrust_n / maxf(get_total_mass_kg(), 1.0), 0.1)
+	var lift: float = clampf(needed / accel, 0.0, 1.0)
+	var downrange: Vector3 = horizontal.normalized()
+	return (up * lift + downrange * sqrt(maxf(1.0 - lift * lift, 0.0))).normalized()
+
+
+## Tilt off the local vertical for the atmospheric part of the ascent, degrees.
+func ascent_pitch_deg() -> float:
+	var altitude: float = get_altitude_m()
+	if altitude < 1000.0:
+		return 0.0
+	if altitude < 10000.0:
+		return 15.0 * (altitude - 1000.0) / 9000.0
+	if altitude < 20000.0:
+		return 15.0 + 20.0 * (altitude - 10000.0) / 10000.0
+	if altitude < 50000.0:
+		return 35.0 + 20.0 * (altitude - 20000.0) / 30000.0
+	return 55.0
+
+
+## Local vertical, i.e. away from the reference body's centre.
+func get_up_direction() -> Vector3:
+	if orbital_position.length_squared() < 1.0:
+		return Vector3.UP
+	return orbital_position.normalized()
+
+
+## East, the direction the surface turns towards: the cheap way into orbit.
+func get_east_direction() -> Vector3:
+	var east := Vector3.ZERO
+	if planet != null:
+		east = planet.get_omega_vector().cross(orbital_position)
+	if east.length_squared() < 1.0:
+		east = get_up_direction().cross(Vector3.FORWARD)
+	if east.length_squared() < 0.0001:
+		east = Vector3.RIGHT
+	return east.normalized()
+
+
+## Angle between the nose and the local vertical, in degrees (0 = straight up).
+func get_pitch_from_vertical_deg() -> float:
+	var nose: Vector3 = (Basis(attitude) * Vector3.UP).normalized()
+	return rad_to_deg(acos(clampf(nose.dot(get_up_direction()), -1.0, 1.0)))
+
+
+## Angle between the nose and the velocity vector, in degrees (0 = prograde).
+func get_prograde_offset_deg() -> float:
+	if orbital_velocity.length() < 5.0:
+		return 0.0
+	var nose: Vector3 = (Basis(attitude) * Vector3.UP).normalized()
+	return rad_to_deg(acos(clampf(nose.dot(orbital_velocity.normalized()), -1.0, 1.0)))
 
 
 func _rotate_attitude(omega: Vector3, delta: float) -> void:
@@ -708,6 +890,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				throttle_command = 0.0
 			KEY_G:
 				toggle_gear()
+			KEY_F:
+				toggle_assist(Assist.PROGRADE)
+			KEY_H:
+				toggle_assist(Assist.RETROGRADE)
+			KEY_R:
+				toggle_assist(Assist.ASCENT)
 			KEY_1:
 				set_time_warp(1)
 			KEY_2:
@@ -891,6 +1079,14 @@ func get_stack_height() -> float:
 	for part in parts:
 		total += part.get_height()
 	return total
+
+
+## Widest radius in the stack, used to keep the chase camera outside the hull.
+func get_stack_radius() -> float:
+	var widest: float = 0.0
+	for part in parts:
+		widest = maxf(widest, part.get_radius())
+	return widest
 
 
 ## Mass-weighted centre of mass in the vessel's local space.

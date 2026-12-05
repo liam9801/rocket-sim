@@ -3,13 +3,15 @@ extends Camera3D
 ## Locked chase camera.
 ##
 ## The vehicle never moves in world space (the floating origin moves the planet
-## instead), so the camera simply tracks the stack's centre. Two things make it
-## easy to fly with:
+## instead), so the camera simply tracks the stack's centre. It is deliberately
+## close: the stack fills most of the screen height, the way a sandbox rocket
+## builder presents the vehicle, so pitching over is something the player can
+## see instead of a distant needle.
 ##
-## * it always looks at the middle of the vehicle and picks a distance from the
-##   stack height, so the rocket can never leave the screen or be lost after a
-##   turn, a roll or a stage separation,
-## * the follow frame keeps the vehicle's pitch and yaw but drops its roll, so
+## * It always looks at the middle of the vehicle and picks a distance from the
+##   stack height and girth, so the rocket can never leave the screen or be lost
+##   after a turn, a roll or a stage separation.
+## * The follow frame keeps the vehicle's pitch and yaw but drops its roll, so
 ##   the horizon never spins when the player rolls.
 ##
 ## Dragging the screen orbits around the vehicle; the vehicle stays centred the
@@ -17,15 +19,18 @@ extends Camera3D
 ## camera back behind the stack.
 
 @export var target: FlightController
-## Fraction of the vehicle's height the camera frames; larger pulls back.
-@export var framing: float = 1.25
+## Fraction of the screen height the stack fills at the default zoom.
+@export_range(0.3, 0.95, 0.01) var view_fill: float = 0.82
 ## How quickly the camera catches up with the vehicle, in 1/s.
 @export var follow_speed: float = 8.0
 ## Degrees of orbit per point of drag.
-@export var orbit_sensitivity: float = 0.30
+@export var orbit_sensitivity: float = 0.18
 @export var zoom_min: float = 0.45
 @export var zoom_max: float = 3.5
-@export var min_distance: float = 18.0
+## Closest the camera may get to the stack centre, in metres.
+@export var min_distance: float = 12.0
+## Girth margin: the camera never sits closer than this many stack radii.
+@export var radius_margin: float = 7.0
 
 ## Orbit offsets applied around the vehicle, in degrees.
 var orbit_yaw_deg: float = 0.0
@@ -35,12 +40,12 @@ var zoom: float = 1.0
 
 var _rotation: Quaternion = Quaternion.IDENTITY
 var _centre: Vector3 = Vector3.ZERO
-var _distance: float = 60.0
+var _distance: float = 30.0
 var _initialized: bool = false
 
 
 func _ready() -> void:
-	near = 0.3
+	near = 0.25
 	_ensure_current()
 
 
@@ -64,9 +69,15 @@ func _process(delta: float) -> void:
 	var orbit := Basis(Vector3.UP, deg_to_rad(orbit_yaw_deg)) * Basis(Vector3.RIGHT, deg_to_rad(orbit_pitch_deg))
 	var wanted: Basis = (follow * orbit).orthonormalized()
 
-	var centre: Vector3 = rotated * Vector3(0.0, maxf(target.get_stack_height(), 6.0) * 0.5, 0.0)
-	var fit: float = maxf(target.get_stack_height(), 6.0) * framing / maxf(tan(deg_to_rad(fov * 0.5)), 0.15)
-	var wanted_distance: float = clampf(fit * zoom, min_distance, 2.0e7)
+	var height: float = maxf(target.get_stack_height(), 4.0)
+	var centre: Vector3 = rotated * Vector3(0.0, height * 0.5, 0.0)
+	# Distance that makes the stack fill `view_fill` of the screen height. The
+	# half-height of the view cone at distance d is d * tan(fov / 2), so the
+	# stack's half-height must equal that times the fill fraction.
+	var fill: float = clampf(view_fill, 0.3, 0.95)
+	var fit: float = (height * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.15) / fill
+	var girth: float = maxf(target.get_stack_radius(), 1.0) * radius_margin
+	var wanted_distance: float = clampf(maxf(fit, girth) * zoom, min_distance, 2.0e7)
 
 	if not _initialized:
 		_rotation = wanted.get_rotation_quaternion()

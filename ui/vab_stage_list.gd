@@ -8,6 +8,8 @@ extends Control
 
 signal part_moved(entry: VABPartEntry, stage_index: int)
 signal stage_swapped(stage_index: int, direction: int)
+## The × on a chip removes that part from the vehicle.
+signal part_removed(entry: VABPartEntry)
 
 const CARD_HEADER := 48.0
 const CHIP_HEIGHT := 38.0
@@ -40,6 +42,7 @@ var _moved: float = 0.0
 var _press_stage: int = -1
 var _press_direction: int = 0
 var _drag_entry: VABPartEntry = null
+var _delete_entry: VABPartEntry = null
 var _drag_position: Vector2 = Vector2.ZERO
 
 
@@ -114,6 +117,10 @@ func _relayout() -> void:
 					Vector2(8.0 * ui_scale, chip_y),
 					Vector2(size.x - 16.0 * ui_scale, CHIP_HEIGHT * ui_scale)
 				),
+				"remove": Rect2(
+					Vector2(size.x - 44.0 * ui_scale, chip_y + 5.0 * ui_scale),
+					Vector2(28.0 * ui_scale, CHIP_HEIGHT * ui_scale - 10.0 * ui_scale)
+				),
 			})
 			chip_y += (CHIP_HEIGHT + 4.0) * ui_scale
 		card["chips"] = chips
@@ -167,6 +174,8 @@ func handle_touch(index: int, position: Vector2, pressed: bool) -> void:
 		_moved = 0.0
 		_press_stage = -1
 		_press_direction = 0
+		_drag_entry = null
+		_delete_entry = null
 		var content: Vector2 = position + Vector2(0.0, scroll)
 		for card in _cards:
 			if (card["up"] as Rect2).has_point(content):
@@ -179,6 +188,12 @@ func handle_touch(index: int, position: Vector2, pressed: bool) -> void:
 				return
 		for card in _cards:
 			for chip in card["chips"]:
+				if (chip["remove"] as Rect2).has_point(content):
+					_delete_entry = chip["entry"] as VABPartEntry
+					queue_redraw()
+					return
+		for card in _cards:
+			for chip in card["chips"]:
 				if (chip["rect"] as Rect2).has_point(content):
 					_drag_entry = chip["entry"] as VABPartEntry
 					_drag_position = position
@@ -189,7 +204,11 @@ func handle_touch(index: int, position: Vector2, pressed: bool) -> void:
 	if index != _touch:
 		return
 	_touch = -99
-	if _press_stage >= 0 and _moved < 16.0:
+	if _delete_entry != null:
+		if _moved < 16.0:
+			part_removed.emit(_delete_entry)
+		_delete_entry = null
+	elif _press_stage >= 0 and _moved < 16.0:
 		stage_swapped.emit(_press_stage, _press_direction)
 	elif _drag_entry != null:
 		var target: int = _stage_at(position)
@@ -290,6 +309,18 @@ func _draw() -> void:
 				int(round(10.0 * ui_scale)),
 				TEXT_DIM
 			)
+			# Remove affordance: tap the × to take this piece back off.
+			var remove_rect: Rect2 = chip["remove"]
+			var remove_drawn := Rect2(
+				Vector2(remove_rect.position.x, remove_rect.position.y - scroll),
+				remove_rect.size
+			)
+			var hot: bool = _delete_entry == entry
+			draw_rect(remove_drawn, Color(0.55, 0.16, 0.16, 0.55) if hot else Color(1.0, 1.0, 1.0, 0.07))
+			var cross_size: float = 4.0 * ui_scale
+			var cross_centre: Vector2 = remove_drawn.get_center()
+			draw_line(cross_centre + Vector2(-cross_size, -cross_size), cross_centre + Vector2(cross_size, cross_size), DANGER, maxf(1.5, 2.0 * ui_scale))
+			draw_line(cross_centre + Vector2(cross_size, -cross_size), cross_centre + Vector2(-cross_size, cross_size), DANGER, maxf(1.5, 2.0 * ui_scale))
 
 	# Floating chip while dragging between stages.
 	if _drag_entry != null:

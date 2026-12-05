@@ -119,6 +119,24 @@ func remove_last() -> bool:
 	return true
 
 
+## Takes one part back off the vehicle. Returns false when it was not placed.
+func remove_entry(entry: VABPartEntry) -> bool:
+	if entry == null:
+		return false
+	if radials.has(entry):
+		radials.erase(entry)
+		_history.erase(entry)
+		auto_assign_stages()
+		return true
+	var index: int = stack.find(entry)
+	if index < 0:
+		return false
+	_remove_stack_at(index)
+	_history.erase(entry)
+	auto_assign_stages()
+	return true
+
+
 ## Index of the lowest tank in the stack, or -1 when there is nothing to mount to.
 func radial_host_index() -> int:
 	for i in stack.size():

@@ -12,6 +12,7 @@ signal clear_requested
 signal symmetry_changed(value: int)
 signal part_moved(entry: VABPartEntry, stage_index: int)
 signal stage_swapped(stage_index: int, direction: int)
+signal part_removed(entry: VABPartEntry)
 signal launch_requested
 ## Load a ready-made vehicle from RocketBlueprints.
 signal blueprint_load_requested(blueprint_name: String)
@@ -84,6 +85,7 @@ func bind(rocket_builder: VABRocketBuilder) -> void:
 	part_list.part_selected.connect(_on_part_selected)
 	stage_list.part_moved.connect(_on_stage_part_moved)
 	stage_list.stage_swapped.connect(_on_stage_swapped)
+	stage_list.part_removed.connect(_on_stage_part_removed)
 	refresh()
 
 
@@ -120,6 +122,10 @@ func _on_stage_swapped(stage_index: int, direction: int) -> void:
 	stage_swapped.emit(stage_index, direction)
 
 
+func _on_stage_part_removed(entry: VABPartEntry) -> void:
+	part_removed.emit(entry)
+
+
 # --- Layout -----------------------------------------------------------------
 
 func _layout() -> void:
@@ -142,7 +148,9 @@ func _layout() -> void:
 		size.y - top - 26.0 * _scale
 	)
 
-	var list_header: float = 96.0 * _scale
+	# The part picker owns its own category tabs, so the header only carries the
+	# title, one line of build advice and the radial symmetry switch.
+	var list_header: float = 58.0 * _scale
 	part_list.position = _left_panel.position + Vector2(10.0 * _scale, list_header)
 	part_list.size = Vector2(_left_panel.size.x - 20.0 * _scale, _left_panel.size.y - list_header - 10.0 * _scale)
 	stage_list.position = _right_panel.position + Vector2(10.0 * _scale, 44.0 * _scale)
@@ -175,10 +183,14 @@ func _layout() -> void:
 		))
 
 	_symmetry_rects.clear()
+	var sym_size := Vector2(32.0, 26.0) * _scale
+	var sym_gap: float = 4.0 * _scale
+	var sym_right: float = _left_panel.end.x - 10.0 * _scale
+	var sym_start: float = sym_right - sym_size.x * 3.0 - sym_gap * 2.0
 	for i in 3:
 		_symmetry_rects.append(Rect2(
-			Vector2(_left_panel.position.x + (14.0 + float(i) * 78.0) * _scale, _left_panel.position.y + 44.0 * _scale),
-			Vector2(72.0, 34.0) * _scale
+			Vector2(sym_start + float(i) * (sym_size.x + sym_gap), _left_panel.position.y + 10.0 * _scale),
+			sym_size
 		))
 
 
@@ -419,17 +431,25 @@ func _draw_readout(index: int, label: String, value: String, color: Color) -> vo
 func _draw_panels() -> void:
 	draw_style_box(_panel_style, _left_panel)
 	_text(
-		Vector2(_left_panel.position.x + 16.0 * _scale, _left_panel.position.y + 28.0 * _scale),
+		Vector2(_left_panel.position.x + 14.0 * _scale, _left_panel.position.y + 26.0 * _scale),
 		"PARTS",
 		int(round(15.0 * _scale)),
 		ACCENT
 	)
 	_text(
-		Vector2(_left_panel.position.x + 16.0 * _scale, _left_panel.position.y + 86.0 * _scale),
-		"RADIAL SYMMETRY",
+		Vector2(_left_panel.position.x + 14.0 * _scale, _left_panel.position.y + 46.0 * _scale),
+		_builder_hint(),
 		int(round(10.0 * _scale)),
 		TEXT_DIM
 	)
+	if not _symmetry_rects.is_empty():
+		var sym_label_y: float = _left_panel.position.y + 27.0 * _scale
+		_text(
+			Vector2(_symmetry_rects[0].position.x - 34.0 * _scale, sym_label_y),
+			"SYM",
+			int(round(10.0 * _scale)),
+			TEXT_DIM
+		)
 
 	var symmetry: int = 1
 	if builder != null:
@@ -481,8 +501,17 @@ func _draw_toast() -> void:
 	)
 
 
+## One line of build advice, so the next piece to add is never a guess.
+func _builder_hint() -> String:
+	if builder == null or builder.is_empty():
+		return "START: TANK THEN ENGINE"
+	if not builder.has_engine():
+		return "ADD AN ENGINE TO LIFT"
+	return "%d PIECES - TAP TO ADD" % builder.total_parts()
+
+
 func _draw_hint() -> void:
-	var hint: String = "1 finger: orbit   2 fingers: pan / pinch   tap a part to add it   TAB: 2D / 3D"
+	var hint: String = "tap a part to add it  |  x on a stage chip removes it  |  1 finger orbits  |  TAB 2D / 3D"
 	var font_size: int = int(round(11.0 * _scale))
 	var width: float = _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left_edge: float = _left_panel.end.x + 12.0 * _scale

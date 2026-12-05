@@ -24,6 +24,7 @@ func _ready() -> void:
 	hud.symmetry_changed.connect(_on_symmetry_changed)
 	hud.part_moved.connect(_on_part_moved)
 	hud.stage_swapped.connect(_on_stage_swapped)
+	hud.part_removed.connect(_on_part_removed)
 	hud.launch_requested.connect(_on_launch_requested)
 	hud.blueprint_load_requested.connect(_on_blueprint_load_requested)
 	hud.view_mode_changed.connect(_on_view_mode_changed)
@@ -63,6 +64,12 @@ func _on_part_moved(entry: VABPartEntry, stage_index: int) -> void:
 		hud.refresh()
 		return
 	_rebuild()
+
+
+func _on_part_removed(entry: VABPartEntry) -> void:
+	if builder.remove_entry(entry):
+		_rebuild()
+		hud.flash("REMOVED %s" % entry.display_name().to_upper())
 
 
 func _on_stage_swapped(stage_index: int, direction: int) -> void:
