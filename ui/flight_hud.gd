@@ -22,6 +22,9 @@ const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 const JOY_DEADZONE := 0.12
 ## Height of the always-on vessel window, in layout points.
 const VESSEL_VIEW_HEIGHT := 176.0
+## Shown in the corner of the screen and burned into every debug snapshot, so a
+## stale build can be told apart from a broken one without opening any files.
+const BUILD_TAG := "BUILD 05 DEC 2026 / DIAG"
 
 var vessel: FlightController
 var staging: StagingController
@@ -59,6 +62,11 @@ var _guidance_rect: Rect2
 var _vessel_view: SubViewport
 var _vessel_camera: Camera3D
 var _vessel_view_rect: Rect2
+
+# One-line live readout of what the renderer is being given. The iPad has no
+# console, so these numbers have to be on the screen to be readable.
+var _diag_text: String = ""
+var _diag_timer: float = 0.0
 
 # Touch state.
 var _finger_roles: Dictionary = {}
@@ -193,6 +201,7 @@ func _flash(message: String, color: Color) -> void:
 
 
 func _process(delta: float) -> void:
+	_tick_diagnostics(delta)
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
 	if vessel == null:
@@ -396,12 +405,14 @@ func _draw() -> void:
 	_draw_warp_bar()
 	_draw_map_button()
 	_draw_snap_button()
+	_draw_diagnostics()
 	_draw_vessel_view()
 	_draw_lock_box()
 	_draw_assists()
 	_draw_guidance()
 	_draw_banner()
 	_draw_footer()
+	_draw_build_tag()
 	if _paused:
 		_draw_pause_overlay()
 
@@ -679,6 +690,62 @@ func _draw_warp_bar() -> void:
 	)
 
 
+# --- Diagnostics -----------------------------------------------------------
+
+## Refreshes the readout at 2 Hz; counting meshes every frame would be wasteful.
+func _tick_diagnostics(delta: float) -> void:
+	_diag_timer -= delta
+	if _diag_timer > 0.0:
+		return
+	_diag_timer = 0.5
+	_refresh_diagnostics()
+
+
+func _refresh_diagnostics() -> void:
+	var mesh_total: int = 0
+	var mesh_visible: int = 0
+	if vessel != null:
+		for node in vessel.find_children("*", "MeshInstance3D", true, false):
+			var mesh_instance := node as MeshInstance3D
+			if mesh_instance == null:
+				continue
+			mesh_total += 1
+			if mesh_instance.is_visible_in_tree():
+				mesh_visible += 1
+	var camera_text: String = "CAM --"
+	if chase_camera != null:
+		camera_text = "CAM %.0f m %s" % [
+			chase_camera.get_view_distance(),
+			"ON" if chase_camera.is_position_in_frustum(chase_camera.get_focus_point()) else "OFF",
+		]
+	_diag_text = "%s | MESH %d/%d | %s | %s" % [
+		_renderer_label(), mesh_visible, mesh_total, camera_text, _probe_label()
+	]
+
+
+func _renderer_label() -> String:
+	var method: String = str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "?"))
+	var adapter: String = RenderingServer.get_video_adapter_name()
+	if adapter.is_empty():
+		adapter = "NO GPU NAME"
+	if adapter.length() > 16:
+		adapter = adapter.substr(0, 16)
+	return "3D %s/%s" % [method, adapter]
+
+
+## State of the flight scene's magenta marker. It is drawn with depth testing
+## off, so it is visible whenever the 3D view renders at all.
+func _probe_label() -> String:
+	if vessel == null:
+		return "PROBE --"
+	var probe := vessel.get_node_or_null("DebugProbe") as MeshInstance3D
+	if probe == null:
+		return "PROBE MISSING"
+	if not probe.is_visible_in_tree():
+		return "PROBE HIDDEN"
+	return "PROBE ON"
+
+
 func _draw_map_button() -> void:
 	var open: bool = map_view != null and map_view.is_open()
 	draw_style_box(_button_style if open else _panel_soft_style, _map_button)
@@ -694,6 +761,30 @@ func _draw_map_button() -> void:
 func _draw_snap_button() -> void:
 	draw_style_box(_panel_soft_style, _snap_button)
 	_centered(_snap_button, "SNAP", int(round(14.0 * _scale)), TEXT_DIM)
+
+
+## The renderer readout, centred under the top button row.
+func _draw_diagnostics() -> void:
+	if _diag_text.is_empty():
+		return
+	var font_size: int = int(round(11.0 * _scale))
+	var width: float = _font.get_string_size(_diag_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var strip := Rect2(
+		Vector2(size.x * 0.5 - width * 0.5 - 14.0 * _scale, _pause_button.end.y + 10.0 * _scale),
+		Vector2(width + 28.0 * _scale, 26.0 * _scale)
+	)
+	draw_style_box(_panel_soft_style, strip)
+	_text(
+		Vector2(strip.position.x + 14.0 * _scale, strip.position.y + 18.0 * _scale),
+		_diag_text, font_size, ACCENT
+	)
+
+
+func _draw_build_tag() -> void:
+	_text(
+		Vector2(_telemetry_rect.position.x, size.y - 10.0 * _scale),
+		BUILD_TAG, int(round(9.0 * _scale)), Color(0.55, 0.65, 0.75, 0.7)
+	)
 
 
 ## Builds the small always-on window that looks at the rocket from outside.
