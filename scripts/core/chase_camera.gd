@@ -89,7 +89,9 @@ func _follow_target(delta: float, snap: bool) -> void:
 	var follow := Basis(right, up, right.cross(up)).orthonormalized()
 
 	var height: float = maxf(target.get_stack_height(), 4.0)
-	var centre: Vector3 = rotated * Vector3(0.0, height * 0.5, 0.0)
+	# World space: the stack hangs off the vessel's own node, not off the world
+	# origin, so the camera still finds it if the vessel is ever offset.
+	var centre: Vector3 = target.global_position + rotated * Vector3(0.0, height * 0.5, 0.0)
 
 	# Distance that makes the stack fill `view_fill` of the screen height. The
 	# half-height of the view cone at distance d is d * tan(fov / 2), so the
@@ -101,7 +103,7 @@ func _follow_target(delta: float, snap: bool) -> void:
 	if not is_finite(wanted_distance) or wanted_distance < 1.0:
 		wanted_distance = maxf(height * 1.25, min_distance)
 	if not centre.is_finite():
-		centre = Vector3(0.0, height * 0.5, 0.0)
+		centre = target.global_position + Vector3(0.0, height * 0.5, 0.0)
 
 	if snap or not _has_target:
 		_centre = centre

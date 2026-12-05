@@ -20,6 +20,8 @@ const DANGER := Color(1.0, 0.38, 0.36, 1.0)
 const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 ## Fraction of the joystick travel that is ignored, so a resting thumb is neutral.
 const JOY_DEADZONE := 0.12
+## Height of the always-on vessel window, in layout points.
+const VESSEL_VIEW_HEIGHT := 176.0
 
 var vessel: FlightController
 var staging: StagingController
@@ -52,6 +54,12 @@ var _joy_hit: Rect2
 var _assist_rects: Array[Rect2] = []
 var _guidance_rect: Rect2
 
+# Vessel window: a second camera that always frames the rocket from outside, so
+# the vehicle is visible even if the chase view is pointed somewhere else.
+var _vessel_view: SubViewport
+var _vessel_camera: Camera3D
+var _vessel_view_rect: Rect2
+
 # Touch state.
 var _finger_roles: Dictionary = {}
 var _joy_touch: int = -99
@@ -81,6 +89,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process_input(true)
 	_build_styles()
+	_build_vessel_view()
 	_layout()
 
 
@@ -189,6 +198,7 @@ func _process(delta: float) -> void:
 	if vessel == null:
 		queue_redraw()
 		return
+	_update_vessel_view()
 	if not _paused:
 		# Push joystick input into the vehicle.
 		vessel.touch_pitch = -_joy_vector.y
@@ -241,6 +251,19 @@ func _layout() -> void:
 			Vector2(margin + float(i) * (assist_size.x + 8.0 * _scale), assist_y),
 			assist_size
 		))
+
+	# Vessel window sits under the telemetry panel, above the assist row. It is
+	# dropped on screens too short to hold it rather than overlapping a control.
+	var view_top: float = _telemetry_rect.end.y + 16.0 * _scale
+	var view_bottom: float = assist_y - 12.0 * _scale
+	var view_height: float = minf(VESSEL_VIEW_HEIGHT * _scale, view_bottom - view_top)
+	if view_height < 84.0 * _scale:
+		_vessel_view_rect = Rect2()
+	else:
+		_vessel_view_rect = Rect2(
+			Vector2(margin, view_top),
+			Vector2(view_height * 1.15, view_height)
+		)
 
 	# The director lives in the right-hand column, under the status panel and the
 	# flash banner, so it never covers the vehicle in the middle of the view.
@@ -373,6 +396,7 @@ func _draw() -> void:
 	_draw_warp_bar()
 	_draw_map_button()
 	_draw_snap_button()
+	_draw_vessel_view()
 	_draw_lock_box()
 	_draw_assists()
 	_draw_guidance()
@@ -670,6 +694,68 @@ func _draw_map_button() -> void:
 func _draw_snap_button() -> void:
 	draw_style_box(_panel_soft_style, _snap_button)
 	_centered(_snap_button, "SNAP", int(round(14.0 * _scale)), TEXT_DIM)
+
+
+## Builds the small always-on window that looks at the rocket from outside.
+##
+## It shares the scene's `World3D`, so it draws the real vehicle with the real
+## materials, but through its own camera. Whatever the chase view is doing, the
+## rocket is framed here.
+func _build_vessel_view() -> void:
+	if _vessel_view != null:
+		return
+	if not is_inside_tree():
+		return
+	var view := SubViewport.new()
+	view.name = "VesselView"
+	view.size = Vector2i(230, 200)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.handle_input_locally = false
+	view.world_3d = get_viewport().world_3d
+	add_child(view)
+	var camera := Camera3D.new()
+	camera.name = "VesselViewCamera"
+	camera.near = 0.5
+	camera.far = 4000.0
+	camera.fov = 45.0
+	camera.current = true
+	view.add_child(camera)
+	_vessel_view = view
+	_vessel_camera = camera
+
+
+## Frames the vehicle from a fixed outside angle, sized from the stack itself.
+func _update_vessel_view() -> void:
+	if _vessel_camera == null or vessel == null or vessel.parts.is_empty():
+		return
+	if not _vessel_camera.is_inside_tree():
+		return
+	# No point rendering a window that is not on screen (very short displays).
+	var shown: bool = _vessel_view_rect.size.x > 10.0
+	_vessel_view.render_target_update_mode = (
+		SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
+	)
+	if not shown:
+		return
+	var height: float = maxf(vessel.get_stack_height(), 4.0)
+	var centre: Vector3 = vessel.global_position + Basis(vessel.attitude) * Vector3(0.0, height * 0.5, 0.0)
+	var distance: float = maxf(height * 1.65, 14.0)
+	var eye: Vector3 = centre + Vector3(0.75, 0.35, 1.0).normalized() * distance
+	_vessel_camera.far = maxf(distance * 3.0, 200.0)
+	_vessel_camera.global_position = eye
+	_vessel_camera.look_at(centre, Vector3.UP)
+
+
+func _draw_vessel_view() -> void:
+	if _vessel_view == null or _vessel_view_rect.size.x < 10.0:
+		return
+	draw_rect(_vessel_view_rect.grow(3.0 * _scale), Color(0.02, 0.04, 0.07, 0.94), true)
+	draw_texture_rect(_vessel_view.get_texture(), _vessel_view_rect, false)
+	draw_rect(_vessel_view_rect, PANEL_EDGE, false, maxf(1.0, 1.4 * _scale))
+	_text(
+		Vector2(_vessel_view_rect.position.x, _vessel_view_rect.position.y - 5.0 * _scale),
+		"VESSEL", int(round(10.0 * _scale)), ACCENT
+	)
 
 
 ## Camera lock brackets around the vehicle.

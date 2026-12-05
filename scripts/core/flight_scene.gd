@@ -9,6 +9,11 @@ const SITE_ALTITUDE_M := 2.0
 const TERRAIN_VISIBLE_ALTITUDE_M := 150000.0
 const FAR_PLANE_MIN := 20000000.0
 const FAR_PLANE_MAX := 1.0e13
+## Delay before the automatic snapshot, so the first frames are already drawn.
+const AUTO_SHOT_DELAY_S := 2.0
+
+## One automatic snapshot per app run: restarts must not fill the folder.
+static var _auto_shot_written: bool = false
 
 @onready var vessel: FlightController = $Vessel
 @onready var floating_origin: FloatingOrigin = $FloatingOrigin
@@ -84,6 +89,7 @@ func _ready() -> void:
 	hud.bind(vessel, staging)
 	hud.debug_capture_requested.connect(_capture_debug_shot)
 	map_view.bind(vessel)
+	_write_startup_snapshot()
 
 
 func _process(_delta: float) -> void:
@@ -159,6 +165,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # --- Debug snapshot --------------------------------------------------------
 
+## Writes one snapshot without being asked, so a picture of what the game drew
+## exists even if the player never finds SNAP or F12.
+func _write_startup_snapshot() -> void:
+	if _auto_shot_written:
+		return
+	_auto_shot_written = true
+	await get_tree().create_timer(AUTO_SHOT_DELAY_S).timeout
+	if not is_inside_tree():
+		return
+	await _capture_debug_shot()
+
 ## Saves a PNG of the current frame plus a text report of what the renderer is
 ## being asked to draw, then prints the report. F12 or the SNAP button triggers
 ## it, so the vehicle can be diagnosed on the iPad without a console.
@@ -175,6 +192,7 @@ func _capture_debug_shot() -> void:
 ## Writes `image` and `report` next to each other and prints the report.
 ## Returns the PNG path, or an empty string when the image could not be saved.
 func _save_debug_shot(image: Image, report: String) -> String:
+	report = report + "\n" + _image_summary(image)
 	print(report)
 	var folder: String = _debug_shot_folder()
 	var made_error: Error = DirAccess.make_dir_recursive_absolute(folder)
@@ -197,6 +215,28 @@ func _save_debug_shot(image: Image, report: String) -> String:
 		return ""
 	print("Debug shot saved: %s" % ProjectSettings.globalize_path(image_path))
 	return image_path
+
+
+## What the captured frame actually contains. A mean brightness of 0.00 means the
+## platform handed back a black image, which is a capture or renderer problem
+## rather than a camera one.
+func _image_summary(image: Image) -> String:
+	if image == null or image.is_empty():
+		return "image: EMPTY (nothing was rendered to the viewport)"
+	var sample: Image = image.duplicate() as Image
+	sample.resize(32, 32, Image.INTERPOLATE_BILINEAR)
+	var total: float = 0.0
+	var darkest: float = 1.0
+	var brightest: float = 0.0
+	for y in 32:
+		for x in 32:
+			var luminance: float = sample.get_pixel(x, y).get_luminance()
+			total += luminance
+			darkest = minf(darkest, luminance)
+			brightest = maxf(brightest, luminance)
+	return "image: %d x %d   mean brightness %.2f   range %.2f - %.2f" % [
+		image.get_width(), image.get_height(), total / 1024.0, darkest, brightest
+	]
 
 
 ## Documents folder when the platform exposes one (visible in the iPad Files
