@@ -9,12 +9,15 @@ extends Control
 ## Raised when SNAP is tapped; the flight scene writes the screenshot and report.
 signal debug_capture_requested
 
-const PANEL_BG := Color(0.035, 0.055, 0.085, 0.82)
-const PANEL_BG_SOFT := Color(0.05, 0.075, 0.11, 0.66)
-const PANEL_EDGE := Color(0.42, 0.76, 1.0, 0.30)
-const TEXT_MAIN := Color(0.94, 0.97, 1.0, 1.0)
-const TEXT_DIM := Color(0.60, 0.71, 0.82, 1.0)
-const ACCENT := Color(0.38, 0.83, 1.0, 1.0)
+## Neutral charcoal panels, white type and one hot orange highlight: the same
+## quiet, high-contrast HUD language the game that inspired this screen uses.
+const PANEL_BG := Color(0.055, 0.06, 0.07, 0.80)
+const PANEL_BG_SOFT := Color(0.08, 0.085, 0.10, 0.62)
+const PANEL_EDGE := Color(1.0, 1.0, 1.0, 0.12)
+const TEXT_MAIN := Color(0.96, 0.97, 0.98, 1.0)
+const TEXT_DIM := Color(0.62, 0.65, 0.69, 1.0)
+const ACCENT := Color(0.94, 0.96, 1.0, 1.0)
+const HOT := Color(1.0, 0.58, 0.18, 1.0)
 const AMBER := Color(1.0, 0.72, 0.30, 1.0)
 const DANGER := Color(1.0, 0.38, 0.36, 1.0)
 const GOOD := Color(0.45, 0.94, 0.62, 1.0)
@@ -22,7 +25,7 @@ const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 const JOY_DEADZONE := 0.12
 ## Shown in the corner of the screen and burned into every debug snapshot, so a
 ## stale build can be told apart from a broken one without opening any files.
-const BUILD_TAG := "BUILD NAV+TARGET / 06 DEC 2026"
+const BUILD_TAG := "BUILD FLAT PARTS / 06 DEC 2026"
 
 var vessel: FlightController
 var staging: StagingController
@@ -356,13 +359,13 @@ func _build_styles() -> void:
 
 	_panel_soft_style = StyleBoxFlat.new()
 	_panel_soft_style.bg_color = PANEL_BG_SOFT
-	_panel_soft_style.border_color = Color(0.42, 0.76, 1.0, 0.14)
+	_panel_soft_style.border_color = Color(1.0, 1.0, 1.0, 0.08)
 	_panel_soft_style.set_border_width_all(1)
 	_panel_soft_style.set_corner_radius_all(radius)
 
 	_button_style = StyleBoxFlat.new()
-	_button_style.bg_color = Color(0.10, 0.24, 0.36, 0.92)
-	_button_style.border_color = ACCENT
+	_button_style.bg_color = Color(0.17, 0.18, 0.21, 0.94)
+	_button_style.border_color = HOT
 	_button_style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
 	_button_style.set_corner_radius_all(radius)
 
@@ -379,13 +382,13 @@ func _build_styles() -> void:
 	_restart_style.set_corner_radius_all(radius)
 
 	_track_style = StyleBoxFlat.new()
-	_track_style.bg_color = Color(0.06, 0.08, 0.12, 0.9)
-	_track_style.border_color = PANEL_EDGE
+	_track_style.bg_color = Color(0.08, 0.085, 0.10, 0.9)
+	_track_style.border_color = Color(1.0, 1.0, 1.0, 0.18)
 	_track_style.set_border_width_all(1)
 	_track_style.set_corner_radius_all(int(round(18.0 * _scale)))
 
 	_fill_style = StyleBoxFlat.new()
-	_fill_style.bg_color = Color(0.24, 0.62, 0.86, 0.55)
+	_fill_style.bg_color = Color(HOT.r, HOT.g, HOT.b, 0.72)
 	_fill_style.set_corner_radius_all(int(round(16.0 * _scale)))
 
 
@@ -545,15 +548,15 @@ func _draw_status() -> void:
 
 
 func _draw_joystick() -> void:
-	draw_circle(_joy_center, _joy_radius, Color(0.04, 0.07, 0.10, 0.55))
-	draw_arc(_joy_center, _joy_radius, 0.0, TAU, 64, Color(0.42, 0.76, 1.0, 0.35), 2.0, true)
-	draw_arc(_joy_center, _joy_radius * 0.55, 0.0, TAU, 48, Color(0.42, 0.76, 1.0, 0.18), 1.5, true)
+	draw_circle(_joy_center, _joy_radius, Color(0.05, 0.055, 0.065, 0.55))
+	draw_arc(_joy_center, _joy_radius, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.26), 2.0, true)
+	draw_arc(_joy_center, _joy_radius * 0.55, 0.0, TAU, 48, Color(1.0, 1.0, 1.0, 0.12), 1.5, true)
 	draw_line(_joy_center - Vector2(_joy_radius * 0.75, 0.0), _joy_center + Vector2(_joy_radius * 0.75, 0.0), Color(1, 1, 1, 0.10), 1.0)
 	draw_line(_joy_center - Vector2(0.0, _joy_radius * 0.75), _joy_center + Vector2(0.0, _joy_radius * 0.75), Color(1, 1, 1, 0.10), 1.0)
 
 	var knob := _joy_center + _joy_vector * _joy_radius * 0.72
-	draw_circle(knob, 34.0 * _scale, Color(0.16, 0.34, 0.48, 0.95))
-	draw_arc(knob, 34.0 * _scale, 0.0, TAU, 48, ACCENT, 2.0, true)
+	draw_circle(knob, 34.0 * _scale, Color(0.22, 0.23, 0.26, 0.95))
+	draw_arc(knob, 34.0 * _scale, 0.0, TAU, 48, HOT, 2.0, true)
 	_text(
 		_joy_center - Vector2(0.0, _joy_radius + 14.0 * _scale),
 		"PITCH / YAW",
@@ -678,8 +681,8 @@ func _draw_warp_bar() -> void:
 		var step: int = TimeWarp.STEPS[i]
 		var is_active: bool = step == active
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.10, 0.32, 0.46, 0.96) if is_active else Color(0.04, 0.08, 0.12, 0.82)
-		style.border_color = ACCENT if is_active else Color(0.42, 0.76, 1.0, 0.22)
+		style.bg_color = Color(0.19, 0.20, 0.23, 0.96) if is_active else Color(0.07, 0.075, 0.085, 0.82)
+		style.border_color = HOT if is_active else Color(1.0, 1.0, 1.0, 0.14)
 		style.set_border_width_all(int(maxf(1.0, (2.0 if is_active else 1.0) * _scale)))
 		style.set_corner_radius_all(int(round(10.0 * _scale)))
 		draw_style_box(style, rect)
