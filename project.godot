@@ -9,6 +9,8 @@ config_version=5
 config/name="Orbital Ascent"
 config/description="Realistic modular rocket simulator - vertical launch to orbit."
 run/main_scene="res://scenes/vab/vab_scene.tscn"
+; A 120 Hz iPad would otherwise draw every scene twice as often as it needs to.
+run/max_fps=60
 config/features=PackedStringArray("4.5", "Mobile")
 config/icon="res://icon.svg"
 

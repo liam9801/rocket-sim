@@ -44,6 +44,7 @@ var _launch_style: StyleBoxFlat
 var _button_style: StyleBoxFlat
 var _toggle_style: StyleBoxFlat
 var _toggle_active_style: StyleBoxFlat
+var _menu_style: StyleBoxFlat
 
 var _left_panel: Rect2
 var _right_panel: Rect2
@@ -256,6 +257,14 @@ func _build_styles() -> void:
 	_toggle_active_style.set_border_width_all(int(maxf(1.0, 2.0 * _scale)))
 	_toggle_active_style.set_corner_radius_all(int(round(9.0 * _scale)))
 
+	# Panel style for the blueprint drop-down, built once so opening the menu does
+	# not allocate a style box on every frame it is on screen.
+	_menu_style = StyleBoxFlat.new()
+	_menu_style.bg_color = Color(0.025, 0.045, 0.07, 0.98)
+	_menu_style.border_color = ACCENT
+	_menu_style.set_border_width_all(int(maxf(1.0, 1.0 * _scale)))
+	_menu_style.set_corner_radius_all(int(round(12.0 * _scale)))
+
 
 # --- Input ------------------------------------------------------------------
 
@@ -297,12 +306,17 @@ func _handle_press(index: int, position: Vector2, pressed: bool) -> void:
 			for i in _blueprint_rects.size():
 				if _blueprint_rects[i].has_point(position) and i < names.size():
 					_blueprint_open = false
+					queue_redraw()
 					blueprint_load_requested.emit(names[i])
 					return
 			_blueprint_open = false
+			queue_redraw()
 			return
 		if _load_rect.has_point(position):
 			_blueprint_open = true
+			# This control only repaints on refresh, so ask for the frame that shows
+			# the menu; without it the button looks dead.
+			queue_redraw()
 			return
 		if _launch_rect.has_point(position):
 			launch_requested.emit()
@@ -404,12 +418,7 @@ func _draw() -> void:
 func _draw_blueprint_menu() -> void:
 	if not _blueprint_open:
 		return
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.025, 0.045, 0.07, 0.98)
-	panel_style.border_color = ACCENT
-	panel_style.set_border_width_all(int(maxf(1.0, 1.0 * _scale)))
-	panel_style.set_corner_radius_all(int(round(12.0 * _scale)))
-	draw_style_box(panel_style, _blueprint_menu)
+	draw_style_box(_menu_style, _blueprint_menu)
 	_text(
 		Vector2(_blueprint_menu.position.x + 12.0 * _scale, _blueprint_menu.position.y + 21.0 * _scale),
 		"LOAD A BLUEPRINT", int(round(10.0 * _scale)), TEXT_DIM

@@ -22,7 +22,7 @@ const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 const JOY_DEADZONE := 0.12
 ## Shown in the corner of the screen and burned into every debug snapshot, so a
 ## stale build can be told apart from a broken one without opening any files.
-const BUILD_TAG := "BUILD REALISM / 06 DEC 2026"
+const BUILD_TAG := "BUILD REALISM+PERF / 06 DEC 2026"
 
 var vessel: FlightController
 var staging: StagingController

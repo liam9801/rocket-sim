@@ -31,8 +31,8 @@ const BASE_SCREEN_FRACTION := 0.74
 ## Ground recede rate relative to the vehicle scale: the first few hundred metres
 ## stay visible instead of the horizon leaving the screen instantly.
 const GROUND_COMPRESSION := 0.35
-const SKY_BANDS := 40
-const STAR_COUNT := 170
+const SKY_BANDS := 28
+const STAR_COUNT := 120
 ## Altitude the cloud bank stops being drawn at, in metres.
 const CLOUD_CEILING_M := 9000.0
 ## Cloud layers at their real altitudes. Each one is projected with the vehicle
@@ -63,12 +63,16 @@ var _smoke_timer: float = 0.0
 var _debris: Array[Dictionary] = []
 var _puffs: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
+var _font: Font
+## Measured body-label widths, so the label is not re-shaped every frame.
+var _label_widths: Dictionary = {}
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
 	_rng.seed = 20260706
+	_font = ThemeDB.fallback_font
 
 
 ## Connects the view to the vehicle whose parts it draws.
@@ -165,7 +169,9 @@ func _draw_stars(space: float, has_air: bool) -> void:
 		var twinkle: float = 0.70 + 0.30 * sin(_time * 1.7 + float(i) * 0.7)
 		var alpha: float = clampf(strength * twinkle, 0.0, 1.0) * 0.85
 		var radius: float = (0.8 + fposmod(hashed * 3.17, 1.0) * 1.5) * scale_factor
-		draw_circle(Vector2(x, y), radius, Color(1.0, 1.0, 1.0, alpha))
+		# A star is a couple of pixels wide: a square costs a fraction of a
+		# tessellated circle and is indistinguishable at this size.
+		draw_rect(Rect2(Vector2(x, y), Vector2(radius * 2.0, radius * 2.0)), Color(1.0, 1.0, 1.0, alpha))
 
 
 ## Sun and the world next to this one in the sky. Positions come from the real
@@ -242,11 +248,13 @@ func _draw_celestial_bodies(altitude: float) -> void:
 		if pixel_radius > 4.0 * scale_factor:
 			var label: String = body.body_name.to_upper()
 			var font_size: int = int(round(10.0 * scale_factor))
-			var width: float = ThemeDB.fallback_font.get_string_size(
-				label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size
-			).x
+			var key: String = "%s:%d" % [label, font_size]
+			var width: float = float(_label_widths.get(key, -1.0))
+			if width < 0.0:
+				width = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+				_label_widths[key] = width
 			draw_string(
-				ThemeDB.fallback_font,
+				_font,
 				Vector2(screen.x - width * 0.5, screen.y + pixel_radius + 14.0 * scale_factor),
 				label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size,
 				Color(0.90, 0.95, 1.0, 0.55)
@@ -275,7 +283,7 @@ func _draw_cloud_bank(altitude: float) -> void:
 	var horizon: float = _base_point().y - 26.0 * scale_factor
 	var drop: float = altitude * 0.055 * scale_factor
 	var drift: float = _time * 6.0 * scale_factor
-	for i in 11:
+	for i in 8:
 		var seed_value: float = float(i)
 		var x: float = fposmod(seed_value * 191.0 + drift, size.x + 460.0 * scale_factor) - 230.0 * scale_factor
 		var y: float = (
@@ -288,10 +296,10 @@ func _draw_cloud_bank(altitude: float) -> void:
 		var alpha: float = fade * 0.42 * (0.65 + 0.35 * fposmod(seed_value * 0.71, 1.0))
 		if alpha <= 0.01:
 			continue
-		for j in 4:
+		for j in 3:
 			_draw_cloud_puff(
-				Vector2(x + (float(j) - 1.5) * radius * 0.9, y + sin(float(j) * 2.1 + seed_value) * radius * 0.14),
-				radius * (0.60 + 0.08 * float(j % 2)),
+				Vector2(x + (float(j) - 1.0) * radius * 0.95, y + sin(float(j) * 2.1 + seed_value) * radius * 0.14),
+				radius * (0.68 + 0.10 * float(j % 2)),
 				alpha
 			)
 
@@ -311,16 +319,16 @@ func _draw_cloud_layers(altitude: float) -> void:
 			continue
 		var drift: float = _time * (7.0 + 3.0 * float(layer_index)) * scale_factor
 		var closeness: float = clampf(1.0 - absf(dy) / maxf(size.y, 1.0), 0.15, 1.0)
-		for i in 5:
+		for i in 4:
 			var seed_value: float = float(i + layer_index * 5)
 			var x: float = fposmod(seed_value * 263.0 + drift, size.x + 520.0 * scale_factor) - 260.0 * scale_factor
 			var radius: float = (30.0 + 14.0 * fposmod(seed_value * 0.53, 1.0)) * scale_factor * closeness
 			var alpha: float = 0.34 * closeness * (0.6 + 0.4 * fposmod(seed_value * 0.29, 1.0))
 			var puff_y: float = y + fposmod(seed_value * 47.0, 30.0) * scale_factor - 15.0 * scale_factor
-			for j in 4:
+			for j in 3:
 				_draw_cloud_puff(
-					Vector2(x + (float(j) - 1.5) * radius * 0.85, puff_y + sin(float(j) + seed_value) * radius * 0.12),
-					radius * (0.58 + 0.09 * float(j % 2)),
+					Vector2(x + (float(j) - 1.0) * radius * 0.95, puff_y + sin(float(j) + seed_value) * radius * 0.12),
+					radius * (0.66 + 0.10 * float(j % 2)),
 					alpha
 				)
 
@@ -1266,7 +1274,9 @@ func _draw_effects() -> void:
 
 
 func _draw_placeholder() -> void:
-	var font: Font = ThemeDB.fallback_font
+	# The 3D world is not rendered, so paint a backdrop of our own.
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.012, 0.022, 0.045))
+	var font: Font = _font
 	var message := "NO VEHICLE"
 	var font_size: int = int(round(20.0 * _ui_scale()))
 	var width: float = font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x

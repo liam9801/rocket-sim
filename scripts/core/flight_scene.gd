@@ -35,6 +35,11 @@ static var _auto_shot_written: bool = false
 
 var system := CelestialSystem.new()
 
+## The side view is opaque and covers the whole screen, so the 3D world under it
+## is never visible. Leaving it off saves an entire render pass - sky shader,
+## terrain, planet globes, shadows and MSAA - which is what made the iPad crawl.
+var _render_3d: bool = false
+
 # Camera input: one finger (or the mouse) orbits around the vehicle, two fingers
 # pinch to zoom. The vehicle stays centred the whole time.
 var _camera_touches: Dictionary = {}
@@ -43,6 +48,7 @@ var _mouse_orbiting: bool = false
 
 
 func _ready() -> void:
+	get_viewport().disable_3d = not _render_3d
 	system.setup()
 	var planet: PlanetData = system.get_body("Earth")
 	if planet == null:
@@ -97,8 +103,18 @@ func _ready() -> void:
 	_write_startup_snapshot()
 
 
+func _exit_tree() -> void:
+	# The VAB previews the stack in 3D, so hand the renderer back on the way out.
+	var root: Window = get_tree().root
+	if root != null:
+		root.disable_3d = false
+
+
 func _process(_delta: float) -> void:
 	if vessel == null or vessel.planet == null:
+		return
+	if not _render_3d:
+		# Everything below only positions 3D nodes that are not being rendered.
 		return
 	# The launch-site patch only exists while the vessel is over the launch body.
 	var over_site: bool = vessel.planet == floating_origin.surface_body
