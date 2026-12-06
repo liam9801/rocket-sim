@@ -1,1 +1,141 @@
-# rocket-sim
+# Port Melbourne: Drive
+
+An open-world driving game built in **Godot 4.7** (GDScript only) set in a 1:1
+recreation of **Port Melbourne, Victoria**, generated from real map data:
+every street, laneway, building footprint, pier, rail line, park and the
+Hobsons Bay shoreline is the real thing, streamed in as you drive.
+
+You can drive anywhere on the map: down Beach Street past Station Pier, through
+the Fishermans Bend warehouses, over the West Gate and Bolte bridge decks, and
+along the waterfront toward St Kilda.
+
+---
+
+## Why OpenStreetMap and not Google Maps
+
+The brief asked for Google Maps as the world source. Google's Photorealistic 3D
+Tiles are only licensed through the Map Tiles API and consumed with a Cesium /
+deck.gl web stack and a billed API key; there is no Godot plugin, and the tiles
+cannot be shipped inside a Godot project. So the world is built from
+**OpenStreetMap** instead: the same real-world geometry (roads, building
+footprints, coastline, piers) as vector data, extruded and shaded at runtime.
+The result is a real, navigable Port Melbourne with no API key, no network
+connection at play time, and no licensing surprises for the game itself.
+
+Map data (c) OpenStreetMap contributors, released under the ODbL 1.0. If you
+publish a build, keep that attribution (it is stored in the world file and shown
+in `WorldData.attribution`).
+
+---
+
+## Running it
+
+Requirements: Godot **4.7** (the project uses the Mobile renderer, Vulkan/Metal,
+which is what Xogot on iPadOS uses).
+
+1. Open the project folder in Godot 4.7 and press **F5** (main scene:
+   `scenes/main.tscn`).
+2. Or from a terminal:
+
+```bash
+godot --path .
+```
+
+A headless self-test runs the whole game logic without a renderer - it loads the
+world, streams chunks, settles the car on its suspension and drives it:
+
+```bash
+godot --headless --path . -- --selftest     # quick checks, quits by itself
+godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
+```
+
+### Controls
+
+| Action | Keyboard |
+| --- | --- |
+| Throttle / brake-reverse | W / S (or Up / Down) |
+| Steer | A / D (or Left / Right) |
+| Handbrake | Space |
+| Manual shift | Q / E |
+| Camera (chase / bonnet / cinema) | C |
+| Reset to nearest road | R |
+| Time of day (dawn, noon, golden hour, night) | T |
+| Headlights | L |
+| Help panel | H |
+| Quit | Esc |
+
+On iPad/Xogot the on-screen steering pads, pedals and handbrake appear
+automatically.
+
+---
+
+## What is in the box
+
+- **Streamed city** - 256 m chunks built from the baked map, loaded in a
+  1.5 km radius and unloaded behind you. Roads are clipped per chunk so there are
+  no seams and no duplicated geometry. Nearby chunks also get building
+  colliders (oriented boxes generated from the footprints).
+- **Roads** - real OSM ways with class, width and surface: motorway through
+  laneway, asphalt / concrete / gravel, lane markings generated in the shader
+  from road width, tyre-wear tracks, wet patches and puddles.
+- **Buildings** - 17,000 footprints extruded with parapets, a procedural facade
+  shader (window grid by floor height, shopfront glazing, roof gravel/metal) and
+  windows that light up after dark.
+- **Bridges** - OSM `bridge=yes` ways get a raised deck with ramps so the West
+  Gate and Bolte bridges are drivable rather than painted on.
+- **Harbour** - the Port Phillip Bay and inland lakes are rasterised into a
+  signed-distance shoreline baked from the real water relation. The water shader
+  turns that distance field into a smooth coast with foam, animated ripples and
+  depth-based colour.
+- **Car** - a procedurally modelled coupe (lofted body, glazed cabin, lights,
+  wing, spoked wheels) on a custom four-strut suspension with a torque-curve
+  engine, six-speed auto gearbox, friction-circle tyres, downforce and
+  handbrake drifts. Grass and gravel have less grip; the bay will swallow you.
+- **Traffic** - ambient cars cruise the actual street graph, turn at real
+  junctions and respect one-way tags.
+- **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
+  full day/night cycle, fog, ACES tonemapping, glow, and a speed-reactive
+  post pass with radial blur and chromatic aberration.
+- **HUD** - analogue speedo with rev ring and gear badge, live minimap drawn
+  from the same road data, street name, clock and help card.
+- **Audio** - engine, tyre squeal and wind are synthesised at runtime with
+  `AudioStreamGenerator`, so there are no audio assets to ship.
+
+## Project layout
+
+```
+scripts/core/game.gd          bootstrap: environment, world, car, HUD, self-test
+scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
+scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
+scripts/world/chunk_manager.gd streaming + collider lifecycle
+scripts/vehicle/car.gd        vehicle simulation
+scripts/vehicle/car_mesh.gd   procedural hero car
+scripts/vehicle/car_camera.gd chase / bonnet / cinematic cameras
+scripts/vehicle/car_audio.gd  procedural engine and tyre audio
+scripts/vehicle/traffic_manager.gd ambient traffic on the OSM street graph
+scripts/ui/                   HUD, speedometer, minimap, touch controls
+shaders/                      sky, asphalt, building, ground, water, post
+world/port_melbourne.json     baked map (3 MB)   world/water_distance.png
+tools/convert_osm.py          OSM -> game world converter
+tools/fetch_world.sh          refetch the map from Overpass and rebuild
+```
+
+## Rebuilding the map
+
+```bash
+./tools/fetch_world.sh
+```
+
+This refetches the Port Melbourne extract and the Port Phillip Bay relation and
+rewrites `world/port_melbourne.json` plus the shoreline distance texture. To
+retarget the game to another suburb, change `BBOX` in the script and the
+projection origin (`LAT0` / `LON0`) in `tools/convert_osm.py`.
+
+## Performance notes
+
+Tuning lives at the top of `scripts/world/chunk_manager.gd`:
+`BUILD_RADIUS`, `UNLOAD_RADIUS`, `COLLIDER_RADIUS` and
+`MAX_BUILDS_PER_FRAME`. On an iPad, lowering `BUILD_RADIUS` to ~900 m and the
+shadow split distance in `scripts/core/game.gd` keeps the frame rate up. The
+renderer is the Mobile one; MSAA 2x is on, glow and depth fog are enabled and
+volumetric effects are not used.

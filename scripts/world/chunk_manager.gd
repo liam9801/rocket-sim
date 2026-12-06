@@ -1,0 +1,139 @@
+class_name ChunkManager
+extends Node3D
+## Streams the city in and out around the player. Geometry is built per 256 m
+## chunk from the baked OSM data; nearby chunks also get building colliders.
+
+const BUILD_RADIUS: float = 1500.0
+const UNLOAD_RADIUS: float = 1980.0
+const COLLIDER_RADIUS: float = 620.0
+const MAX_BUILDS_PER_FRAME: int = 2
+
+var target: Node3D
+
+var built_triangles: int = 0
+
+var _chunks: Dictionary = {}
+var _queue: Array[Vector2i] = []
+var _center: Vector2i = Vector2i(999999, 999999)
+
+
+func _ready() -> void:
+	process_priority = 10
+
+
+func _process(_delta: float) -> void:
+	if target == null or not WorldData.loaded:
+		return
+	var p: Vector2 = Vector2(target.global_position.x, target.global_position.z)
+	var center: Vector2i = WorldData.chunk_of(p)
+	if center != _center:
+		_center = center
+		_refresh(p)
+	_build_step()
+	_update_colliders(p)
+
+
+func _refresh(p: Vector2) -> void:
+	# unload far chunks
+	for key_v: Variant in _chunks.keys():
+		var key: Vector2i = key_v
+		if WorldData.chunk_rect(key).get_center().distance_to(p) > UNLOAD_RADIUS:
+			var entry: Dictionary = _chunks[key]
+			(entry["node"] as Node3D).queue_free()
+			_chunks.erase(key)
+
+	_queue.clear()
+	var reach: int = int(ceilf(BUILD_RADIUS / WorldData.CHUNK_SIZE))
+	for cx in range(_center.x - reach, _center.x + reach + 1):
+		for cz in range(_center.y - reach, _center.y + reach + 1):
+			var key: Vector2i = Vector2i(cx, cz)
+			if _chunks.has(key) or not WorldData.chunks.has(key):
+				continue
+			if WorldData.chunk_rect(key).get_center().distance_to(p) > BUILD_RADIUS:
+				continue
+			_queue.append(key)
+	var origin: Vector2 = p
+	_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return WorldData.chunk_rect(a).get_center().distance_squared_to(origin) < WorldData.chunk_rect(b).get_center().distance_squared_to(origin)
+	)
+
+
+func _build_step() -> void:
+	var built: int = 0
+	while built < MAX_BUILDS_PER_FRAME and not _queue.is_empty():
+		var key: Vector2i = _queue.pop_front()
+		if _chunks.has(key):
+			continue
+		_build_chunk(key)
+		built += 1
+
+
+func _build_chunk(key: Vector2i) -> void:
+	var builder: ChunkBuilder = ChunkBuilder.new(WorldData)
+	var result: Dictionary = builder.build_chunk(key)
+	if result.is_empty():
+		return
+	var node: Node3D = Node3D.new()
+	node.name = "Chunk_%d_%d" % [key.x, key.y]
+	var mesh: ArrayMesh = result["mesh"] as ArrayMesh
+	if mesh != null and mesh.get_surface_count() > 0:
+		var instance: MeshInstance3D = MeshInstance3D.new()
+		instance.mesh = mesh
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		node.add_child(instance)
+		for surface in range(mesh.get_surface_count()):
+			var arrays: Array = mesh.surface_get_arrays(surface)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			built_triangles += verts.size() / 3
+	add_child(node)
+	_chunks[key] = {
+		"node": node,
+		"colliders": result["colliders"],
+		"body": null,
+	}
+
+
+func _update_colliders(p: Vector2) -> void:
+	for key_v: Variant in _chunks.keys():
+		var key: Vector2i = key_v
+		var entry: Dictionary = _chunks[key]
+		var distance: float = WorldData.chunk_rect(key).get_center().distance_to(p)
+		var body: Variant = entry["body"]
+		if distance < COLLIDER_RADIUS and body == null:
+			entry["body"] = _make_body(entry)
+		elif distance > COLLIDER_RADIUS + 140.0 and body != null:
+			(body as StaticBody3D).queue_free()
+			entry["body"] = null
+
+
+func _make_body(entry: Dictionary) -> StaticBody3D:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "Collision"
+	var colliders: Array = entry["colliders"] as Array
+	for c_v: Variant in colliders:
+		var c: Dictionary = c_v as Dictionary
+		var shape: BoxShape3D = BoxShape3D.new()
+		shape.size = c["size"] as Vector3
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		cs.shape = shape
+		cs.transform = Transform3D(Basis(Vector3.UP, float(c["yaw"])), c["center"] as Vector3)
+		body.add_child(cs)
+	(entry["node"] as Node3D).add_child(body)
+	return body
+
+
+func loaded_chunk_count() -> int:
+	return _chunks.size()
+
+
+func pending_chunk_count() -> int:
+	return _queue.size()
+
+
+func clear_all() -> void:
+	for key_v: Variant in _chunks.keys():
+		var entry: Dictionary = _chunks[key_v]
+		(entry["node"] as Node3D).queue_free()
+	_chunks.clear()
+	_queue.clear()
+	_center = Vector2i(999999, 999999)

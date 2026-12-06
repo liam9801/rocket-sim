@@ -1,0 +1,445 @@
+extends Node
+## Autoload: owns the baked Port Melbourne world and answers spatial queries.
+##
+## The world file (world/port_melbourne.json) is generated from OpenStreetMap by
+## tools/convert_osm.py. Coordinates are decimetres in that file and metres here,
+## with +x east, +z south, y up. The map is flat at y = 0 apart from bridges.
+
+const CHUNK_SIZE: float = 256.0
+const WORLD_FILE: String = "res://world/port_melbourne.json"
+const ROAD_SURFACE_Y: float = 0.12
+const SPAWN_HINT: Vector2 = Vector2(860.0, 95.0)
+
+var loaded: bool = false
+var world_name: String = "Melbourne"
+var attribution: String = ""
+var origin_latlon: Vector2 = Vector2.ZERO
+var bounds: Rect2 = Rect2()
+var load_ms: int = 0
+
+var roads: Array[RoadData] = []
+var buildings: Array[BuildingData] = []
+var water_polygons: Array[PackedVector2Array] = []
+var piers: Array[PackedVector2Array] = []
+var pier_bounds: Array[Rect2] = []
+## Baked shoreline: bitmask in decimetres plus a signed-distance description
+## used by the water shader.
+var water_mask: Dictionary = {}
+var water_sdf: Dictionary = {}
+var green: Array[Dictionary] = []
+var rails: Array[PackedVector2Array] = []
+## Vector2i chunk -> { "roads": Array[int], "buildings": Array[int],
+##                     "green": Array[int], "piers": Array[int], "rails": Array[int] }
+var chunks: Dictionary = {}
+## Vector2i node key -> Array[int] of connected road indices (traffic graph).
+var road_links: Dictionary = {}
+
+var _grip_cache: Dictionary = {}
+var _water_cache: Dictionary = {}
+
+
+func _ready() -> void:
+	load_world()
+
+
+func load_world() -> void:
+	var started: int = Time.get_ticks_msec()
+	if not FileAccess.file_exists(WORLD_FILE):
+		push_error("WorldData: missing %s" % WORLD_FILE)
+		return
+	var file: FileAccess = FileAccess.open(WORLD_FILE, FileAccess.READ)
+	if file == null:
+		push_error("WorldData: could not open %s" % WORLD_FILE)
+		return
+	var text: String = file.get_as_text()
+	file.close()
+
+	var json: JSON = JSON.new()
+	var err: int = json.parse(text)
+	if err != OK:
+		push_error("WorldData: JSON error line %d: %s" % [json.get_error_line(), json.get_error_message()])
+		return
+	var data: Dictionary = json.data as Dictionary
+	if data.is_empty():
+		push_error("WorldData: empty world file")
+		return
+
+	var meta: Dictionary = data.get("meta", {}) as Dictionary
+	world_name = String(meta.get("name", "Melbourne"))
+	attribution = String(meta.get("attribution", ""))
+	var origin: Array = meta.get("origin", [0.0, 0.0]) as Array
+	if origin.size() >= 2:
+		origin_latlon = Vector2(float(origin[0]), float(origin[1]))
+	var raw_bounds: Array = meta.get("bounds", [0, 0, 0, 0]) as Array
+	if raw_bounds.size() >= 4:
+		var b: Array = raw_bounds
+		bounds = Rect2(
+			Vector2(float(b[0]) * 0.1, float(b[1]) * 0.1),
+			Vector2((float(b[2]) - float(b[0])) * 0.1, (float(b[3]) - float(b[1])) * 0.1)
+		)
+
+	roads.clear()
+	for entry: Variant in data.get("roads", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var flat: Array = e.get("p", []) as Array
+		if flat.size() < 4:
+			continue
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i in range(0, flat.size() - 1, 2):
+			pts.append(Vector2(float(flat[i]) * 0.1, float(flat[i + 1]) * 0.1))
+		var road: RoadData = RoadData.new()
+		road.setup(
+			pts,
+			float(e.get("w", 80)) * 0.1,
+			int(e.get("c", 5)),
+			int(e.get("s", 0)),
+			int(e.get("b", 0)) == 1,
+			int(e.get("one", 0)) == 1,
+			String(e.get("n", ""))
+		)
+		if road.length >= 1.0:
+			roads.append(road)
+
+	buildings.clear()
+	for entry: Variant in data.get("buildings", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var flat: Array = e.get("p", []) as Array
+		if flat.size() < 8:
+			continue
+		var poly: PackedVector2Array = PackedVector2Array()
+		for i in range(0, flat.size() - 1, 2):
+			poly.append(Vector2(float(flat[i]) * 0.1, float(flat[i + 1]) * 0.1))
+		if poly.size() < 3:
+			continue
+		var b: BuildingData = BuildingData.new()
+		b.setup(poly, maxf(2.5, float(e.get("h", 90)) * 0.1), int(e.get("k", 0)))
+		buildings.append(b)
+
+	water_polygons.clear()
+	for entry: Variant in data.get("water", []) as Array:
+		var poly: PackedVector2Array = _to_polygon(entry as Array)
+		if poly.size() >= 3:
+			water_polygons.append(poly)
+
+	piers.clear()
+	pier_bounds.clear()
+	for entry: Variant in data.get("piers", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var poly: PackedVector2Array = _to_polygon(e.get("p", []) as Array)
+		if poly.size() < 3:
+			continue
+		piers.append(poly)
+		pier_bounds.append(_polygon_bounds(poly))
+
+	water_mask = data.get("water_mask", {}) as Dictionary
+	water_sdf = data.get("water_sdf", {}) as Dictionary
+	if not water_mask.is_empty():
+		var raw: String = String(water_mask.get("bits", ""))
+		water_mask["data"] = Marshalls.base64_to_raw(raw) if not raw.is_empty() else PackedByteArray()
+
+	green.clear()
+	for entry: Variant in data.get("green", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var poly: PackedVector2Array = _to_polygon(e.get("p", []) as Array)
+		if poly.size() < 3:
+			continue
+		green.append({"poly": poly, "kind": int(e.get("k", 0))})
+
+	rails.clear()
+	for entry: Variant in data.get("rails", []) as Array:
+		var flat: Array = entry as Array
+		if flat.size() < 4:
+			continue
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i in range(0, flat.size() - 1, 2):
+			pts.append(Vector2(float(flat[i]) * 0.1, float(flat[i + 1]) * 0.1))
+		rails.append(pts)
+
+	_build_traffic_graph()
+	_build_chunks()
+	load_ms = Time.get_ticks_msec() - started
+	loaded = true
+	print("WorldData: %d roads, %d buildings, %d water polygons, %d ms" % [
+		roads.size(), buildings.size(), water_polygons.size(), load_ms
+	])
+
+
+func _to_polygon(flat: Array) -> PackedVector2Array:
+	var poly: PackedVector2Array = PackedVector2Array()
+	for i in range(0, flat.size() - 1, 2):
+		poly.append(Vector2(float(flat[i]) * 0.1, float(flat[i + 1]) * 0.1))
+	return poly
+
+
+func _polygon_bounds(poly: PackedVector2Array) -> Rect2:
+	var lo: Vector2 = poly[0]
+	var hi: Vector2 = poly[0]
+	for p in poly:
+		lo.x = minf(lo.x, p.x)
+		lo.y = minf(lo.y, p.y)
+		hi.x = maxf(hi.x, p.x)
+		hi.y = maxf(hi.y, p.y)
+	return Rect2(lo, hi - lo)
+
+
+func _node_key(p: Vector2) -> Vector2i:
+	return Vector2i(roundi(p.x * 2.0), roundi(p.y * 2.0))
+
+
+func _build_traffic_graph() -> void:
+	road_links.clear()
+	for i in range(roads.size()):
+		var road: RoadData = roads[i]
+		if not road.is_drivable() or road.is_bridge:
+			continue
+		road.node_start = _node_key(road.points[0])
+		road.node_end = _node_key(road.points[road.points.size() - 1])
+		_link(road.node_start, i)
+		_link(road.node_end, i)
+
+
+func _link(key: Vector2i, road_index: int) -> void:
+	var list: Array = road_links.get(key, []) as Array
+	list.append(road_index)
+	road_links[key] = list
+
+
+func _build_chunks() -> void:
+	chunks.clear()
+	for i in range(roads.size()):
+		var rect: Rect2 = roads[i].bounds.grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["roads"].append(i))
+	for i in range(buildings.size()):
+		var key: Vector2i = chunk_of(buildings[i].center)
+		_chunk(key)["buildings"].append(i)
+	for i in range(green.size()):
+		var poly: PackedVector2Array = (green[i] as Dictionary)["poly"] as PackedVector2Array
+		var rect: Rect2 = _polygon_bounds(poly).grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["green"].append(i))
+	for i in range(piers.size()):
+		var rect: Rect2 = _polygon_bounds(piers[i]).grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["piers"].append(i))
+	for i in range(rails.size()):
+		var rect: Rect2 = _polygon_bounds(rails[i]).grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["rails"].append(i))
+
+
+func _for_each_chunk(rect: Rect2, callback: Callable) -> void:
+	var lo: Vector2i = chunk_of(rect.position)
+	var hi: Vector2i = chunk_of(rect.end)
+	for cx in range(lo.x, hi.x + 1):
+		for cz in range(lo.y, hi.y + 1):
+			callback.call(Vector2i(cx, cz))
+
+
+func _chunk(key: Vector2i) -> Dictionary:
+	if not chunks.has(key):
+		chunks[key] = {
+			"roads": [] as Array[int],
+			"buildings": [] as Array[int],
+			"green": [] as Array[int],
+			"piers": [] as Array[int],
+			"rails": [] as Array[int],
+		}
+	return chunks[key] as Dictionary
+
+
+func chunk_of(p: Vector2) -> Vector2i:
+	return Vector2i(floori(p.x / CHUNK_SIZE), floori(p.y / CHUNK_SIZE))
+
+
+func chunk_rect(key: Vector2i) -> Rect2:
+	return Rect2(Vector2(key) * CHUNK_SIZE, Vector2.ONE * CHUNK_SIZE)
+
+
+func chunk_data(key: Vector2i) -> Dictionary:
+	return chunks.get(key, {}) as Dictionary
+
+
+## Deck elevation at a point: 0 on the flat city, raised on bridges.
+func ground_height(p: Vector2) -> float:
+	var base: Vector2i = chunk_of(p)
+	for cx in range(base.x - 1, base.x + 2):
+		for cz in range(base.y - 1, base.y + 2):
+			var data: Dictionary = chunk_data(Vector2i(cx, cz))
+			if data.is_empty():
+				continue
+			var indices: Array = data["roads"] as Array
+			for idx: Variant in indices:
+				var road: RoadData = roads[int(idx)]
+				if not road.is_bridge or not road.bounds.grow(2.0).has_point(p):
+					continue
+				var hit: Dictionary = road.closest_point(p)
+				if float(hit["distance"]) <= road.width * 0.5 + 0.2:
+					return ROAD_SURFACE_Y + road.height_at_offset(float(hit["offset"]))
+	return 0.0
+
+
+## Height of the surface a car rides on: road deck, bridge deck or ground.
+func driving_surface_height(p: Vector2) -> float:
+	var bridge: float = ground_height(p)
+	if bridge > 0.0:
+		return bridge
+	var data: Dictionary = chunk_data(chunk_of(p))
+	if not data.is_empty():
+		for idx: Variant in data["roads"] as Array:
+			var road: RoadData = roads[int(idx)]
+			if road.is_bridge or not road.bounds.grow(1.0).has_point(p):
+				continue
+			var hit: Dictionary = road.closest_point(p)
+			if float(hit["distance"]) <= road.width * 0.5:
+				return ROAD_SURFACE_Y
+	return 0.0
+
+
+## Grip multiplier and roughness for the tyre model.
+func surface_at(p: Vector2) -> Dictionary:
+	var key: Vector2i = Vector2i(floori(p.x / 8.0), floori(p.y / 8.0))
+	var cached: Variant = _grip_cache.get(key)
+	if cached != null:
+		return cached as Dictionary
+	var result: Dictionary = {"grip": 0.98, "label": "asphalt"}
+	var data: Dictionary = chunk_data(chunk_of(p))
+	if not data.is_empty():
+		for idx: Variant in data["roads"] as Array:
+			var road: RoadData = roads[int(idx)]
+			if not road.bounds.grow(1.0).has_point(p):
+				continue
+			var hit: Dictionary = road.closest_point(p)
+			if float(hit["distance"]) <= road.width * 0.5 + 0.6:
+				if road.surface == 1:
+					result = {"grip": 0.62, "label": "gravel"}
+				elif road.surface == 2:
+					result = {"grip": 0.95, "label": "concrete"}
+				else:
+					result = {"grip": 0.99, "label": "asphalt"}
+				_grip_cache[key] = result
+				return result
+		for idx: Variant in data["green"] as Array:
+			var entry: Dictionary = green[int(idx)]
+			var poly: PackedVector2Array = entry["poly"] as PackedVector2Array
+			if Geometry2D.is_point_in_polygon(p, poly):
+				result = {"grip": 0.66, "label": "grass"}
+				break
+	_grip_cache[key] = result
+	return result
+
+
+func is_water(p: Vector2) -> bool:
+	var key: Vector2i = Vector2i(floori(p.x / 8.0), floori(p.y / 8.0))
+	var cached: Variant = _water_cache.get(key)
+	if cached != null:
+		return cached as bool
+	var wet: bool = _mask_water(p)
+	if wet:
+		for i in range(piers.size()):
+			if pier_bounds[i].grow(1.0).has_point(p) and Geometry2D.is_point_in_polygon(p, piers[i]):
+				wet = false
+				break
+	if _water_cache.size() > 60000:
+		_water_cache.clear()
+	_water_cache[key] = wet
+	return wet
+
+
+func _mask_water(p: Vector2) -> bool:
+	if water_mask.is_empty():
+		return false
+	var origin: Array = water_mask.get("origin", []) as Array
+	var size: Array = water_mask.get("size", []) as Array
+	if origin.size() < 2 or size.size() < 2:
+		return false
+	var cell: float = float(water_mask.get("cell", 80.0)) * 0.1
+	var col: int = int(floor((p.x - float(origin[0]) * 0.1) / cell))
+	var row: int = int(floor((p.y - float(origin[1]) * 0.1) / cell))
+	var w: int = int(size[0])
+	var h: int = int(size[1])
+	if col < 0 or row < 0 or col >= w or row >= h:
+		return false
+	var data: PackedByteArray = water_mask.get("data", PackedByteArray()) as PackedByteArray
+	var index: int = row * w + col
+	if index >> 3 >= data.size():
+		return false
+	return (data[index >> 3] & (1 << (index & 7))) != 0
+
+
+## Nearest drivable road to a point. Returns {} when nothing is within max_distance.
+func nearest_road(p: Vector2, max_distance: float = 120.0) -> Dictionary:
+	var best: Dictionary = {}
+	var best_distance: float = max_distance
+	var base: Vector2i = chunk_of(p)
+	var reach: int = int(ceilf(max_distance / CHUNK_SIZE)) + 1
+	for cx in range(base.x - reach, base.x + reach + 1):
+		for cz in range(base.y - reach, base.y + reach + 1):
+			var data: Dictionary = chunk_data(Vector2i(cx, cz))
+			if data.is_empty():
+				continue
+			for idx: Variant in data["roads"] as Array:
+				var road: RoadData = roads[int(idx)]
+				if not road.is_drivable():
+					continue
+				if not road.bounds.grow(best_distance).has_point(p):
+					continue
+				var hit: Dictionary = road.closest_point(p)
+				var d: float = float(hit["distance"])
+				if d < best_distance:
+					best_distance = d
+					best = {
+						"road": road,
+						"distance": d,
+						"offset": float(hit["offset"]),
+						"point": hit["point"] as Vector2,
+					}
+	return best
+
+
+## All drivable roads whose geometry comes within radius of p (minimap, traffic).
+func roads_in_radius(p: Vector2, radius: float, limit: int = 400) -> Array[int]:
+	var out: Array[int] = []
+	var base: Vector2i = chunk_of(p)
+	var reach: int = int(ceilf(radius / CHUNK_SIZE)) + 1
+	var search: Rect2 = Rect2(p - Vector2.ONE * radius, Vector2.ONE * radius * 2.0).grow(80.0)
+	for cx in range(base.x - reach, base.x + reach + 1):
+		for cz in range(base.y - reach, base.y + reach + 1):
+			var data: Dictionary = chunk_data(Vector2i(cx, cz))
+			if data.is_empty():
+				continue
+			for idx: Variant in data["roads"] as Array:
+				var road: RoadData = roads[int(idx)]
+				if road.bounds.intersects(search):
+					out.append(int(idx))
+					if out.size() >= limit:
+						return out
+	return out
+
+
+func random_drivable_road() -> int:
+	for _attempt in range(64):
+		var idx: int = randi_range(0, roads.size() - 1)
+		var road: RoadData = roads[idx]
+		if road.is_drivable() and not road.is_bridge and road.length > 18.0:
+			return idx
+	return 0
+
+
+## Spawn on Beach Street by Station Pier, facing along the road.
+func spawn_transform() -> Transform3D:
+	var hint: Vector2 = SPAWN_HINT
+	var hit: Dictionary = nearest_road(hint, 600.0)
+	if hit.is_empty():
+		var idx: int = random_drivable_road()
+		var road: RoadData = roads[idx]
+		hit = {
+			"road": road,
+			"distance": 0.0,
+			"offset": road.length * 0.5,
+			"point": road.point_at_offset(road.length * 0.5),
+		}
+	var road: RoadData = hit["road"] as RoadData
+	var offset: float = float(hit["offset"])
+	var point: Vector2 = road.point_at_offset(offset)
+	var dir: Vector2 = road.direction_at_offset(offset)
+	# the car's forward axis is -Z, so face it along the road direction
+	var basis_yaw: float = atan2(-dir.x, -dir.y)
+	var y: float = ROAD_SURFACE_Y + road.height_at_offset(offset)
+	return Transform3D(Basis(Vector3.UP, basis_yaw), Vector3(point.x, y + 0.7, point.y))
