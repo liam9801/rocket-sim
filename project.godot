@@ -11,7 +11,7 @@ config/description="Realistic modular rocket simulator - vertical launch to orbi
 run/main_scene="res://scenes/vab/vab_scene.tscn"
 ; A 120 Hz iPad would otherwise draw every scene twice as often as it needs to.
 run/max_fps=60
-config/features=PackedStringArray("4.5", "Mobile")
+config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
 
 [autoload]
