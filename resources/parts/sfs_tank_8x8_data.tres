@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="PartData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/parts/part_data.gd" id="1_part_data"]
+
+[resource]
+script = ExtResource("1_part_data")
+part_name = "SFS Fuel Tank 8x8"
+part_type = 0
+stage_index = 0
+dry_mass_kg = 4000
+fuel_mass_kg = 36000
+max_thrust_kn = 0.000
+isp_sea_level = 0
+isp_vacuum = 0
+drag_coefficient = 0.05
+max_gimbal_deg = 0
+engine_count = 1
+radius_m = 4
+height_m = 8
+body_color = Color(0.9, 0.9, 1.0, 1)
+accent_color = Color(0.1, 0.1, 0.1, 1)

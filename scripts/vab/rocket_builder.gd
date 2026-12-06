@@ -32,16 +32,17 @@ func clear() -> void:
 	_history.clear()
 
 
-## Rebuilds the stock two-stage orbital rocket.
+## Rebuilds the stock two-stage orbital rocket: Titan under 20 t of core tank,
+## a 4-wide separator, then a Valiant and the crew capsule.
 func load_stock() -> void:
 	clear()
 	var order: Array[String] = [
-		"merlin_cluster",
-		"booster_tank",
-		"interstage_decoupler",
-		"vacuum_engine",
-		"upper_stage_tank",
-		"crew_capsule",
+		"sfs_titan",
+		"sfs_tank_4x8",
+		"sfs_separator_4",
+		"sfs_valiant",
+		"sfs_tank_4x4",
+		"sfs_capsule",
 	]
 	for scene_name in order:
 		var entry: VABCatalogEntry = PartCatalog.find_by_scene(scene_name)

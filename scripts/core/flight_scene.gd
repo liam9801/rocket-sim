@@ -6,7 +6,9 @@ extends Node3D
 const SITE_ALTITUDE_M := 2.0
 ## The launch-site terrain patch is hidden once it is no longer useful, which
 ## also lets the camera far plane grow to interplanetary distances.
-const TERRAIN_VISIBLE_ALTITUDE_M := 150000.0
+## 20 km: a local terrain patch stops being useful well before the top of this
+## world's 30 km atmosphere, and past it the far plane is free to grow.
+const TERRAIN_VISIBLE_ALTITUDE_M := 20000.0
 const FAR_PLANE_MIN := 20000000.0
 const FAR_PLANE_MAX := 1.0e13
 ## Delay before the automatic snapshot, so the first frames are already drawn.

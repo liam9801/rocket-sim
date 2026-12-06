@@ -6,19 +6,24 @@ extends RefCounted
 ## * `build_stock_rocket` for the default two-stage orbital vehicle,
 ## * `build_from_blueprint` for anything the VAB serialised.
 
-const STOCK_PART_SCENES: Array[String] = [
-	"res://scenes/parts/merlin_cluster.tscn",
-	"res://scenes/parts/booster_tank.tscn",
-	"res://scenes/parts/interstage_decoupler.tscn",
-	"res://scenes/parts/vacuum_engine.tscn",
-	"res://scenes/parts/upper_stage_tank.tscn",
-	"res://scenes/parts/crew_capsule.tscn",
-]
-
-
 ## Instantiates the stock two-stage orbital rocket inside `vessel`.
+##
+## Spaceflight Simulator's own two-stage stack: a Titan under a 4x8 tank, a
+## 4-wide separator, a Valiant on a 4x4 tank and the capsule. The stage numbers
+## are stated here rather than read from the part data, so the same parts can
+## sit in any stage when a VAB blueprint places them.
 static func build_stock_rocket(vessel: FlightController) -> void:
-	build_from_scenes(vessel, STOCK_PART_SCENES)
+	build_from_blueprint(vessel, {
+		"stack": [
+			{"scene": "res://scenes/parts/sfs_titan.tscn", "stage": 0},
+			{"scene": "res://scenes/parts/sfs_tank_4x8.tscn", "stage": 0},
+			{"scene": "res://scenes/parts/sfs_separator_4.tscn", "stage": 0},
+			{"scene": "res://scenes/parts/sfs_valiant.tscn", "stage": 1},
+			{"scene": "res://scenes/parts/sfs_tank_4x4.tscn", "stage": 1},
+			{"scene": "res://scenes/parts/sfs_capsule.tscn", "stage": 1},
+		],
+		"radials": [],
+	})
 
 
 ## Stacks any list of part scenes bottom-to-top using their attachment markers.

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="PartData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/parts/part_data.gd" id="1_part_data"]
+
+[resource]
+script = ExtResource("1_part_data")
+part_name = "Kolibri Engine"
+part_type = 1
+stage_index = 0
+dry_mass_kg = 500
+fuel_mass_kg = 0
+max_thrust_kn = 147.100
+isp_sea_level = 260
+isp_vacuum = 260
+drag_coefficient = 0.2
+max_gimbal_deg = 5
+engine_count = 1
+radius_m = 0.6
+height_m = 1.2
+body_color = Color(0.6, 0.6, 0.7, 1)
+accent_color = Color(0.2, 0.2, 0.2, 1)

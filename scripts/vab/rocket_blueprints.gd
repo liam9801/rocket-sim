@@ -6,76 +6,68 @@ extends RefCounted
 ## parts mounted around a stack index. Stage numbers are derived from the
 ## decouplers by the builder, exactly as they are for a hand-built stack, so a
 ## loaded vehicle flies with the normal staging model.
+##
+## Every vehicle here is built from the SFS part set: Titan and Hawk first
+## stages, Valiant and Kolibri upper stages, and the 4 / 6 / 8 metre tanks.
 
-const SATURN_V := "SATURN V"
-const FALCON_9 := "FALCON 9"
-const FALCON_HEAVY := "FALCON HEAVY"
-const ARES_HEAVY := "ARES HEAVY"
-const HAIL_MARY := "HAIL MARY"
+const SOUNDING_ROCKET := "SFS SOUNDING ROCKET"
+const ORBITAL_TWO_STAGE := "SFS ORBITAL"
+const HEAVY_SIX_WIDE := "SFS HEAVY"
+const MONSTER_EIGHT_WIDE := "SFS MONSTER"
+const MOON_LANDER := "SFS MOON LANDER"
 
 ## Every blueprint: `stack` is bottom-to-top, `radials` mounts parts around a
 ## stack index with 1x / 2x / 4x symmetry.
 const BLUEPRINTS: Dictionary = {
-	SATURN_V: {
+	SOUNDING_ROCKET: {
 		"stack": [
-			"saturn_f1_cluster",
-			"saturn_s1c_tank",
-			"saturn_interstage",
-			"saturn_j2_cluster",
-			"saturn_s2_tank",
-			"saturn_interstage_upper",
-			"saturn_j2_vacuum",
-			"saturn_s4b_tank",
-			"saturn_apu_decoupler",
-			"saturn_csm",
+			"sfs_kolibri",
+			"sfs_tank_4x4",
+			"sfs_nose_4",
 		],
 		"radials": [],
 	},
-	FALCON_9: {
+	ORBITAL_TWO_STAGE: {
 		"stack": [
-			"merlin_cluster",
-			"booster_tank",
-			"interstage_decoupler",
-			"vacuum_engine",
-			"upper_stage_tank",
-			"fairing",
+			"sfs_titan",
+			"sfs_tank_4x8",
+			"sfs_separator_4",
+			"sfs_valiant",
+			"sfs_tank_4x4",
+			"sfs_capsule",
 		],
 		"radials": [],
 	},
-	FALCON_HEAVY: {
+	HEAVY_SIX_WIDE: {
 		"stack": [
-			"merlin_cluster",
-			"booster_tank",
-			"interstage_decoupler",
-			"vacuum_engine",
-			"upper_stage_tank",
-			"fairing",
+			"sfs_titan",
+			"sfs_tank_6x8",
+			"sfs_separator_6",
+			"sfs_hawk",
+			"sfs_tank_6x4",
+			"sfs_capsule",
 		],
-		"radials": [
-			{"scene": "side_booster", "host": 1, "count": 2},
-		],
+		"radials": [],
 	},
-	ARES_HEAVY: {
+	MONSTER_EIGHT_WIDE: {
 		"stack": [
-			"merlin_cluster",
-			"heavy_booster_tank",
-			"interstage_decoupler",
-			"vacuum_engine",
-			"upper_stage_tank",
-			"crew_capsule",
+			"sfs_titan",
+			"sfs_tank_8x8",
+			"sfs_separator_6",
+			"sfs_hawk",
+			"sfs_tank_8x4",
+			"sfs_capsule",
 		],
-		"radials": [
-			{"scene": "side_booster", "host": 1, "count": 4},
-		],
+		"radials": [],
 	},
-	HAIL_MARY: {
+	MOON_LANDER: {
 		"stack": [
-			"astrophage_drive",
-			"astrophage_tank",
-			"xenonite_habitat",
+			"sfs_kolibri",
+			"sfs_tank_4x4",
+			"sfs_capsule",
 		],
 		"radials": [
-			{"scene": "beetle_probe", "host": 1, "count": 4},
+			{"scene": "sfs_leg", "host": 1, "count": 4},
 		],
 	},
 }
@@ -83,7 +75,13 @@ const BLUEPRINTS: Dictionary = {
 
 ## Names shown in the blueprint menu, in menu order.
 static func names() -> Array[String]:
-	return [SATURN_V, FALCON_9, FALCON_HEAVY, ARES_HEAVY, HAIL_MARY]
+	return [
+		SOUNDING_ROCKET,
+		ORBITAL_TWO_STAGE,
+		HEAVY_SIX_WIDE,
+		MONSTER_EIGHT_WIDE,
+		MOON_LANDER,
+	]
 
 
 ## Part scene names for a blueprint, bottom of the stack to the top.
@@ -107,14 +105,14 @@ static func radials_for(blueprint_name: String) -> Array[Dictionary]:
 ## One-line description shown under the blueprint name in the VAB menu.
 static func summary_for(blueprint_name: String) -> String:
 	match blueprint_name:
-		SATURN_V:
-			return "3 stages, 5 F-1 bells, 140 t to LEO"
-		FALCON_9:
-			return "2 stages, reusable core, 22 t to LEO"
-		FALCON_HEAVY:
-			return "Falcon 9 core with two strap-on boosters"
-		ARES_HEAVY:
-			return "Heavy core with four boosters and a crew capsule"
-		HAIL_MARY:
-			return "Astrophage spin drive, xenonite hull, 4 Beetles"
+		SOUNDING_ROCKET:
+			return "Kolibri, 10 t tank, nose cone. First flight."
+		ORBITAL_TWO_STAGE:
+			return "Titan core, Valiant upper stage, capsule"
+		HEAVY_SIX_WIDE:
+			return "Titan on a 30 t 6-wide tank, Hawk upper stage"
+		MONSTER_EIGHT_WIDE:
+			return "Titan on a 40 t 8-wide tank, Hawk upper stage"
+		MOON_LANDER:
+			return "Kolibri lander, 10 t tank, four legs"
 	return ""

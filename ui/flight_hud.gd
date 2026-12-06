@@ -822,11 +822,11 @@ func _target_action(state: Dictionary) -> String:
 		var altitude: float = vessel.get_altitude_m()
 		var descent: Dictionary = state.get("descent", {})
 		var vertical: float = float(descent.get("vertical_mps", 0.0))
-		if altitude < 200000.0 and vertical < -0.5:
+		if altitude < 40000.0 and vertical < -0.5:
 			if bool(descent.get("brake", false)):
 				return "BRAKE NOW - THROTTLE UP"
 			return "LAND %s - GEAR DOWN" % body_name if not vessel.gear_deployed else "LAND %s - HOLD RATE" % body_name
-		if vessel.get_orbital_speed() > 5.0 and altitude > 50000.0:
+		if vessel.get_orbital_speed() > 5.0 and altitude > 25000.0:
 			return "RETROGRADE TO CAPTURE"
 	var encounter: float = float(state.get("encounter_time_s", -1.0))
 	if encounter >= 0.0 and encounter <= 21600.0:
@@ -861,10 +861,10 @@ func _guidance_action() -> String:
 	var orbit: Dictionary = vessel.get_orbit_elements()
 	var apoapsis: float = float(orbit.get("apoapsis_m", -1.0))
 	var periapsis: float = float(orbit.get("periapsis_m", -1.0))
-	if periapsis >= 100000.0:
+	if periapsis >= 45000.0:
 		return "ORBIT ACHIEVED"
 	if vessel.throttle < 0.03:
-		if apoapsis >= 120000.0 and altitude < apoapsis - 20000.0:
+		if apoapsis >= 50000.0 and altitude < apoapsis - 8000.0:
 			return "COAST TO APOAPSIS"
 		return "THROTTLE UP"
 	var active: RocketStage = vessel.get_active_stage()
@@ -882,7 +882,7 @@ func _guidance_action() -> String:
 		return "TAP AUTO ORBIT"
 	if altitude < 900.0:
 		return "HOLD VERTICAL"
-	if apoapsis < 100000.0:
+	if apoapsis < 45000.0:
 		if vessel.get_pitch_from_vertical_deg() < 6.0:
 			return "TILT EAST 45 DEG"
 		return "KEEP BURNING"

@@ -8,8 +8,9 @@ extends RefCounted
 ## interplanetary coast safe at 10,000x.
 
 ## The ladder reaches a million times real time, which is what an interplanetary
-## coast needs: a Mars transfer is about 250 days, and at 1,000,000x that is a
-## little over 20 seconds of flying instead of an hour.
+## coast needs. The system is at Spaceflight Simulator's 1:20 scale, so a Mars
+## transfer is roughly 55 days, and at 1,000,000x that is a few seconds of
+## flying instead of an hour.
 const STEPS: Array[int] = [1, 5, 50, 1000, 10000, 100000, 1000000]
 ## Largest warp that still runs the physical integrator.
 const PHYSICAL_LIMIT := 5

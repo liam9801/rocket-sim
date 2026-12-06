@@ -36,8 +36,10 @@ enum Assist { OFF, PROGRADE, RETROGRADE, ASCENT }
 
 ## Fastest the assist may swing the nose, in rad/s.
 const ASSIST_STEER_RATE := 0.55
-## Apoapsis that counts as a useful ascent, in metres.
-const ASSIST_APOAPSIS_M := 100000.0
+## Orbit height that counts as a useful ascent, in metres. At the SIM scale
+## Earth is 315 km in radius with a 30 km atmosphere, so a low orbit sits around
+## 60 km rather than the 100 km an Earth-sized world needs.
+const ASSIST_APOAPSIS_M := 45000.0
 
 const G0 := 9.80665
 ## Descent speed a hull can survive without legs, in m/s.
@@ -71,10 +73,11 @@ const STEFAN_BOLTZMANN := 5.670374419e-8
 const AMBIENT_TEMPERATURE_K := 293.15
 ## Skin temperature at which the airframe is lost, in degrees Celsius.
 const HULL_TEMPERATURE_LIMIT_C := 2200.0
-## Dynamic pressure the airframe is rated for, in pascals. Well above the
-## 30-50 kPa a normal ascent or a guided entry sees, so only a plunging,
-## unguided entry breaks the vehicle up.
-const MAX_Q_LIMIT_PA := 180000.0
+## Dynamic pressure the airframe is rated for, in pascals. This game now flies
+## Spaceflight Simulator's parts and ascent profile - small, very powerful
+## rockets with little drag - so a normal ascent passes 200-300 kPa and the
+## airframe is only lost in a genuinely violent, unguided dive.
+const MAX_Q_LIMIT_PA := 900000.0
 
 ## System the vessel flies in. Set by the flight scene before `launch()`.
 var system: CelestialSystem = null
@@ -581,14 +584,15 @@ func _assist_target_direction() -> Vector3:
 ## Nose direction for the ascent: a classic gravity turn to the east.
 ##
 ## Off the pad the stack climbs straight up, then it is tipped over in steps as
-## the air thins. Keeping a healthy climb until past 40 km is what makes the
-## turn work on a low-thrust second stage as well as a punchy first stage.
+## the air thins. The turn is finished by 26 km, which is just under the top of
+## this world's 30 km atmosphere: holding a climb past that would overshoot the
+## 60 km orbit the vehicle is aiming for.
 func ascent_target_direction() -> Vector3:
 	var up: Vector3 = get_up_direction()
 	var east: Vector3 = get_east_direction()
 	var altitude: float = get_altitude_m()
 	var horizontal: Vector3 = orbital_velocity - up * orbital_velocity.dot(up)
-	if altitude < 50000.0 or horizontal.length() < 200.0:
+	if altitude < 22000.0 or horizontal.length() < 200.0:
 		var pitch: float = deg_to_rad(ascent_pitch_deg())
 		return (up * cos(pitch) + east * sin(pitch)).normalized()
 
@@ -611,17 +615,20 @@ func ascent_target_direction() -> Vector3:
 
 
 ## Tilt off the local vertical for the atmospheric part of the ascent, degrees.
+## This world is 315 km across with a 30 km atmosphere, so the turn has to be
+## much flatter than on a real Earth: the stack is 82 degrees off vertical by
+## 22 km, which puts the thrust into horizontal speed instead of altitude.
 func ascent_pitch_deg() -> float:
 	var altitude: float = get_altitude_m()
-	if altitude < 1000.0:
+	if altitude < 500.0:
 		return 0.0
-	if altitude < 10000.0:
-		return 15.0 * (altitude - 1000.0) / 9000.0
-	if altitude < 20000.0:
-		return 15.0 + 20.0 * (altitude - 10000.0) / 10000.0
-	if altitude < 50000.0:
-		return 35.0 + 20.0 * (altitude - 20000.0) / 30000.0
-	return 55.0
+	if altitude < 4000.0:
+		return 30.0 * (altitude - 500.0) / 3500.0
+	if altitude < 12000.0:
+		return 30.0 + 35.0 * (altitude - 4000.0) / 8000.0
+	if altitude < 22000.0:
+		return 65.0 + 17.0 * (altitude - 12000.0) / 10000.0
+	return 82.0
 
 
 ## Local vertical, i.e. away from the reference body's centre.
@@ -1429,7 +1436,7 @@ func get_descent_state() -> Dictionary:
 	result["horizontal_mps"] = (relative - up * vertical).length()
 	result["available_accel"] = available
 	result["needed_accel"] = needed
-	result["brake"] = altitude < 120000.0 and needed > available * 0.55
+	result["brake"] = altitude < 40000.0 and needed > available * 0.55
 	result["safe_limit_mps"] = SAFE_TOUCHDOWN_GEAR if gear_deployed else SAFE_TOUCHDOWN_HULL
 	return result
 
