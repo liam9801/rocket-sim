@@ -22,7 +22,7 @@ const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 const JOY_DEADZONE := 0.12
 ## Shown in the corner of the screen and burned into every debug snapshot, so a
 ## stale build can be told apart from a broken one without opening any files.
-const BUILD_TAG := "BUILD 2D / 06 DEC 2026"
+const BUILD_TAG := "BUILD REALISM / 06 DEC 2026"
 
 var vessel: FlightController
 var staging: StagingController
@@ -65,6 +65,8 @@ var _flash_timer: float = 0.0
 var _flash_text: String = ""
 var _flash_color: Color = ACCENT
 var _paused: bool = false
+## True once the overheat warning has been shown for this heating event.
+var _heat_warning: bool = false
 
 ## Orbital map overlay, owned by the flight scene.
 var map_view: MapView
@@ -148,8 +150,11 @@ func _on_landed(body_name: String, impact_speed_mps: float) -> void:
 
 
 func _on_crashed(body_name: String, impact_speed_mps: float) -> void:
-	_flash("LOSS OF VEHICLE ON %s - %.1f M/S" % [body_name.to_upper(), impact_speed_mps], DANGER)
-	_flash_timer = 6.0
+	var reason: String = ""
+	if vessel != null and not vessel.loss_reason.is_empty():
+		reason = "  -  " + vessel.loss_reason
+	_flash("LOSS OF VEHICLE ON %s - %.0f M/S%s" % [body_name.to_upper(), impact_speed_mps, reason], DANGER)
+	_flash_timer = 8.0
 
 
 func _on_gear_changed(deployed: bool) -> void:
@@ -193,6 +198,14 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		return
 	if not _paused:
+		# Warn once when the skin starts to fail, then re-arm after it cools.
+		var hull_c: float = vessel.get_hull_temperature_c()
+		if hull_c > 1200.0 and not _heat_warning and not vessel.destroyed and not vessel.landed:
+			_heat_warning = true
+			_flash("AERODYNAMIC HEATING - %.0f C" % hull_c, DANGER)
+			_flash_timer = 3.0
+		elif hull_c < 700.0:
+			_heat_warning = false
 		# Push joystick input into the vehicle.
 		vessel.touch_pitch = -_joy_vector.y
 		vessel.touch_yaw = _joy_vector.x
@@ -219,7 +232,7 @@ func _layout() -> void:
 
 	_telemetry_rect = Rect2(
 		Vector2(margin, margin),
-		Vector2(336.0 * _scale, 252.0 * _scale)
+		Vector2(336.0 * _scale, 316.0 * _scale)
 	)
 	_status_rect = Rect2(
 		Vector2(size.x - margin - 336.0 * _scale, margin),
@@ -417,6 +430,22 @@ func _draw_telemetry() -> void:
 	var twr: float = vessel.get_twr()
 	var twr_color: Color = GOOD if twr >= 1.0 else AMBER
 	_row(left, right, y, "TWR", "%.2f" % twr, twr_color, label_size, value_size)
+	y += row
+	var hull_c: float = vessel.get_hull_temperature_c()
+	var hull_color: Color = TEXT_DIM
+	if hull_c > 400.0:
+		hull_color = AMBER
+	if hull_c > 1200.0:
+		hull_color = DANGER
+	_row(left, right, y, "HULL TEMP", "%.0f C" % hull_c, hull_color, label_size, int(round(16.0 * _scale)))
+	y += row
+	var q_pa: float = vessel.get_dynamic_pressure_pa()
+	var q_color: Color = TEXT_DIM
+	if q_pa > 35000.0:
+		q_color = AMBER
+	if q_pa > 70000.0:
+		q_color = DANGER
+	_row(left, right, y, "DYN PRESS", "%.1f kPa" % (q_pa / 1000.0), q_color, label_size, int(round(16.0 * _scale)))
 	y += row
 	var fuel: float = vessel.get_fuel_fraction()
 	var fuel_color: Color = TEXT_MAIN

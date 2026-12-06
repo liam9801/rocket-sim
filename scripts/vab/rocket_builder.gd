@@ -69,6 +69,17 @@ func load_preset(preset_name: String) -> String:
 		placed += 1
 	if placed == 0:
 		return "BLUEPRINT PARTS ARE MISSING"
+	for spec in RocketBlueprints.radials_for(preset_name):
+		if stack.is_empty():
+			break
+		var radial_entry: VABCatalogEntry = PartCatalog.find_by_scene(str(spec.get("scene", "")))
+		if radial_entry == null:
+			continue
+		var radial_item := VABPartEntry.new(radial_entry)
+		radial_item.host_index = clampi(int(spec.get("host", 0)), 0, stack.size() - 1)
+		radial_item.radial_count = maxi(int(spec.get("count", 1)), 1)
+		radials.append(radial_item)
+		_history.append(radial_item)
 	auto_assign_stages()
 	return ""
 

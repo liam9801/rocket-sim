@@ -52,6 +52,29 @@ const MIN_WARP_ALTITUDE_M := 3000.0
 ## Longest step the on-rails propagator takes, in seconds.
 const MAX_RAIL_CHUNK_S := 600.0
 
+# --- Aerodynamic heating ----------------------------------------------------
+## Share of the Sutton-Graves stagnation-point flux that reaches the skin. A
+## long stack keeps most of the stagnation heat in the shock layer, but a
+## blunt entry still puts enough into the hull to make it glow.
+const HEATING_SHAPE_FACTOR := 0.25
+## Sutton-Graves constant for air, in SI units (W/m^2 at 1 kg/m^3, 1 m nose, 1 m/s).
+const SUTTON_GRAVES_CONSTANT := 1.7415e-4
+## Effective thermal mass of the hull, in joules per square metre per kelvin.
+## About a 3 mm aluminium skin, which heats in tens of seconds rather than
+## hours, so an entry visibly cooks the vehicle.
+const HULL_HEAT_CAPACITY := 3000.0
+## Emissivity of the painted skin, used for radiative cooling.
+const HULL_EMISSIVITY := 0.85
+const STEFAN_BOLTZMANN := 5.670374419e-8
+## Ambient air temperature, in kelvin.
+const AMBIENT_TEMPERATURE_K := 293.15
+## Skin temperature at which the airframe is lost, in degrees Celsius.
+const HULL_TEMPERATURE_LIMIT_C := 2200.0
+## Dynamic pressure the airframe is rated for, in pascals. Well above the
+## 30-50 kPa a normal ascent or a guided entry sees, so only a plunging,
+## unguided entry breaks the vehicle up.
+const MAX_Q_LIMIT_PA := 180000.0
+
 ## System the vessel flies in. Set by the flight scene before `launch()`.
 var system: CelestialSystem = null
 ## Current sphere-of-influence body. Flight code reads `planet` everywhere.
@@ -115,6 +138,21 @@ var mission_time: float = 0.0
 var thrust_n: float = 0.0
 ## Launch site in the launch body's frame.
 var launch_site_eci: Vector3 = Vector3.ZERO
+
+# --- Aerodynamic state ------------------------------------------------------
+## Dynamic pressure at the last physics step, in pascals.
+var dynamic_pressure_pa: float = 0.0
+## Aerodynamic heat flux into the skin at the last physics step, in W/m^2.
+var heat_flux_w_m2: float = 0.0
+## Bulk skin temperature in degrees Celsius. Rises while the vehicle pushes
+## through air and cools by radiation once it is out of the flow.
+var hull_temperature_c: float = 20.0
+## 0..1 glow strength for the view, from dull red to white hot.
+var heat_glow: float = 0.0
+## Why the vehicle was lost, empty while it is still flying.
+var loss_reason: String = ""
+## Impact or break-up speed, in m/s, for the loss report.
+var loss_speed_mps: float = 0.0
 
 # --- Mission state ----------------------------------------------------------
 var time_warp: int = 1
@@ -220,6 +258,12 @@ func launch(planet_data: PlanetData, start_position_eci: Vector3, surface_origin
 	throttle_command = 0.0
 	thrust_n = 0.0
 	assist_mode = Assist.OFF
+	dynamic_pressure_pa = 0.0
+	heat_flux_w_m2 = 0.0
+	hull_temperature_c = 20.0
+	heat_glow = 0.0
+	loss_reason = ""
+	loss_speed_mps = 0.0
 	_rail_dirty = true
 	_update_visual_transform()
 
@@ -259,6 +303,9 @@ func _step_physics(delta: float) -> void:
 	var density: float = Atmosphere.density_at(altitude, planet)
 	var pressure_ratio: float = clampf(density / maxf(planet.sea_level_density, 0.001), 0.0, 1.0)
 	var mass: float = maxf(get_total_mass_kg(), 1.0)
+	_update_heating(delta, density)
+	if destroyed:
+		return
 
 	var acceleration: Vector3 = _gravity_acceleration(orbital_position)
 	thrust_n = _burn(delta, pressure_ratio)
@@ -334,6 +381,51 @@ func _burn(delta: float, pressure_ratio: float) -> float:
 	var mass_flow: float = thrust / (isp * G0)
 	stage.consume_fuel(minf(mass_flow * delta, stage.fuel_remaining_kg))
 	return thrust
+
+
+## Dynamic pressure and skin heating for this step.
+##
+## The heat flux uses the Sutton-Graves relation for a stagnation point, scaled
+## down for a slender stack. The skin then heats by whatever the flux delivers
+## and radiates as a grey body, so a long shallow entry cooks the hull while a
+## steep one sheds the energy in seconds. Exceeding either limit destroys the
+## vehicle with a reason the HUD can show.
+func _update_heating(delta: float, density: float) -> void:
+	var speed: float = get_air_velocity().length()
+	dynamic_pressure_pa = 0.5 * density * speed * speed
+	var nose_radius: float = maxf(get_stack_radius(), 0.4)
+	if density > 0.0 and speed > 40.0:
+		heat_flux_w_m2 = (
+			HEATING_SHAPE_FACTOR
+			* SUTTON_GRAVES_CONSTANT
+			* sqrt(density / nose_radius)
+			* speed * speed * speed
+		)
+	else:
+		heat_flux_w_m2 = 0.0
+
+	var skin_kelvin: float = hull_temperature_c + 273.15
+	var radiated: float = STEFAN_BOLTZMANN * HULL_EMISSIVITY * (
+		pow(skin_kelvin, 4.0) - pow(AMBIENT_TEMPERATURE_K, 4.0)
+	)
+	var net_flux: float = heat_flux_w_m2 - radiated
+	hull_temperature_c += net_flux * delta / HULL_HEAT_CAPACITY
+	hull_temperature_c = maxf(hull_temperature_c, -80.0)
+	heat_glow = clampf(inverse_lerp(320.0, HULL_TEMPERATURE_LIMIT_C, hull_temperature_c), 0.0, 1.0)
+
+	if hull_temperature_c >= HULL_TEMPERATURE_LIMIT_C:
+		_crash(
+			planet.body_name,
+			speed,
+			"HULL BURNED THROUGH AT %.0f KM" % (get_altitude_m() / 1000.0)
+		)
+		return
+	if dynamic_pressure_pa > MAX_Q_LIMIT_PA:
+		_crash(
+			planet.body_name,
+			speed,
+			"AIRFRAME FAILED AT %.0f kPa" % (dynamic_pressure_pa / 1000.0)
+		)
 
 
 func _drag_acceleration(density: float, mass: float) -> Vector3:
@@ -785,8 +877,17 @@ func _resolve_touchdown(inertial_velocity: Vector3, up: Vector3) -> bool:
 		return true
 	if down_speed > 0.0 and down_speed <= limit and horizontal.length() <= SAFE_HORIZONTAL_SPEED and tilt <= SAFE_TOUCHDOWN_TILT_DEG:
 		_land(planet.body_name, down_speed)
-	else:
-		_crash(planet.body_name, maxf(down_speed, 0.0), "")
+		return true
+	var reason := "IMPACT TOO FAST FOR THE HULL"
+	if gear_deployed and down_speed <= SAFE_TOUCHDOWN_GEAR:
+		reason = "LEGS BROKE THROUGH THE SURFACE"
+	if tilt > SAFE_TOUCHDOWN_TILT_DEG:
+		reason = "LOST CONTROL AT TOUCHDOWN - %.0f DEG TILT" % tilt
+	elif horizontal.length() > SAFE_HORIZONTAL_SPEED:
+		reason = "DRAGGED SIDEWAYS AT %.0f M/S" % horizontal.length()
+	elif gear_deployed and down_speed > SAFE_TOUCHDOWN_GEAR:
+		reason = "TOO FAST FOR THE LANDING LEGS"
+	_crash(planet.body_name, maxf(down_speed, 0.0), reason)
 	return true
 
 
@@ -810,6 +911,10 @@ func _crash(body_name: String, impact_speed_mps: float, reason: String) -> void:
 	throttle = 0.0
 	throttle_command = 0.0
 	thrust_n = 0.0
+	dynamic_pressure_pa = 0.0
+	heat_flux_w_m2 = 0.0
+	loss_reason = reason
+	loss_speed_mps = impact_speed_mps
 	orbital_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	_update_engine_visuals(0.0)
@@ -825,9 +930,14 @@ func _crash(body_name: String, impact_speed_mps: float, reason: String) -> void:
 ## The planet meshes and the surface frame are drawn without spin, so a landed
 ## vessel is frozen in the body frame: nothing drifts, and the ground under the
 ## legs stays exactly where it was drawn.
-func _ride_surface(_delta: float) -> void:
+func _ride_surface(delta: float) -> void:
 	orbital_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
+	# On the ground there is no airflow, so a hot hull cools by radiation alone.
+	heat_flux_w_m2 = 0.0
+	dynamic_pressure_pa = 0.0
+	hull_temperature_c = move_toward(hull_temperature_c, 20.0, 9.0 * delta)
+	heat_glow = clampf(inverse_lerp(320.0, HULL_TEMPERATURE_LIMIT_C, hull_temperature_c), 0.0, 1.0)
 
 
 # --- Landing gear -----------------------------------------------------------
@@ -1059,6 +1169,21 @@ func get_orbital_speed() -> float:
 	return orbital_velocity.length()
 
 
+## Skin temperature in degrees Celsius.
+func get_hull_temperature_c() -> float:
+	return hull_temperature_c
+
+
+## Glow strength 0..1, for the view and the HUD heat warning.
+func get_heat_glow() -> float:
+	return heat_glow
+
+
+## Dynamic pressure at the last step, in pascals.
+func get_dynamic_pressure_pa() -> float:
+	return dynamic_pressure_pa
+
+
 ## Current thrust divided by local weight (F / (m * g_local)).
 func get_twr() -> float:
 	var weight: float = get_total_mass_kg() * maxf(get_local_gravity(), 0.001)
@@ -1074,11 +1199,21 @@ func get_drag_area_m2() -> float:
 	return total
 
 
+## Height of the stacked hull, top of the highest stack part to the bottom of
+## the lowest one. Radial parts are left out: a strap-on booster or a mounted
+## probe hangs beside the core and does not make the vehicle taller, and
+## counting them would shrink the vehicle in the side view.
 func get_stack_height() -> float:
-	var total: float = 0.0
+	var top: float = 0.0
+	var bottom: float = INF
 	for part in parts:
-		total += part.get_height()
-	return total
+		if part.data != null and part.data.radial:
+			continue
+		top = maxf(top, part.position.y + part.get_height())
+		bottom = minf(bottom, part.position.y)
+	if bottom == INF:
+		return 0.0
+	return maxf(top - bottom, 0.0)
 
 
 ## Widest radius in the stack, used to keep the chase camera outside the hull.

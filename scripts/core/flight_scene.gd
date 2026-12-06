@@ -48,6 +48,7 @@ func _ready() -> void:
 	if planet == null:
 		push_error("FlightScene: missing Earth resource.")
 		return
+	_build_planet_views()
 
 	# Launch site: on the equator, local up is world +Y for the whole physics frame.
 	var site_eci := Vector3(0.0, planet.radius_m, 0.0)
@@ -107,6 +108,24 @@ func _process(_delta: float) -> void:
 	pad.visible = terrain_visible
 	_update_camera_far(terrain_visible)
 	_update_atmosphere_shells()
+
+
+## Adds a globe for every body in the system that the scene does not already
+## carry as a hand-authored node, so a new planet is one resource file and no
+## scene edit. Earth keeps its continent shader because its node comes first.
+func _build_planet_views() -> void:
+	var known: Array[String] = []
+	for child in bodies_root.get_children():
+		var existing: PlanetBody = child as PlanetBody
+		if existing != null and existing.data != null:
+			known.append(existing.data.body_name)
+	for body in system.bodies:
+		if not body.render_mesh or known.has(body.body_name):
+			continue
+		var view := PlanetBody.new()
+		view.name = body.body_name
+		view.data = body
+		bodies_root.add_child(view)
 
 
 ## Hides the reference body's atmosphere shell while the vessel is inside it.

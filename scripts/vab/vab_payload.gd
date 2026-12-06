@@ -13,11 +13,11 @@ func has_blueprint() -> bool:
 	return not _blueprint.is_empty()
 
 
-## Returns the stored blueprint and clears it, so a later flight starts stock.
+## Returns the stored vehicle. The blueprint is kept, so RESTART FLIGHT rebuilds
+## the same rocket instead of dropping back to the stock one; launching a new
+## vehicle from the VAB simply replaces it.
 func take_blueprint() -> Dictionary:
-	var result: Dictionary = _blueprint
-	_blueprint = {}
-	return result
+	return _blueprint.duplicate(true)
 
 
 func clear() -> void:

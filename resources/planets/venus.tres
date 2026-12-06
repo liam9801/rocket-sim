@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="PlanetData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/planet_data.gd" id="1_planet_data"]
+[ext_resource type="Resource" path="res://resources/planets/sun.tres" id="2_sun"]
+
+[resource]
+script = ExtResource("1_planet_data")
+body_name = "Venus"
+surface_color = Color(0.86, 0.78, 0.58, 1)
+parent_body = ExtResource("2_sun")
+render_mesh = true
+landable = true
+radius_km = 6051.8
+mass_kg = 4867500000000000000000000.0
+atmosphere_height_km = 250.0
+sea_level_density = 65.0
+scale_height_m = 15900.0
+rotation_period_s = 20997360.0
+rotation_axis = Vector3(0, 0, 1)
+sky_color = Color(0.62, 0.52, 0.28, 1)
+sky_horizon_color = Color(0.93, 0.83, 0.56, 1)
+orbit_radius_km = 108208000.0
+orbit_period_s = 19414166.0
+orbit_phase_deg = 250.0
+soi_radius_km = 0.0

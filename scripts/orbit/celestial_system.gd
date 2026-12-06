@@ -15,9 +15,17 @@ extends RefCounted
 
 const BODY_PATHS: Array[String] = [
 	"res://resources/planets/sun.tres",
+	"res://resources/planets/mercury.tres",
+	"res://resources/planets/venus.tres",
 	"res://resources/planets/earth.tres",
 	"res://resources/planets/moon.tres",
 	"res://resources/planets/mars.tres",
+	"res://resources/planets/jupiter.tres",
+	"res://resources/planets/saturn.tres",
+	"res://resources/planets/titan.tres",
+	"res://resources/planets/uranus.tres",
+	"res://resources/planets/neptune.tres",
+	"res://resources/planets/pluto.tres",
 ]
 
 ## Every body in the system, root first.

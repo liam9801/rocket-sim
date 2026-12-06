@@ -12,6 +12,9 @@ var world_environment: WorldEnvironment
 var sun: DirectionalLight3D
 
 var _material: ShaderMaterial
+## Body whose colours are currently in the shader, so they are only re-uploaded
+## when the vehicle changes sphere of influence.
+var _shader_body: String = ""
 
 
 func setup(flight_controller: FlightController, environment: WorldEnvironment, sun_light: DirectionalLight3D) -> void:
@@ -43,6 +46,13 @@ func _update_sky() -> void:
 			density = 0.0
 	if _material == null:
 		return
+	# Every body has its own sky: blue on Earth, butterscotch on Mars, yellow
+	# under the Venusian cloud deck and black on the airless bodies.
+	if planet.body_name != _shader_body:
+		_shader_body = planet.body_name
+		_material.set_shader_parameter("zenith_color", planet.sky_color)
+		_material.set_shader_parameter("horizon_color", planet.sky_horizon_color)
+		_material.set_shader_parameter("ground_color", planet.surface_color.darkened(0.55))
 	_material.set_shader_parameter("atmosphere_amount", density)
 	_material.set_shader_parameter("star_brightness", clampf(1.0 - smoothstep(0.015, 0.22, density), 0.0, 1.0))
 	if sun != null:

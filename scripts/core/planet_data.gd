@@ -41,6 +41,13 @@ const GRAVITATIONAL_CONSTANT := 6.6743e-11
 ## Spin axis in the system frame.
 @export var rotation_axis: Vector3 = Vector3(0.0, 0.0, 1.0)
 
+@export_group("Sky")
+## Sky colour overhead, used by the flight view and the sky shader. Airless
+## bodies leave this at near-black so the stars come through.
+@export var sky_color: Color = Color(0.16, 0.38, 0.78)
+## Sky colour at the horizon: the haze that gives a body its character.
+@export var sky_horizon_color: Color = Color(0.74, 0.86, 0.98)
+
 @export_group("Orbit")
 ## Radius of this body's circular orbit around its parent, in kilometres.
 @export_range(0.0, 1000000000.0, 1.0, "suffix:km") var orbit_radius_km: float = 0.0

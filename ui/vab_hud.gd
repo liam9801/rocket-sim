@@ -52,6 +52,9 @@ var _undo_rect: Rect2
 var _clear_rect: Rect2
 var _load_rect: Rect2
 var _view_rect: Rect2
+var _blueprint_menu: Rect2
+var _blueprint_rects: Array[Rect2] = []
+var _blueprint_open: bool = false
 var _readout_rects: Array[Rect2] = []
 var _symmetry_rects: Array[Rect2] = []
 
@@ -182,6 +185,25 @@ func _layout() -> void:
 			tile
 		))
 
+	# Drop-down blueprint chooser, anchored to the LOAD button and opening back
+	# across the top bar so it never covers the part picker.
+	var blueprint_names: Array[String] = RocketBlueprints.names()
+	var menu_width: float = 246.0 * _scale
+	var row_height: float = 52.0 * _scale
+	_blueprint_menu = Rect2(
+		Vector2(maxf(16.0 * _scale, _load_rect.end.x - menu_width), _load_rect.end.y + 6.0 * _scale),
+		Vector2(menu_width, 34.0 * _scale + row_height * float(blueprint_names.size()) + 6.0 * _scale)
+	)
+	_blueprint_rects.clear()
+	for i in blueprint_names.size():
+		_blueprint_rects.append(Rect2(
+			Vector2(
+				_blueprint_menu.position.x + 8.0 * _scale,
+				_blueprint_menu.position.y + 30.0 * _scale + float(i) * row_height
+			),
+			Vector2(menu_width - 16.0 * _scale, row_height - 4.0 * _scale)
+		))
+
 	_symmetry_rects.clear()
 	var sym_size := Vector2(32.0, 26.0) * _scale
 	var sym_gap: float = 4.0 * _scale
@@ -269,6 +291,19 @@ func _input(event: InputEvent) -> void:
 
 func _handle_press(index: int, position: Vector2, pressed: bool) -> void:
 	if pressed:
+		# The blueprint menu is modal: a tap either loads a vehicle or closes it.
+		if _blueprint_open:
+			var names: Array[String] = RocketBlueprints.names()
+			for i in _blueprint_rects.size():
+				if _blueprint_rects[i].has_point(position) and i < names.size():
+					_blueprint_open = false
+					blueprint_load_requested.emit(names[i])
+					return
+			_blueprint_open = false
+			return
+		if _load_rect.has_point(position):
+			_blueprint_open = true
+			return
 		if _launch_rect.has_point(position):
 			launch_requested.emit()
 			return
@@ -277,9 +312,6 @@ func _handle_press(index: int, position: Vector2, pressed: bool) -> void:
 			return
 		if _clear_rect.has_point(position):
 			clear_requested.emit()
-			return
-		if _load_rect.has_point(position):
-			blueprint_load_requested.emit(RocketBlueprints.SATURN_V)
 			return
 		if _view_rect.has_point(position):
 			view_mode_changed.emit(camera_rig == null or not camera_rig.is_2d)
@@ -363,8 +395,37 @@ func _draw() -> void:
 	_layout()
 	_draw_top_bar()
 	_draw_panels()
+	_draw_blueprint_menu()
 	_draw_toast()
 	_draw_hint()
+
+
+## Drop-down list of the ready-made vehicles.
+func _draw_blueprint_menu() -> void:
+	if not _blueprint_open:
+		return
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.025, 0.045, 0.07, 0.98)
+	panel_style.border_color = ACCENT
+	panel_style.set_border_width_all(int(maxf(1.0, 1.0 * _scale)))
+	panel_style.set_corner_radius_all(int(round(12.0 * _scale)))
+	draw_style_box(panel_style, _blueprint_menu)
+	_text(
+		Vector2(_blueprint_menu.position.x + 12.0 * _scale, _blueprint_menu.position.y + 21.0 * _scale),
+		"LOAD A BLUEPRINT", int(round(10.0 * _scale)), TEXT_DIM
+	)
+	var names: Array[String] = RocketBlueprints.names()
+	for i in mini(names.size(), _blueprint_rects.size()):
+		var rect: Rect2 = _blueprint_rects[i]
+		draw_style_box(_tile_style, rect)
+		_text(
+			Vector2(rect.position.x + 10.0 * _scale, rect.position.y + 21.0 * _scale),
+			names[i], int(round(13.0 * _scale)), TEXT_MAIN
+		)
+		_text(
+			Vector2(rect.position.x + 10.0 * _scale, rect.position.y + 37.0 * _scale),
+			RocketBlueprints.summary_for(names[i]), int(round(9.0 * _scale)), TEXT_DIM
+		)
 
 
 func _draw_top_bar() -> void:
@@ -393,9 +454,9 @@ func _draw_top_bar() -> void:
 	_draw_readout(1, "TWR (SEA LEVEL)", "%.2f" % twr, _twr_color(twr))
 	_draw_readout(2, "TOTAL dV", _fmt_delta_v(delta_v), ACCENT)
 
-	# Blueprint load and the 2D / 3D camera switch.
-	draw_style_box(_button_style, _load_rect)
-	_centered(_load_rect, "LOAD %s" % RocketBlueprints.SATURN_V, int(round(13.0 * _scale)), ACCENT)
+	# Blueprint menu and the 2D / 3D camera switch.
+	draw_style_box(_toggle_active_style if _blueprint_open else _button_style, _load_rect)
+	_centered(_load_rect, "BLUEPRINTS", int(round(13.0 * _scale)), ACCENT)
 	var is_2d: bool = camera_rig != null and camera_rig.is_2d
 	draw_style_box(_toggle_active_style if is_2d else _button_style, _view_rect)
 	_centered(_view_rect, "2D" if is_2d else "3D", int(round(18.0 * _scale)), TEXT_MAIN)

@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="PlanetData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/planet_data.gd" id="1_planet_data"]
+[ext_resource type="Resource" path="res://resources/planets/sun.tres" id="2_sun"]
+
+[resource]
+script = ExtResource("1_planet_data")
+body_name = "Jupiter"
+surface_color = Color(0.78, 0.66, 0.50, 1)
+parent_body = ExtResource("2_sun")
+render_mesh = true
+landable = false
+radius_km = 69911.0
+mass_kg = 1898200000000000000000000000.0
+atmosphere_height_km = 1000.0
+sea_level_density = 0.16
+scale_height_m = 27000.0
+rotation_period_s = 35730.0
+rotation_axis = Vector3(0, 0, 1)
+sky_color = Color(0.35, 0.30, 0.26, 1)
+sky_horizon_color = Color(0.72, 0.60, 0.48, 1)
+orbit_radius_km = 778570000.0
+orbit_period_s = 374335776.0
+orbit_phase_deg = 40.0
+soi_radius_km = 0.0
