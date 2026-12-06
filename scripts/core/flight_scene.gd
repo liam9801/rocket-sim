@@ -11,8 +11,6 @@ const FAR_PLANE_MIN := 20000000.0
 const FAR_PLANE_MAX := 1.0e13
 ## Delay before the automatic snapshot, so the first frames are already drawn.
 const AUTO_SHOT_DELAY_S := 2.0
-## Colour of the diagnostic marker that floats above the nose.
-const PROBE_COLOR := Color(1.0, 0.12, 0.86, 1.0)
 
 ## One automatic snapshot per app run: restarts must not fill the folder.
 static var _auto_shot_written: bool = false
@@ -31,10 +29,11 @@ static var _auto_shot_written: bool = false
 @onready var sun: DirectionalLight3D = $Sun
 @onready var hud: FlightHUD = $FlightHUD/HUD
 @onready var map_view: MapView = $FlightHUD/MapView
+## The 2D side view the player actually sees. It is drawn from the parts, so it
+## does not depend on the 3D renderer putting the hull on screen.
+@onready var flight_view: FlightView2D = $FlightView/View2D
 
 var system := CelestialSystem.new()
-## Diagnostic marker, see `_build_debug_probe()`.
-var debug_probe: MeshInstance3D
 
 # Camera input: one finger (or the mouse) orbits around the vehicle, two fingers
 # pinch to zoom. The vehicle stays centred the whole time.
@@ -70,7 +69,6 @@ func _ready() -> void:
 		RocketAssembly.build_from_blueprint(vessel, blueprint)
 	vessel.launch(planet, site_eci + Vector3.UP * SITE_ALTITUDE_M, site_eci)
 	vessel.staging = staging
-	_build_debug_probe()
 
 	staging.vessel = vessel
 	staging.debris_root = debris_root
@@ -92,6 +90,7 @@ func _ready() -> void:
 		vessel.parts.size(), vessel.get_stack_height(), chase_camera.get_view_distance()
 	])
 	hud.bind(vessel, staging)
+	flight_view.bind(vessel)
 	hud.debug_capture_requested.connect(_capture_debug_shot)
 	map_view.bind(vessel)
 	_write_startup_snapshot()
@@ -169,38 +168,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 # --- Debug snapshot --------------------------------------------------------
-
-## A magenta cube beside the middle of the stack, drawn with depth testing off.
-##
-## It is a diagnostic, not part of the vehicle. If the sky and the pad render but
-## this cube does not appear, the camera is not looking at the vehicle; if the
-## cube appears and the hull does not, the hull is not being drawn. Remove it
-## once the vehicle is confirmed visible.
-func _build_debug_probe() -> void:
-	if debug_probe != null or vessel == null:
-		return
-	var size: float = maxf(vessel.get_stack_height() * 0.07, 3.0)
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(size, size, size)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = PROBE_COLOR
-	material.emission_enabled = true
-	material.emission = PROBE_COLOR
-	material.emission_energy_multiplier = 1.0
-	# Draws over everything, so scene depth cannot hide it.
-	material.no_depth_test = true
-	var probe := MeshInstance3D.new()
-	probe.name = "DebugProbe"
-	probe.mesh = mesh
-	probe.material_override = material
-	probe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Beside the hull at mid-stack, not above the nose: the chase camera frames
-	# the stack tightly, and anything past the nose falls outside the frustum.
-	var offset: float = maxf(vessel.get_stack_radius() * 2.0, 3.0) + size
-	probe.position = Vector3(offset, vessel.get_stack_height() * 0.5, 0.0)
-	vessel.add_child(probe)
-	debug_probe = probe
 
 ## Writes one snapshot without being asked, so a picture of what the game drew
 ## exists even if the player never finds SNAP or F12.
@@ -318,12 +285,6 @@ func _debug_report() -> String:
 			chase_camera.fov, chase_camera.near, str(chase_camera.current)
 		])
 	lines.append_array(_mesh_report())
-	if debug_probe != null:
-		lines.append("probe: visible %s   %s   pos %s" % [
-			str(debug_probe.is_visible_in_tree()),
-			("IN FRUSTUM" if chase_camera != null and chase_camera.is_position_in_frustum(debug_probe.global_position) else "OUT OF FRUSTUM"),
-			str(debug_probe.global_position),
-		])
 	return "\n".join(lines)
 
 

@@ -1,4 +1,4 @@
-[gd_scene load_steps=19 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="Script" path="res://scripts/core/flight_scene.gd" id="1_scene"]
 [ext_resource type="Resource" path="res://resources/planets/earth.tres" id="2_planet"]
@@ -15,6 +15,7 @@
 [ext_resource type="PackedScene" path="res://scenes/planets/moon.tscn" id="13_moon"]
 [ext_resource type="PackedScene" path="res://scenes/planets/mars.tscn" id="14_mars"]
 [ext_resource type="Shader" path="res://shaders/sky_atmosphere.gdshader" id="15_sky_shader"]
+[ext_resource type="Script" path="res://ui/flight_view_2d.gd" id="16_view_2d"]
 
 [sub_resource type="ShaderMaterial" id="SkyMaterial"]
 shader = ExtResource("15_sky_shader")
@@ -95,6 +96,19 @@ script = ExtResource("6_camera")
 
 [node name="SkyController" type="Node" parent="."]
 script = ExtResource("9_sky")
+
+[node name="FlightView" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="View2D" type="Control" parent="FlightView"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("16_view_2d")
 
 [node name="FlightHUD" parent="." instance=ExtResource("10_hud")]
 
