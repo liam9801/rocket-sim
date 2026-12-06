@@ -25,6 +25,7 @@ signal warp_dropped(reason: String)
 signal soi_changed(body_name: String)
 signal gear_changed(deployed: bool)
 signal assist_changed(mode: int)
+signal target_changed(body_name: String)
 
 ## Steering assists. They hold the nose on a direction for the player, which is
 ## how an ascent to orbit is flown without fighting the stick.
@@ -182,6 +183,14 @@ var _rail_dirty: bool = true
 ## this accumulated time and never from a drifting intermediate state.
 var _rail_elapsed: float = 0.0
 
+# --- Destination ------------------------------------------------------------
+## Body the player picked as a destination in the map. Null when none is set.
+var target: PlanetData = null
+## Cached destination geometry: the encounter prediction is a few hundred Kepler
+## evaluations, so it is refreshed on a timer instead of every HUD frame.
+var _target_cache: Dictionary = {}
+var _target_cache_ms: int = -100000
+
 
 # --- Setup ------------------------------------------------------------------
 
@@ -274,10 +283,16 @@ func _physics_process(delta: float) -> void:
 	if planet == null or destroyed:
 		return
 	if landed:
-		_ride_surface(delta)
-		mission_time += delta
-		_update_visual_transform()
-		return
+		# A landed vehicle is not a dead end: open the throttle wide enough to
+		# beat local weight and the stack lifts off again. This is what makes a
+		# landing on another body part of the flight instead of the end of it.
+		if _ready_to_lift_off():
+			_lift_off()
+		else:
+			_ride_surface(delta)
+			mission_time += delta
+			_update_visual_transform()
+			return
 	if time_warp > TimeWarp.PHYSICAL_LIMIT:
 		_step_on_rails(delta)
 		return
@@ -686,8 +701,11 @@ func set_time_warp(value: int) -> bool:
 	var target: int = TimeWarp.clamp_step(value)
 	if target == time_warp:
 		return true
-	if destroyed or landed:
-		warp_refused.emit("WARP UNAVAILABLE ON THE SURFACE")
+	if destroyed:
+		warp_refused.emit("WARP UNAVAILABLE")
+		return false
+	if landed:
+		warp_refused.emit("THROTTLE UP TO LIFT OFF FIRST")
 		return false
 	if target > TimeWarp.PHYSICAL_LIMIT:
 		if throttle > 0.01 or throttle_command > 0.01:
@@ -731,7 +749,12 @@ func _step_on_rails(delta: float) -> void:
 		guard += 1
 		var speed: float = maxf(orbital_velocity.length(), 1.0)
 		var clearance: float = _nearest_clearance_m()
-		var chunk: float = clampf(clearance * 0.05 / speed, 0.5, MAX_RAIL_CHUNK_S)
+		# A step may cover a good fraction of the current altitude and still never
+		# reach the surface (the body is a sphere, so passing it means covering
+		# the clearance first). 0.05 was so conservative that a low orbit needed
+		# thousands of rail chunks per warp step, which capped the real warp rate
+		# at a few thousand times whatever the ladder said.
+		var chunk: float = clampf(clearance * 0.4 / speed, 1.0, MAX_RAIL_CHUNK_S)
 		chunk = minf(chunk, remaining)
 
 		var state: Dictionary = Kepler.state_after(_rail_elements, _rail_elapsed + chunk)
@@ -925,6 +948,32 @@ func _crash(body_name: String, impact_speed_mps: float, reason: String) -> void:
 	crashed.emit(body_name, impact_speed_mps)
 
 
+## True when the engine is lit hard enough to lift the stack off the surface.
+## The command is compared at full spool, so a half-open throttle that cannot
+## beat local gravity keeps the vehicle on the ground instead of sinking it.
+func _ready_to_lift_off() -> bool:
+	if not landed or planet == null:
+		return false
+	var stage: RocketStage = get_active_stage()
+	if stage == null or not stage.ignited or stage.separated or stage.fuel_remaining_kg <= 0.0:
+		return false
+	if throttle_command < 0.2:
+		return false
+	var weight: float = get_total_mass_kg() * maxf(get_local_gravity(), 0.001)
+	return stage.get_thrust_n(1.0) * throttle_command > weight * 1.12
+
+
+## Releases the vehicle from the surface with the engine already spooled.
+func _lift_off() -> void:
+	landed = false
+	_on_pad = false
+	throttle = clampf(throttle_command, 0.0, 1.0)
+	orbital_velocity = planet.get_omega_vector().cross(orbital_position)
+	_update_reference_body()
+	_update_visual_transform()
+	_update_engine_visuals(0.5)
+
+
 ## Holds a landed vehicle in place.
 ##
 ## The planet meshes and the surface frame are drawn without spin, so a landed
@@ -1016,6 +1065,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_time_warp(1000)
 			KEY_5:
 				set_time_warp(10000)
+			KEY_6:
+				set_time_warp(100000)
+			KEY_7:
+				set_time_warp(1000000)
 			KEY_PERIOD:
 				set_time_warp(TimeWarp.faster(time_warp))
 			KEY_COMMA:
@@ -1106,6 +1159,279 @@ func activate_stage(stage_index: int) -> void:
 	var stage: RocketStage = stages[stage_index]
 	if stage != null and not stage.separated:
 		stage.ignited = true
+
+
+# --- Destination ------------------------------------------------------------
+
+## Selects `body` as the destination. Selecting the target again clears it.
+func set_target(body: PlanetData) -> void:
+	if body == null or body == target:
+		target = null
+	else:
+		target = body
+	_target_cache.clear()
+	_target_cache_ms = -100000
+	target_changed.emit(get_target_name())
+
+
+func clear_target() -> void:
+	if target == null:
+		return
+	target = null
+	_target_cache.clear()
+	_target_cache_ms = -100000
+	target_changed.emit("")
+
+
+func has_target() -> bool:
+	return target != null
+
+
+func get_target_name() -> String:
+	return target.body_name if target != null else ""
+
+
+## Everything guidance needs to know about the selected destination.
+##
+## Rebuilt a few times a second rather than per frame: the encounter search is a
+## couple of hundred Kepler evaluations and the HUD, the map and the view all
+## read the same answer.
+func get_target_state() -> Dictionary:
+	var now: int = Time.get_ticks_msec()
+	if not _target_cache.is_empty() and now - _target_cache_ms < 200:
+		return _target_cache
+	_target_cache_ms = now
+	_target_cache = _compute_target_state()
+	return _target_cache
+
+
+func _compute_target_state() -> Dictionary:
+	var state := {
+		"valid": false,
+		"body_name": "",
+		"relation": "",
+		"distance_m": 0.0,
+		"relative_speed_mps": 0.0,
+		"closing_mps": 0.0,
+		"inside_soi": false,
+		"soi_radius_m": 0.0,
+		"encounter_time_s": -1.0,
+		"encounter_altitude_m": -1.0,
+		"transfer": {},
+		"descent": {},
+	}
+	if target == null or planet == null or system == null:
+		return state
+	state["body_name"] = target.body_name
+	state["soi_radius_m"] = target.get_soi_radius_m()
+	state["relation"] = _target_relation()
+
+	var offset := Vector3.ZERO
+	var target_velocity := Vector3.ZERO
+	if target != planet:
+		offset = system.relative_position(planet, target, system.time_s)
+		target_velocity = system.relative_velocity(planet, target, system.time_s)
+	var distance: float = offset.length()
+	state["distance_m"] = distance
+	state["inside_soi"] = target == planet or distance <= float(state["soi_radius_m"])
+	if distance > 1.0:
+		var relative: Vector3 = orbital_velocity - target_velocity
+		state["relative_speed_mps"] = relative.length()
+		state["closing_mps"] = -relative.dot(offset / distance)
+
+	if target != planet and not bool(state["inside_soi"]):
+		var encounter: Dictionary = _target_encounter()
+		state["encounter_time_s"] = float(encounter.get("time_s", -1.0))
+		state["encounter_altitude_m"] = float(encounter.get("altitude_m", -1.0))
+	state["transfer"] = _hohmann_plan()
+	state["descent"] = get_descent_state()
+	state["valid"] = true
+	return state
+
+
+## How the target sits in the system tree relative to the current body.
+func _target_relation() -> String:
+	if target == null or planet == null:
+		return ""
+	if target == planet:
+		return "reference"
+	if target.parent_body == planet:
+		return "moon"
+	if target == planet.parent_body:
+		return "parent"
+	if planet.parent_body != null and target.parent_body == planet.parent_body:
+		return "sibling"
+	return "other"
+
+
+## Closest approach with the target over the next orbit, from the same Kepler
+## solution the warp will fly.
+func _target_encounter() -> Dictionary:
+	var result := {"time_s": -1.0, "altitude_m": -1.0, "distance_m": -1.0}
+	if target == null or planet == null or system == null:
+		return result
+	var el: Dictionary = _osculating_elements()
+	if not bool(el.get("valid", false)):
+		return result
+	var horizon: float = 2592000.0
+	var period: float = float(el.get("period_s", 0.0))
+	if period > 0.0:
+		horizon = clampf(period * 1.5, 21600.0, 2592000.0)
+	var steps: int = 180
+	var step_time: float = horizon / float(steps)
+
+	var best_time: float = -1.0
+	var best_distance: float = INF
+	for i in steps + 1:
+		var t: float = step_time * float(i)
+		var state: Dictionary = Kepler.state_after(el, t)
+		var predicted: Vector3 = state["position"]
+		var at: Vector3 = system.relative_position(planet, target, system.time_s + t)
+		var distance: float = (predicted - at).length()
+		if distance < best_distance:
+			best_distance = distance
+			best_time = t
+	# Refine the bracket, so the reported encounter is not quantised to a step.
+	if best_time >= 0.0:
+		for j in 24:
+			var t: float = best_time - step_time + step_time * 2.0 * float(j) / 23.0
+			if t < 0.0:
+				continue
+			var state: Dictionary = Kepler.state_after(el, t)
+			var predicted: Vector3 = state["position"]
+			var at: Vector3 = system.relative_position(planet, target, system.time_s + t)
+			var distance: float = (predicted - at).length()
+			if distance < best_distance:
+				best_distance = distance
+				best_time = t
+	# A closest approach that never gets near the target is not an encounter. The
+	# search always has a minimum somewhere, and reporting it would tell the pilot
+	# to coast at a planet that is a hundred million kilometres away.
+	var soi: float = target.get_soi_radius_m()
+	if not is_finite(soi) or best_distance > soi * 1.5:
+		return result
+	result["time_s"] = best_time
+	result["distance_m"] = best_distance
+	result["altitude_m"] = best_distance - target.radius_m
+	return result
+
+
+## Hohmann transfer from the current body's orbit to a sibling body's orbit.
+##
+## `window_s` counts down to the departure phase angle, `delta_v_mps` is the
+## heliocentric burn that starts the transfer and `burn` says which way to point
+## it. Only siblings around the same parent have a Hohmann solution; a moon or
+## the parent itself is flown with the encounter prediction instead.
+func _hohmann_plan() -> Dictionary:
+	var plan := {"valid": false}
+	if target == null or planet == null or system == null:
+		return plan
+	# Two shapes of Hohmann transfer: between two bodies around their common
+	# parent (Earth to Mars around the Sun), and from the vehicle's own orbit out
+	# to a moon of the current body (low Earth orbit to the Moon around Earth).
+	var relation: String = _target_relation()
+	var centre: PlanetData = null
+	var r1: float = 0.0
+	var r2: float = 0.0
+	var period1: float = 0.0
+	var period2: float = target.get_orbit_period_s()
+	var start_angle: float = 0.0
+	var target_angle: float = 0.0
+	if relation == "sibling":
+		centre = planet.parent_body
+		if centre == null:
+			return plan
+		r1 = planet.orbit_radius_km * 1000.0
+		r2 = target.orbit_radius_km * 1000.0
+		period1 = planet.get_orbit_period_s()
+		var body_state: PackedFloat64Array = system.state_components(planet, system.time_s)
+		var centre_state: PackedFloat64Array = system.state_components(centre, system.time_s)
+		var target_state: PackedFloat64Array = system.state_components(target, system.time_s)
+		start_angle = atan2(body_state[2] - centre_state[2], body_state[0] - centre_state[0])
+		target_angle = atan2(target_state[2] - centre_state[2], target_state[0] - centre_state[0])
+	elif relation == "moon":
+		centre = planet
+		r1 = orbital_distance_m()
+		r2 = target.orbit_radius_km * 1000.0
+		start_angle = atan2(orbital_position.z, orbital_position.x)
+		var offset: Vector3 = system.relative_position(planet, target, system.time_s)
+		target_angle = atan2(offset.z, offset.x)
+		if r1 > 0.0 and centre.mu > 0.0:
+			period1 = TAU * sqrt(r1 * r1 * r1 / centre.mu)
+	else:
+		return plan
+	if r1 <= 0.0 or r2 <= 0.0 or period1 <= 0.0 or period2 <= 0.0 or centre.mu <= 0.0:
+		return plan
+
+	var mu: float = centre.mu
+	var a_transfer: float = (r1 + r2) * 0.5
+	var transfer_time: float = PI * sqrt(a_transfer * a_transfer * a_transfer / mu)
+	var v1: float = sqrt(mu / r1)
+	var delta_v: float = v1 * (sqrt(2.0 * r2 / (r1 + r2)) - 1.0)
+	var n1: float = TAU / period1
+	var n2: float = TAU / period2
+	# The target must be this far ahead of the departure point when the burn
+	# happens, so it arrives at the far side of the transfer at the same time.
+	var required_phase: float = PI - n2 * transfer_time
+	var phase: float = wrapf(target_angle - start_angle, -PI, PI)
+
+	var synodic: float = n2 - n1
+	var window_s: float = -1.0
+	if absf(synodic) > 1.0e-12:
+		window_s = fposmod(required_phase - phase, TAU) / synodic
+		if window_s < 0.0:
+			window_s += TAU / absf(synodic)
+
+	plan = {
+		"valid": true,
+		"centre_name": centre.body_name,
+		"parent_name": centre.body_name,
+		"transfer_time_s": transfer_time,
+		"delta_v_mps": absf(delta_v),
+		"burn": "PROGRADE" if delta_v >= 0.0 else "RETROGRADE",
+		"phase_deg": rad_to_deg(phase),
+		"required_phase_deg": rad_to_deg(required_phase),
+		"window_s": window_s,
+		"window_open": window_s >= 0.0 and window_s <= 43200.0,
+	}
+	return plan
+
+
+## Numbers the landing director needs: how fast the vehicle is falling, how much
+## the engines can brake and whether it is already too late to stop.
+func get_descent_state() -> Dictionary:
+	var result := {
+		"altitude_m": 0.0,
+		"vertical_mps": 0.0,
+		"horizontal_mps": 0.0,
+		"available_accel": 0.0,
+		"needed_accel": 0.0,
+		"brake": false,
+		"safe_limit_mps": SAFE_TOUCHDOWN_GEAR if gear_deployed else SAFE_TOUCHDOWN_HULL,
+	}
+	if planet == null or landed or destroyed:
+		return result
+	var up: Vector3 = get_up_direction()
+	var relative: Vector3 = orbital_velocity - planet.get_omega_vector().cross(orbital_position)
+	var vertical: float = relative.dot(up)
+	var altitude: float = get_altitude_m()
+	var mass: float = maxf(get_total_mass_kg(), 1.0)
+	var stage: RocketStage = get_active_stage()
+	var available: float = 0.0
+	if stage != null and stage.ignited and not stage.separated and stage.fuel_remaining_kg > 0.0:
+		available = stage.get_thrust_n(1.0) / mass
+	var falling: float = maxf(-vertical, 0.0)
+	var needed: float = 0.0
+	if altitude > 1.0 and falling > 0.0:
+		needed = falling * falling / (2.0 * altitude)
+	result["altitude_m"] = altitude
+	result["vertical_mps"] = vertical
+	result["horizontal_mps"] = (relative - up * vertical).length()
+	result["available_accel"] = available
+	result["needed_accel"] = needed
+	result["brake"] = altitude < 120000.0 and needed > available * 0.55
+	result["safe_limit_mps"] = SAFE_TOUCHDOWN_GEAR if gear_deployed else SAFE_TOUCHDOWN_HULL
+	return result
 
 
 # --- Telemetry --------------------------------------------------------------

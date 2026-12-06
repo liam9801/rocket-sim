@@ -22,7 +22,7 @@ const GOOD := Color(0.45, 0.94, 0.62, 1.0)
 const JOY_DEADZONE := 0.12
 ## Shown in the corner of the screen and burned into every debug snapshot, so a
 ## stale build can be told apart from a broken one without opening any files.
-const BUILD_TAG := "BUILD REALISM+PERF / 06 DEC 2026"
+const BUILD_TAG := "BUILD NAV+TARGET / 06 DEC 2026"
 
 var vessel: FlightController
 var staging: StagingController
@@ -101,6 +101,7 @@ func bind(flight_controller: FlightController, staging_controller: StagingContro
 		vessel.touchdown.connect(_on_landed)
 		vessel.crashed.connect(_on_crashed)
 		vessel.gear_changed.connect(_on_gear_changed)
+		vessel.target_changed.connect(_on_target_changed)
 	if map_view != null:
 		map_view.bind(vessel)
 		if not map_view.close_requested.is_connected(_on_map_closed):
@@ -155,6 +156,13 @@ func _on_crashed(body_name: String, impact_speed_mps: float) -> void:
 		reason = "  -  " + vessel.loss_reason
 	_flash("LOSS OF VEHICLE ON %s - %.0f M/S%s" % [body_name.to_upper(), impact_speed_mps, reason], DANGER)
 	_flash_timer = 8.0
+
+
+func _on_target_changed(body_name: String) -> void:
+	if body_name.is_empty():
+		_flash("DESTINATION CLEARED", TEXT_DIM)
+	else:
+		_flash("DESTINATION SET: %s" % body_name.to_upper(), GOOD)
 
 
 func _on_gear_changed(deployed: bool) -> void:
@@ -259,10 +267,11 @@ func _layout() -> void:
 		))
 
 	# The director lives in the right-hand column, under the status panel and the
-	# flash banner, so it never covers the vehicle in the middle of the view.
+	# flash banner, so it never covers the vehicle in the middle of the view. It
+	# carries a destination line as well as the next action.
 	_guidance_rect = Rect2(
 		Vector2(_status_rect.position.x, _status_rect.end.y + 62.0 * _scale),
-		Vector2(_status_rect.size.x, 66.0 * _scale)
+		Vector2(_status_rect.size.x, 92.0 * _scale)
 	)
 
 	var throttle_size := Vector2(92.0 * _scale, 272.0 * _scale)
@@ -315,10 +324,15 @@ func _layout() -> void:
 	)
 
 	# Time warp ladder along the bottom centre, clear of the joystick and STAGE.
-	var chip_width: float = 96.0 * _scale
+	# The ladder is seven steps long, so the chips are sized to the gap that is
+	# actually free instead of a fixed width that would run under STAGE.
 	var chip_height: float = 50.0 * _scale
-	var chip_gap: float = 10.0 * _scale
+	var chip_gap: float = 8.0 * _scale
 	var step_count: int = TimeWarp.STEPS.size()
+	var free_left: float = _joy_hit.end.x + 18.0 * _scale
+	var free_right: float = _stage_rect.position.x - 18.0 * _scale
+	var free_width: float = maxf(free_right - free_left, 320.0 * _scale)
+	var chip_width: float = minf(96.0 * _scale, (free_width - chip_gap * float(step_count - 1)) / float(step_count))
 	var row_width: float = chip_width * float(step_count) + chip_gap * float(step_count - 1)
 	var row_start: float = size.x * 0.5 - row_width * 0.5
 	var row_y: float = size.y - bottom_margin - chip_height - 8.0 * _scale
@@ -744,11 +758,28 @@ func _draw_guidance() -> void:
 		Vector2(centre_x - _font.get_string_size(header, HORIZONTAL_ALIGNMENT_LEFT, -1, header_size).x * 0.5, _guidance_rect.position.y + 18.0 * _scale),
 		header, header_size, Color(0.55, 0.68, 0.80, 0.9)
 	)
+	# Destination readout: the one line that tells the player where the target is
+	# and how fast the range is closing, right above the next action.
+	if vessel != null and vessel.has_target():
+		var state: Dictionary = vessel.get_target_state()
+		if bool(state.get("valid", false)):
+			var target_line: String = _target_line(state)
+			var target_size: int = int(round(10.0 * _scale))
+			_text(
+				Vector2(centre_x - _font.get_string_size(target_line, HORIZONTAL_ALIGNMENT_LEFT, -1, target_size).x * 0.5, _guidance_rect.position.y + 36.0 * _scale),
+				target_line, target_size, Color(1.0, 0.82, 0.42, 0.95)
+			)
+
 	var action: String = _guidance_action()
-	var action_size: int = int(round(19.0 * _scale))
+	var action_size: int = int(round(18.0 * _scale))
+	var action_color: Color = GOOD
+	if action.begins_with("TILT") or action.begins_with("BRAKE") or action.begins_with("WINDOW") or action.begins_with("ESCAPE") or action.begins_with("THROTTLE"):
+		action_color = AMBER
+	if action.begins_with("VEHICLE LOST"):
+		action_color = DANGER
 	_text(
-		Vector2(centre_x - _font.get_string_size(action, HORIZONTAL_ALIGNMENT_LEFT, -1, action_size).x * 0.5, _guidance_rect.position.y + 42.0 * _scale),
-		action, action_size, AMBER if action.begins_with("TILT") else GOOD
+		Vector2(centre_x - _font.get_string_size(action, HORIZONTAL_ALIGNMENT_LEFT, -1, action_size).x * 0.5, _guidance_rect.position.y + 62.0 * _scale),
+		action, action_size, action_color
 	)
 	var detail: String = ""
 	if vessel != null:
@@ -756,11 +787,59 @@ func _draw_guidance() -> void:
 		detail = "PITCH %d   PROGRADE %d" % [int(round(vessel.get_pitch_from_vertical_deg())), int(round(vessel.get_prograde_offset_deg()))]
 		if not assist.is_empty():
 			detail = "%s   STICK CANCELS" % assist
-	var detail_size: int = int(round(11.0 * _scale))
+	var detail_size: int = int(round(10.0 * _scale))
 	_text(
-		Vector2(centre_x - _font.get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, detail_size).x * 0.5, _guidance_rect.end.y - 10.0 * _scale),
+		Vector2(centre_x - _font.get_string_size(detail, HORIZONTAL_ALIGNMENT_LEFT, -1, detail_size).x * 0.5, _guidance_rect.end.y - 8.0 * _scale),
 		detail, detail_size, TEXT_DIM
 	)
+
+
+## Compact range and closing-speed line for the selected destination.
+func _target_line(state: Dictionary) -> String:
+	var body_name: String = str(state.get("body_name", "")).to_upper()
+	var line := "TARGET %s   %s   %s" % [
+		body_name,
+		_fmt_distance(float(state.get("distance_m", 0.0))),
+		("CLOSING " if float(state.get("closing_mps", 0.0)) >= 0.0 else "OPENING ") + _fmt_speed(absf(float(state.get("closing_mps", 0.0)))),
+	]
+	var encounter: float = float(state.get("encounter_time_s", -1.0))
+	if encounter >= 0.0:
+		line = "%s   T+ %s" % [line, _fmt_clock(encounter)]
+	return line
+
+
+## What the destination wants next: a transfer burn, a coast, a capture or a
+## powered descent. Returns an empty string when there is nothing target-specific
+## to say and the normal ascent guidance should speak instead.
+func _target_action(state: Dictionary) -> String:
+	var body_name: String = str(state.get("body_name", "")).to_upper()
+	if bool(state.get("inside_soi", false)) and vessel.target != vessel.planet:
+		if vessel.target != null and not vessel.target.landable:
+			return "NO SURFACE - ORBIT ONLY"
+		var altitude: float = vessel.get_altitude_m()
+		var descent: Dictionary = state.get("descent", {})
+		var vertical: float = float(descent.get("vertical_mps", 0.0))
+		if altitude < 200000.0 and vertical < -0.5:
+			if bool(descent.get("brake", false)):
+				return "BRAKE NOW - THROTTLE UP"
+			return "LAND %s - GEAR DOWN" % body_name if not vessel.gear_deployed else "LAND %s - HOLD RATE" % body_name
+		if vessel.get_orbital_speed() > 5.0 and altitude > 50000.0:
+			return "RETROGRADE TO CAPTURE"
+	var encounter: float = float(state.get("encounter_time_s", -1.0))
+	if encounter >= 0.0 and encounter <= 21600.0:
+		return "COAST TO %s - T+ %s" % [body_name, _fmt_clock(encounter)]
+	var transfer: Dictionary = state.get("transfer", {})
+	if bool(transfer.get("valid", false)):
+		var dv: String = _fmt_speed(float(transfer.get("delta_v_mps", 0.0))).to_upper()
+		if bool(transfer.get("window_open", false)):
+			# A moon is reached by burning from the current orbit; another planet
+			# needs an escape burn first, then the heliocentric transfer burn.
+			var moon_transfer: bool = vessel.target != null and vessel.target.parent_body == vessel.planet
+			if moon_transfer or (vessel.planet != null and vessel.planet.is_root_body):
+				return "BURN %s %s" % [str(transfer.get("burn", "PROGRADE")), dv]
+			return "ESCAPE %s THEN BURN" % str(transfer.get("parent_name", "")).to_upper()
+		return "WINDOW IN %s" % _fmt_clock(float(transfer.get("window_s", 0.0)))
+	return ""
 
 
 func _guidance_action() -> String:
@@ -769,7 +848,12 @@ func _guidance_action() -> String:
 	if vessel.destroyed:
 		return "VEHICLE LOST"
 	if vessel.landed:
-		return "LANDED"
+		return "LANDED - THROTTLE UP TO LIFT OFF"
+	if vessel.has_target():
+		var state: Dictionary = vessel.get_target_state()
+		var target_action: String = _target_action(state)
+		if not target_action.is_empty():
+			return target_action
 	var altitude: float = vessel.get_altitude_m()
 	var orbit: Dictionary = vessel.get_orbit_elements()
 	var apoapsis: float = float(orbit.get("apoapsis_m", -1.0))
@@ -887,7 +971,9 @@ func _fmt_distance(meters: float) -> String:
 		return "%.2f km" % (meters / 1000.0)
 	if absf(meters) < 10000000.0:
 		return "%.0f km" % (meters / 1000.0)
-	return "%.2f Mm" % (meters / 1000000.0)
+	if absf(meters) < 1.0e9:
+		return "%.1f Mm" % (meters / 1000000.0)
+	return "%.1f Gm" % (meters / 1000000000.0)
 
 
 func _fmt_speed(mps: float) -> String:

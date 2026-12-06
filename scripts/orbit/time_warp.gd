@@ -7,7 +7,10 @@ extends RefCounted
 ## propagated analytically on a Keplerian rail, which is what makes a lunar or
 ## interplanetary coast safe at 10,000x.
 
-const STEPS: Array[int] = [1, 5, 50, 1000, 10000]
+## The ladder reaches a million times real time, which is what an interplanetary
+## coast needs: a Mars transfer is about 250 days, and at 1,000,000x that is a
+## little over 20 seconds of flying instead of an hour.
+const STEPS: Array[int] = [1, 5, 50, 1000, 10000, 100000, 1000000]
 ## Largest warp that still runs the physical integrator.
 const PHYSICAL_LIMIT := 5
 ## Smallest warp that runs the on-rails propagator.

@@ -22,8 +22,10 @@ extends Control
 
 ## Stack height as a fraction of the screen height.
 const STACK_SCREEN_FRACTION := 0.50
-## Side-view widening of the hull, in multiples of the true radius.
-const WIDTH_EXAGGERATION := 2.15
+## Side-view widening of the hull, in multiples of the true radius. A real stack
+## is a needle, so it is drawn a little wide to stay readable on a tall screen -
+## just not so wide that it reads as a bottle.
+const WIDTH_EXAGGERATION := 1.85
 ## Fraction of the real pitch that is drawn, so a level stack stays on screen.
 const TILT_EXAGGERATION := 0.55
 ## Where the tail sits, as a fraction of the screen height.
@@ -38,8 +40,13 @@ const CLOUD_CEILING_M := 9000.0
 ## Cloud layers at their real altitudes. Each one is projected with the vehicle
 ## scale, so a layer passes the hull at the altitude it is drawn for.
 const CLOUD_LAYERS_M: Array[float] = [900.0, 2100.0, 4200.0, 7000.0]
-## Vertical strips used to fake a lit cylinder.
-const CYLINDER_STRIPS := 14
+## Horizontal colour samples across a hull section. Every one is a vertex
+## colour on a single Gouraud strip, which is what keeps the cylinder smooth.
+const HULL_SHADE_STOPS := 10
+## Rows used to build a nose cone's curved profile.
+const NOSE_PROFILE_STEPS := 8
+const PROFILE_OGIVE := 0
+const PROFILE_CAPSULE := 1
 ## Spacing of the panel seams down a tank, in metres.
 const SEAM_SPACING_M := 3.2
 ## Light direction in the cross-section, pointing from the hull towards the sun.
@@ -66,6 +73,19 @@ var _sparks: Array[Dictionary] = []
 var _font: Font
 ## Measured body-label widths, so the label is not re-shaped every frame.
 var _label_widths: Dictionary = {}
+
+# Scratch buffers, reused every frame so the hull does not churn allocations.
+var _hull_points := PackedVector2Array()
+var _hull_colors := PackedColorArray()
+var _spec_points := PackedVector2Array()
+var _spec_colors := PackedColorArray()
+var _cone_points := PackedVector2Array()
+var _cone_lit := PackedVector2Array()
+var _cone_outline := PackedVector2Array()
+var _bell_points := PackedVector2Array()
+var _bell_inner := PackedVector2Array()
+var _fin_points := PackedVector2Array()
+var _fin_outline := PackedVector2Array()
 
 
 func _ready() -> void:
@@ -460,11 +480,31 @@ func _draw_pad_smoke(ground_y: float, scale_factor: float) -> void:
 func _draw_vehicle() -> void:
 	var ppm: float = _pixels_per_metre()
 	var base: Vector2 = _base_point() + _buffet_offset()
+	_draw_ground_shadow(ppm)
 	draw_set_transform(base, _tilt_radians(), Vector2.ONE)
 	for part in vessel.parts:
 		_draw_part(part, ppm)
 	_draw_exhaust(ppm)
 	_draw_plasma(ppm)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Soft contact shadow under the tail while the stack is still near the ground.
+func _draw_ground_shadow(ppm: float) -> void:
+	if vessel == null or vessel.planet == null:
+		return
+	var altitude: float = vessel.get_altitude_m()
+	if altitude < 0.0 or altitude > 90.0:
+		return
+	var fade: float = clampf(1.0 - altitude / 90.0, 0.0, 1.0)
+	if fade <= 0.02:
+		return
+	var base: Vector2 = _base_point()
+	var centre := Vector2(base.x, base.y + altitude * ppm * GROUND_COMPRESSION)
+	var width: float = maxf(vessel.get_stack_radius() * ppm * WIDTH_EXAGGERATION * 3.6, 40.0)
+	draw_set_transform(centre, 0.0, Vector2(1.0, 0.30))
+	draw_circle(Vector2.ZERO, width * 0.5, Color(0.0, 0.0, 0.0, 0.28 * fade))
+	draw_circle(Vector2.ZERO, width * 0.30, Color(0.0, 0.0, 0.0, 0.20 * fade))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -499,6 +539,8 @@ func _draw_part(part: RocketPart, ppm: float) -> void:
 	var centre_x: float = part.position.x * ppm * WIDTH_EXAGGERATION
 	var outward: float = -1.0 if part.position.x < 0.0 else 1.0
 
+
+
 	if part is SideBoosterPart:
 		_draw_booster(data, centre_x, bottom_y, height, half_width, outward)
 	elif part is LandingLegPart:
@@ -517,27 +559,142 @@ func _draw_part(part: RocketPart, ppm: float) -> void:
 		_draw_tank(data, centre_x, bottom_y, height, half_width, ppm)
 
 
-## Cylindrical shading: a stack of vertical strips lit as if by the sun from the
-## upper left. This is what stops the hull reading as a flat slab.
+## Cylindrical shading: a surface lit by the sun from the upper left. The curve
+## puts a bright face just left of centre, a clear terminator and a genuinely
+## dark limb, which is what makes a flat rectangle read as a round tank.
 func _shade(colour: Color, nx: float) -> Color:
 	var nz: float = sqrt(maxf(1.0 - nx * nx, 0.0))
 	var lambert: float = maxf(LIGHT_DIR.x * nx + LIGHT_DIR.y * nz, 0.0)
-	var shade: float = 0.30 + 0.78 * lambert
+	var lit: float = pow(lambert, 0.80)
+	# A little bounced light keeps the shadow side from going pure black.
+	var ambient: float = 0.16 + 0.05 * (1.0 - nz)
+	var shade: float = ambient + 0.92 * lit
 	if shade >= 1.0:
-		return colour.lightened(clampf(shade - 1.0, 0.0, 0.18))
-	return colour.darkened(clampf(1.0 - shade, 0.0, 0.72))
+		return colour.lightened(clampf((shade - 1.0) * 1.6, 0.0, 0.24))
+	return colour.darkened(clampf((1.0 - shade) * 1.55, 0.0, 0.82))
 
 
+## One Gouraud strip across a hull section: eleven colour samples, no visible
+## banding, still a single draw call.
 func _draw_shaded_rect(left: float, top: float, width: float, height: float, colour: Color) -> void:
 	if width <= 0.0 or height <= 0.0:
 		return
-	var strip: float = width / float(CYLINDER_STRIPS)
-	for i in CYLINDER_STRIPS:
-		var nx: float = -1.0 + (float(i) + 0.5) * 2.0 / float(CYLINDER_STRIPS)
-		draw_rect(
-			Rect2(Vector2(left + float(i) * strip, top), Vector2(strip + 0.7, height)),
-			_shade(colour, nx)
+	var count: int = HULL_SHADE_STOPS + 1
+	var total: int = count * 2
+	if _hull_points.size() != total:
+		_hull_points.resize(total)
+		_hull_colors.resize(total)
+	var bottom: float = top + height
+	for i in count:
+		var t: float = float(i) / float(HULL_SHADE_STOPS)
+		var sample: Color = _shade(colour, -1.0 + 2.0 * t)
+		_hull_points[i] = Vector2(left + width * t, top)
+		_hull_colors[i] = sample
+		_hull_points[total - 1 - i] = Vector2(left + width * t, bottom)
+		_hull_colors[total - 1 - i] = sample
+	draw_polygon(_hull_points, _hull_colors)
+
+
+## A soft highlight running down the lit face, as one Gouraud hexagon.
+func _specular_band(centre_x: float, half_width: float, top: float, height: float, alpha: float) -> void:
+	if half_width <= 0.0 or height <= 0.0 or alpha <= 0.0:
+		return
+	if _spec_points.size() != 6:
+		_spec_points.resize(6)
+		_spec_colors.resize(6)
+	var bright := Color(1.0, 1.0, 1.0, alpha)
+	var clear := Color(1.0, 1.0, 1.0, 0.0)
+	var bottom: float = top + height
+	_spec_points[0] = Vector2(centre_x - half_width, top)
+	_spec_points[1] = Vector2(centre_x, top)
+	_spec_points[2] = Vector2(centre_x + half_width, top)
+	_spec_points[3] = Vector2(centre_x + half_width, bottom)
+	_spec_points[4] = Vector2(centre_x, bottom)
+	_spec_points[5] = Vector2(centre_x - half_width, bottom)
+	_spec_colors[0] = clear
+	_spec_colors[1] = bright
+	_spec_colors[2] = clear
+	_spec_colors[3] = clear
+	_spec_colors[4] = bright
+	_spec_colors[5] = clear
+	draw_polygon(_spec_points, _spec_colors)
+
+
+## Specular sheen: a tight hot line with a wide, faint bloom behind it.
+func _draw_specular(left: float, top: float, width: float, height: float, strength: float = 1.0) -> void:
+	if width < 3.0 or height < 5.0:
+		return
+	var centre_x: float = left + width * 0.30
+	var band: float = maxf(width * 0.070, 0.8)
+	_specular_band(centre_x - band * 0.30, band * 2.8, top, height, 0.045 * strength)
+	_specular_band(centre_x, band, top, height, 0.17 * strength)
+
+
+## Crisp dark edge, so the hull separates from the sky instead of blending in.
+func _outline_rect(left: float, top: float, width: float, height: float, strength: float = 1.0) -> void:
+	if width <= 0.0 or height <= 0.0:
+		return
+	draw_rect(
+		Rect2(Vector2(left, top), Vector2(width, height)),
+		Color(0.02, 0.03, 0.045, 0.55 * strength),
+		false,
+		maxf(1.0, _ui_scale() * 0.9)
+	)
+
+
+## Half-width of a profiled body at `t` (0 = base, 1 = tip).
+func _profile_radius(kind: int, half_width: float, t: float) -> float:
+	if kind == PROFILE_CAPSULE:
+		return half_width * (1.0 - 0.62 * pow(t, 1.65))
+	return half_width * sqrt(maxf(1.0 - t * t, 0.0))
+
+
+## Nose cone, fairing or capsule body: a curved silhouette filled with a mid
+## tone, then a smaller copy pulled towards the sun, so the lit face reads round
+## and both limbs stay dark. Three draw calls, no texture.
+func _draw_profiled_body(
+	centre_x: float,
+	base_y: float,
+	height: float,
+	half_width: float,
+	kind: int,
+	colour: Color
+) -> void:
+	if half_width <= 0.0 or height <= 0.0:
+		return
+	var steps: int = NOSE_PROFILE_STEPS
+	var count: int = steps * 2 + 1
+	if _cone_points.size() != count:
+		_cone_points.resize(count)
+		_cone_lit.resize(count)
+		_cone_outline.resize(count + 1)
+	var index: int = 0
+	for i in steps + 1:
+		var t: float = float(i) / float(steps)
+		_cone_points[index] = Vector2(
+			centre_x - _profile_radius(kind, half_width, t),
+			base_y - height * t
 		)
+		index += 1
+	for i in range(steps - 1, -1, -1):
+		var t: float = float(i) / float(steps)
+		_cone_points[index] = Vector2(
+			centre_x + _profile_radius(kind, half_width, t),
+			base_y - height * t
+		)
+		index += 1
+	draw_colored_polygon(_cone_points, _shade(colour, 0.30))
+	for i in count:
+		var point: Vector2 = _cone_points[i]
+		_cone_lit[i] = Vector2(
+			centre_x + (point.x - centre_x) * 0.58 - half_width * 0.10,
+			base_y - (base_y - point.y) * 0.94
+		)
+	draw_colored_polygon(_cone_lit, _shade(colour, -0.72))
+	for i in count:
+		_cone_outline[i] = _cone_points[i]
+	_cone_outline[count] = _cone_points[0]
+	draw_polyline(_cone_outline, Color(0.02, 0.03, 0.045, 0.45), maxf(1.0, _ui_scale() * 0.9), true)
 
 
 func _draw_tank(
@@ -549,43 +706,44 @@ func _draw_tank(
 	ppm: float
 ) -> void:
 	var top_y: float = bottom_y - height
-	_draw_shaded_rect(centre_x - half_width, top_y, half_width * 2.0, height, data.body_color)
+	var left: float = centre_x - half_width
+	var width: float = half_width * 2.0
+	_draw_shaded_rect(left, top_y, width, height, data.body_color)
 
-	# Panel seams and a frost line, so a long tank reads as constructed.
+	# Panel seams: faint enough to sit in the paint rather than on it.
 	var seam_spacing: float = SEAM_SPACING_M * ppm
 	if seam_spacing > 7.0:
 		var seam_thickness: float = maxf(1.0, _ui_scale())
 		var y: float = bottom_y - seam_spacing
 		while y > top_y + 3.0:
 			draw_line(
-				Vector2(centre_x - half_width, y),
-				Vector2(centre_x + half_width, y),
-				Color(0.0, 0.0, 0.0, 0.10),
+				Vector2(left, y),
+				Vector2(left + width, y),
+				Color(0.0, 0.0, 0.0, 0.08),
 				seam_thickness
 			)
 			y -= seam_spacing
 
-	# Accent bands at both ends and a specular strip down the lit side.
+	# Accent bands at both ends, then the lit face and its specular sheen.
 	var band: float = maxf(height * 0.035, 2.0)
-	_draw_shaded_rect(centre_x - half_width, top_y, half_width * 2.0, band, data.accent_color)
-	_draw_shaded_rect(centre_x - half_width, bottom_y - band, half_width * 2.0, band, data.accent_color)
-	draw_rect(
-		Rect2(
-			Vector2(centre_x - half_width * 0.58, top_y + band),
-			Vector2(maxf(half_width * 0.16, 1.0), maxf(height - band * 2.0, 1.0))
-		),
-		Color(1.0, 1.0, 1.0, 0.10)
+	_draw_shaded_rect(left, top_y, width, band, data.accent_color)
+	_draw_shaded_rect(left, bottom_y - band, width, band, data.accent_color)
+	_draw_specular(left, top_y + band, width, maxf(height - band * 2.0, 1.0))
+	_outline_rect(left, top_y, width, height)
+
+	# Weld lines where this barrel meets the ones above and below.
+	var weld: float = maxf(1.0, _ui_scale() * 0.8)
+	draw_line(
+		Vector2(left, top_y + weld),
+		Vector2(left + width, top_y + weld),
+		Color(1.0, 1.0, 1.0, 0.13),
+		weld
 	)
-	# Contact shadow where the next part sits on top of this one.
-	draw_rect(
-		Rect2(Vector2(centre_x - half_width, bottom_y - maxf(2.0, _ui_scale() * 2.0)), Vector2(half_width * 2.0, maxf(2.0, _ui_scale() * 2.0))),
-		Color(0.0, 0.0, 0.0, 0.20)
-	)
-	draw_rect(
-		Rect2(Vector2(centre_x - half_width, top_y), Vector2(half_width * 2.0, height)),
-		Color(0.02, 0.03, 0.05, 0.42),
-		false,
-		maxf(1.0, _ui_scale())
+	draw_line(
+		Vector2(left, bottom_y - weld),
+		Vector2(left + width, bottom_y - weld),
+		Color(0.0, 0.0, 0.0, 0.28),
+		weld
 	)
 	if height > 120.0 and half_width > 12.0:
 		_draw_flag(centre_x, top_y + height * 0.24, half_width)
@@ -634,46 +792,77 @@ func _draw_engine(part: RocketPart, centre_x: float, bottom_y: float, height: fl
 			offsets = [-0.62, -0.21, 0.21, 0.62]
 		5:
 			offsets = [-0.66, -0.33, 0.0, 0.33, 0.66]
-	var bell_half: float = half_width * (0.46 if bells == 1 else 0.19)
+	var bell_half: float = half_width * 0.62
+	if bells == 2:
+		bell_half = half_width * 0.32
+	elif bells > 2:
+		bell_half = half_width * 0.19
 	for offset in offsets:
 		_draw_bell(centre_x + offset * half_width, bell_top, bottom_y, bell_half)
+	_outline_rect(centre_x - half_width, bell_top - plate_height, half_width * 2.0, height, 0.8)
 
 
+## Curved, flared nozzle: a narrow throat opening out to a wide exit, with a
+## hot throat and a dark inner cone visible through the mouth.
 func _draw_bell(centre_x: float, top_y: float, bottom_y: float, half_width: float) -> void:
-	var mid_y: float = lerpf(top_y, bottom_y, 0.46)
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x - half_width * 0.52, top_y),
-			Vector2(centre_x + half_width * 0.52, top_y),
-			Vector2(centre_x + half_width * 0.86, mid_y),
-			Vector2(centre_x + half_width, bottom_y),
-			Vector2(centre_x - half_width, bottom_y),
-			Vector2(centre_x - half_width * 0.86, mid_y),
-		]),
-		Color(0.27, 0.28, 0.31)
-	)
-	# Dark interior and a glow at the throat.
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x - half_width * 0.56, bottom_y),
-			Vector2(centre_x + half_width * 0.56, bottom_y),
-			Vector2(centre_x + half_width * 0.30, top_y + 2.0),
-			Vector2(centre_x - half_width * 0.30, top_y + 2.0),
-		]),
-		Color(0.09, 0.09, 0.11)
-	)
+	if half_width <= 0.2:
+		return
+	var rows: int = 6
+	var count: int = (rows + 1) * 2
+	if _bell_points.size() != count:
+		_bell_points.resize(count)
+		_bell_inner.resize(4)
+	var index: int = 0
+	for i in rows + 1:
+		var t: float = float(i) / float(rows)
+		var r: float = half_width * (0.52 + 0.48 * pow(t, 1.55))
+		_bell_points[index] = Vector2(centre_x - r, lerpf(top_y, bottom_y, t))
+		index += 1
+	for i in range(rows, -1, -1):
+		var t: float = float(i) / float(rows)
+		var r: float = half_width * (0.52 + 0.48 * pow(t, 1.55))
+		_bell_points[index] = Vector2(centre_x + r, lerpf(top_y, bottom_y, t))
+		index += 1
+	draw_colored_polygon(_bell_points, Color(0.34, 0.35, 0.39))
+
+	# Shadowed inner wall, tapering back up to the throat. It stops well short
+	# of the top so the lit outer wall still shows above the mouth.
+	var throat_y: float = top_y + (bottom_y - top_y) * 0.34
+	_bell_inner[0] = Vector2(centre_x - half_width * 0.90, bottom_y)
+	_bell_inner[1] = Vector2(centre_x + half_width * 0.90, bottom_y)
+	_bell_inner[2] = Vector2(centre_x + half_width * 0.30, throat_y)
+	_bell_inner[3] = Vector2(centre_x - half_width * 0.30, throat_y)
+	draw_colored_polygon(_bell_inner, Color(0.10, 0.10, 0.12))
+
+	# Throat glow while the engine is lit.
+	if vessel != null and vessel.throttle > 0.02:
+		draw_circle(
+			Vector2(centre_x, throat_y + (bottom_y - throat_y) * 0.10),
+			half_width * 0.34,
+			Color(1.0, 0.58, 0.22, 0.30 * vessel.throttle)
+		)
+
 	var scale_factor: float = _ui_scale()
+	# Bright exit lip and a highlight down the lit side of the bell.
 	draw_line(
 		Vector2(centre_x - half_width, bottom_y),
 		Vector2(centre_x + half_width, bottom_y),
-		Color(0.46, 0.47, 0.51),
+		Color(0.52, 0.53, 0.57, 0.95),
 		maxf(1.0, scale_factor)
 	)
 	draw_line(
-		Vector2(centre_x - half_width * 0.86, mid_y),
+		Vector2(centre_x - half_width * 0.52, top_y),
 		Vector2(centre_x - half_width, bottom_y),
-		Color(0.58, 0.59, 0.63, 0.75),
+		Color(0.78, 0.80, 0.85, 0.34),
 		maxf(1.0, scale_factor)
+	)
+	# A second, softer highlight inside the lit wall keeps the nozzle from
+	# reading as one flat black cone.
+	draw_line(
+		Vector2(centre_x - half_width * 0.44, top_y + (bottom_y - top_y) * 0.16),
+		Vector2(centre_x - half_width * 0.80, bottom_y - (bottom_y - top_y) * 0.10),
+		Color(0.62, 0.64, 0.70, 0.22),
+		maxf(1.0, scale_factor * 1.6)
 	)
 
 
@@ -691,7 +880,9 @@ func _draw_booster(
 	var body_height: float = height - nose_height - bell_height
 	var body_top: float = bottom_y - bell_height - body_height
 	_draw_shaded_rect(centre_x - half_width, body_top, half_width * 2.0, body_height, data.body_color)
-	_draw_booster_cone(centre_x, body_top, half_width, nose_height, data)
+	_draw_specular(centre_x - half_width, body_top, half_width * 2.0, body_height, 0.8)
+	_outline_rect(centre_x - half_width, body_top, half_width * 2.0, body_height)
+	_draw_profiled_body(centre_x, body_top, nose_height, half_width, PROFILE_OGIVE, data.body_color)
 	_draw_shaded_rect(
 		centre_x - half_width * 1.02,
 		bottom_y - bell_height - body_height * 0.16,
@@ -713,37 +904,33 @@ func _draw_booster(
 		)
 
 
-func _draw_booster_cone(centre_x: float, base_y: float, half_width: float, height: float, data: PartData) -> void:
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x - half_width, base_y),
-			Vector2(centre_x + half_width, base_y),
-			Vector2(centre_x + half_width * 0.10, base_y - height),
-		]),
-		_shade(data.body_color, -0.35)
-	)
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x, base_y),
-			Vector2(centre_x + half_width, base_y),
-			Vector2(centre_x + half_width * 0.10, base_y - height),
-		]),
-		_shade(data.body_color, 0.55)
-	)
+
 
 
 func _draw_fin(data: PartData, centre_x: float, bottom_y: float, height: float, half_width: float, outward: float) -> void:
 	var reach: float = half_width * 2.8 * outward
 	var inner: float = centre_x - half_width * 0.45 * outward
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(inner, bottom_y),
-			Vector2(centre_x + reach, bottom_y - height * 0.24),
-			Vector2(centre_x + reach, bottom_y - height * 0.66),
-			Vector2(inner, bottom_y - height * 0.96),
-		]),
-		_shade(data.body_color, -0.25)
+	if _fin_points.size() != 4:
+		_fin_points.resize(4)
+		_fin_outline.resize(5)
+	_fin_points[0] = Vector2(inner, bottom_y)
+	_fin_points[1] = Vector2(centre_x + reach, bottom_y - height * 0.24)
+	_fin_points[2] = Vector2(centre_x + reach, bottom_y - height * 0.66)
+	_fin_points[3] = Vector2(inner, bottom_y - height * 0.96)
+	draw_colored_polygon(_fin_points, _shade(data.body_color, -0.30))
+	# Lit leading edge, then a dark trailing edge for depth.
+	draw_line(
+		Vector2(inner, bottom_y - height * 0.04),
+		Vector2(centre_x + reach, bottom_y - height * 0.26),
+		Color(1.0, 1.0, 1.0, 0.13),
+		maxf(1.0, _ui_scale())
 	)
+	_fin_outline[0] = _fin_points[0]
+	_fin_outline[1] = _fin_points[1]
+	_fin_outline[2] = _fin_points[2]
+	_fin_outline[3] = _fin_points[3]
+	_fin_outline[4] = _fin_points[0]
+	draw_polyline(_fin_outline, Color(0.02, 0.03, 0.045, 0.45), maxf(1.0, _ui_scale() * 0.9), true)
 	draw_line(
 		Vector2(centre_x + reach * 0.62, bottom_y - height * 0.34),
 		Vector2(centre_x + reach * 0.62, bottom_y - height * 0.62),
@@ -753,15 +940,17 @@ func _draw_fin(data: PartData, centre_x: float, bottom_y: float, height: float, 
 
 
 func _draw_fairing(data: PartData, centre_x: float, bottom_y: float, height: float, half_width: float) -> void:
-	var base_height: float = height * 0.22
+	var base_height: float = maxf(height * 0.22, 2.0)
 	var base_top: float = bottom_y - base_height
 	_draw_shaded_rect(centre_x - half_width, base_top, half_width * 2.0, base_height, data.body_color)
-	_draw_booster_cone(centre_x, base_top, half_width * 0.99, height - base_height, data)
+	_draw_specular(centre_x - half_width, base_top, half_width * 2.0, base_height, 0.9)
+	_outline_rect(centre_x - half_width, base_top, half_width * 2.0, base_height)
+	_draw_profiled_body(centre_x, base_top + 0.5, height - base_height, half_width * 0.99, PROFILE_OGIVE, data.body_color)
 	# Split seam down the centre of the cone.
 	draw_line(
 		Vector2(centre_x, base_top),
-		Vector2(centre_x, bottom_y - height),
-		Color(0.0, 0.0, 0.0, 0.25),
+		Vector2(centre_x, bottom_y - height + 1.0),
+		Color(0.0, 0.0, 0.0, 0.18),
 		maxf(1.0, _ui_scale())
 	)
 	draw_rect(
@@ -773,60 +962,45 @@ func _draw_fairing(data: PartData, centre_x: float, bottom_y: float, height: flo
 ## Crew capsule: trunk, blunt body, heat shield lip and nose cone.
 func _draw_capsule(data: PartData, centre_x: float, bottom_y: float, height: float, half_width: float) -> void:
 	var trunk_height: float = height * 0.40
-	var capsule_height: float = height * 0.34
+	var capsule_height: float = height * 0.36
 	var nose_height: float = maxf(height - trunk_height - capsule_height, 1.0)
+	var trunk_top: float = bottom_y - trunk_height
 	_draw_shaded_rect(
 		centre_x - half_width,
-		bottom_y - trunk_height,
+		trunk_top,
 		half_width * 2.0,
 		trunk_height,
 		Color(0.79, 0.81, 0.85)
 	)
-	var capsule_base: float = bottom_y - trunk_height
-	var capsule_top: float = capsule_base - capsule_height
-	var shoulder: float = capsule_top + capsule_height * 0.42
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x - half_width, capsule_base),
-			Vector2(centre_x + half_width, capsule_base),
-			Vector2(centre_x + half_width * 0.74, shoulder),
-			Vector2(centre_x + half_width * 0.38, capsule_top),
-			Vector2(centre_x - half_width * 0.38, capsule_top),
-			Vector2(centre_x - half_width * 0.74, shoulder),
-		]),
-		_shade(data.body_color, -0.30)
-	)
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x, capsule_base),
-			Vector2(centre_x + half_width, capsule_base),
-			Vector2(centre_x + half_width * 0.74, shoulder),
-			Vector2(centre_x + half_width * 0.38, capsule_top),
-			Vector2(centre_x, capsule_top),
-		]),
-		_shade(data.body_color, 0.55)
-	)
+	_draw_specular(centre_x - half_width, trunk_top, half_width * 2.0, trunk_height, 0.9)
+	_outline_rect(centre_x - half_width, trunk_top, half_width * 2.0, trunk_height)
+
+	# Blunt body: wide at the heat shield, shoulders curving in to a small top.
+	var capsule_top: float = trunk_top - capsule_height
+	_draw_profiled_body(centre_x, trunk_top, capsule_height, half_width, PROFILE_CAPSULE, data.body_color)
+
 	# Heat shield lip and two windows on the lit side.
 	draw_rect(
-		Rect2(Vector2(centre_x - half_width * 1.02, capsule_base - 3.0), Vector2(half_width * 2.04, 4.0)),
+		Rect2(Vector2(centre_x - half_width * 1.02, trunk_top - 3.0), Vector2(half_width * 2.04, 4.0)),
 		data.accent_color
 	)
 	for i in 2:
 		draw_rect(
 			Rect2(
-				Vector2(centre_x - half_width * (0.52 - 0.30 * float(i)), capsule_top + capsule_height * 0.42),
+				Vector2(centre_x - half_width * (0.52 - 0.30 * float(i)), capsule_top + capsule_height * 0.40),
 				Vector2(maxf(half_width * 0.16, 1.5), maxf(half_width * 0.22, 1.5))
 			),
-			Color(0.16, 0.34, 0.52, 0.9)
+			Color(0.14, 0.30, 0.48, 0.92)
 		)
-	# Conical nose above the capsule.
-	draw_colored_polygon(
-		PackedVector2Array([
-			Vector2(centre_x - half_width * 0.38, capsule_top),
-			Vector2(centre_x + half_width * 0.38, capsule_top),
-			Vector2(centre_x, capsule_top - nose_height),
-		]),
-		_shade(data.body_color, -0.42)
+
+	# Ogive nose above the capsule.
+	_draw_profiled_body(
+		centre_x,
+		capsule_top,
+		nose_height,
+		half_width * 0.40,
+		PROFILE_OGIVE,
+		data.body_color
 	)
 	draw_line(
 		Vector2(centre_x, capsule_top - nose_height),
@@ -839,6 +1013,7 @@ func _draw_capsule(data: PartData, centre_x: float, bottom_y: float, height: flo
 func _draw_interstage(data: PartData, centre_x: float, bottom_y: float, height: float, half_width: float) -> void:
 	var top_y: float = bottom_y - height
 	_draw_shaded_rect(centre_x - half_width, top_y, half_width * 2.0, height, Color(0.17, 0.18, 0.20))
+	_draw_specular(centre_x - half_width, top_y, half_width * 2.0, height, 0.6)
 	draw_rect(
 		Rect2(
 			Vector2(centre_x - half_width * 1.02, lerpf(top_y, bottom_y, 0.42)),
@@ -853,15 +1028,10 @@ func _draw_interstage(data: PartData, centre_x: float, bottom_y: float, height: 
 		draw_line(
 			Vector2(x, top_y + height * 0.14),
 			Vector2(x, bottom_y - height * 0.20),
-			Color(0.0, 0.0, 0.0, 0.35),
+			Color(0.0, 0.0, 0.0, 0.30),
 			maxf(1.0, scale_factor)
 		)
-	draw_rect(
-		Rect2(Vector2(centre_x - half_width, top_y), Vector2(half_width * 2.0, height)),
-		Color(0.02, 0.03, 0.05, 0.45),
-		false,
-		maxf(1.0, scale_factor)
-	)
+	_outline_rect(centre_x - half_width, top_y, half_width * 2.0, height, 0.85)
 
 
 func _draw_leg(part: RocketPart, centre_x: float, bottom_y: float, height: float, half_width: float, outward: float) -> void:
