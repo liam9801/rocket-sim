@@ -492,7 +492,7 @@ func _draw_part(part: RocketPart, ppm: float) -> void:
 	var outward: float = -1.0 if part.position.x < 0.0 else 1.0
 
 	if part is SideBoosterPart:
-		_draw_booster(data, centre_x, bottom_y, height, half_width, ppm)
+		_draw_booster(data, centre_x, bottom_y, height, half_width, outward)
 	elif part is LandingLegPart:
 		_draw_leg(part, centre_x, bottom_y, height, half_width, outward)
 	elif part is RadialFinPart:
@@ -676,7 +676,7 @@ func _draw_booster(
 	bottom_y: float,
 	height: float,
 	half_width: float,
-	ppm: float
+	outward: float
 ) -> void:
 	var nose_height: float = height * 0.18
 	var bell_height: float = height * 0.20
@@ -693,11 +693,13 @@ func _draw_booster(
 	)
 	_draw_bell(centre_x, bottom_y - bell_height, bottom_y, half_width * 0.92)
 	var scale_factor: float = _ui_scale()
+	# Struts run from the pod inboard to the core, whichever side it is on.
+	var inward: float = -outward
 	for ratio: float in [0.34, 0.72]:
 		var y: float = bottom_y - height * ratio
 		draw_line(
-			Vector2(centre_x - half_width * 0.2, y),
-			Vector2(centre_x - half_width * 2.4, y),
+			Vector2(centre_x + inward * half_width * 0.2, y),
+			Vector2(centre_x + inward * half_width * 2.4, y),
 			Color(0.34, 0.35, 0.38),
 			maxf(1.0, 1.6 * scale_factor)
 		)
