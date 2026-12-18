@@ -1,14 +1,13 @@
 class_name CarAudio
 extends Node
-## Procedural engine note, tyre squeal and wind, synthesised at runtime with
-## AudioStreamGenerator so the project needs no audio assets.
+## Procedural engine note, tyre squeal, wind and rain, synthesised at runtime
+## with AudioStreamGenerator so the project needs no audio assets.
 
 const MIX_RATE: float = 16000.0
 
 var _engine: AudioStreamPlayer
 var _tyres: AudioStreamPlayer
-var _engine_playback: AudioStreamGeneratorPlayback
-var _tyre_playback: AudioStreamGeneratorPlayback
+var _rain: AudioStreamPlayer
 
 var _engine_phase: float = 0.0
 var _harmonic_phase: float = 0.0
@@ -19,13 +18,15 @@ var _slip: float = 0.0
 var _speed: float = 0.0
 var _gear: int = 1
 var _muted: bool = false
+var _rain_level: float = 0.0
+var _rain_filter: float = 0.0
+var _rain_filter2: float = 0.0
 
 
 func _ready() -> void:
 	_engine = _make_player(0.12, -10.0)
-	_engine_playback = _engine.get_stream_playback() as AudioStreamGeneratorPlayback
 	_tyres = _make_player(0.12, -22.0)
-	_tyre_playback = _tyres.get_stream_playback() as AudioStreamGeneratorPlayback
+	_rain = _make_player(0.15, -20.0)
 
 
 func _make_player(buffer: float, volume_db: float) -> AudioStreamPlayer:
@@ -48,10 +49,15 @@ func update_audio(rpm: float, throttle: float, slip: float, speed: float, gear: 
 	_gear = gear
 
 
+func set_rain(amount: float) -> void:
+	_rain_level = clampf(amount, 0.0, 1.0)
+
+
 func _process(_delta: float) -> void:
-	if _engine_playback == null:
+	var engine_playback: AudioStreamGeneratorPlayback = _engine.get_stream_playback() as AudioStreamGeneratorPlayback
+	if engine_playback == null:
 		return
-	var frames: int = mini(_engine_playback.get_frames_available(), 1024)
+	var frames: int = mini(engine_playback.get_frames_available(), 1024)
 	if frames <= 0:
 		return
 	# firing frequency of a four cylinder engine
@@ -68,16 +74,34 @@ func _process(_delta: float) -> void:
 		var grit: float = (randf() * 2.0 - 1.0) * 0.10
 		var sample: float = (fundamental * 0.6 + second + grit) * volume * 0.5
 		if not _muted:
-			_engine_playback.push_frame(Vector2(sample, sample))
+			engine_playback.push_frame(Vector2(sample, sample))
 
-	if _tyre_playback != null:
-		var tyre_frames: int = mini(_tyre_playback.get_frames_available(), frames)
+	var tyre_playback: AudioStreamGeneratorPlayback = _tyres.get_stream_playback() as AudioStreamGeneratorPlayback
+	if tyre_playback != null:
+		var tyre_frames: int = mini(tyre_playback.get_frames_available(), frames)
 		for i in range(tyre_frames):
 			_tyre_phase = fposmod(_tyre_phase + 1150.0 / MIX_RATE, 1.0)
 			var squeal: float = sin(_tyre_phase * TAU) * 0.4 + (randf() * 2.0 - 1.0) * 0.25
 			var wind: float = (randf() * 2.0 - 1.0) * clampf(_speed / 60.0, 0.0, 1.0) * 0.12
 			var out: float = (squeal * tyre_volume + wind) * 0.5
-			_tyre_playback.push_frame(Vector2(out, out))
+			tyre_playback.push_frame(Vector2(out, out))
+
+	var rain_playback: AudioStreamGeneratorPlayback = _rain.get_stream_playback() as AudioStreamGeneratorPlayback
+	if rain_playback != null:
+		var rain_frames: int = mini(rain_playback.get_frames_available(), frames)
+		for i in range(rain_frames):
+			var white: float = randf() * 2.0 - 1.0
+			_rain_filter = lerpf(_rain_filter, white, 0.22)
+			_rain_filter2 = lerpf(_rain_filter2, _rain_filter, 0.35)
+			var rain_sample: float = _rain_filter2 * _rain_level * 0.55
+			rain_playback.push_frame(Vector2(rain_sample, rain_sample))
+
+
+func _exit_tree() -> void:
+	for player: AudioStreamPlayer in [_engine, _tyres, _rain]:
+		if player != null:
+			player.stop()
+			player.stream = null
 
 
 func set_muted(muted: bool) -> void:
@@ -86,3 +110,5 @@ func set_muted(muted: bool) -> void:
 		_engine.volume_db = -60.0 if muted else -10.0
 	if _tyres != null:
 		_tyres.volume_db = -60.0 if muted else -22.0
+	if _rain != null:
+		_rain.volume_db = -60.0 if muted else -20.0

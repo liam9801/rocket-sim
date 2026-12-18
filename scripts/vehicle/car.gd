@@ -56,6 +56,7 @@ var slip_amount: float = 0.0
 var surface_label: String = "asphalt"
 var headlights_on: bool = false
 var water_time: float = 0.0
+var road_wetness: float = 0.0
 
 var _steer_angle: float = 0.0
 var _shift_timer: float = 0.0
@@ -176,6 +177,7 @@ func _physics_process(delta: float) -> void:
 	_update_wheel_visuals(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
+		_audio.set_rain(road_wetness)
 
 
 func _read_input(delta: float) -> void:
@@ -301,6 +303,7 @@ func _apply_suspension(delta: float) -> void:
 
 		var surface: Dictionary = WorldData.surface_at(Vector2(contact.x, contact.z))
 		var grip: float = float(surface.get("grip", 0.98))
+		grip *= lerpf(1.0, 0.78, clampf(road_wetness, 0.0, 1.0))
 		if handbrake and i >= 2:
 			grip *= 0.45
 		var max_grip: float = load * grip

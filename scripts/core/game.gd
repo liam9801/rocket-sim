@@ -17,12 +17,14 @@ var world_environment: WorldEnvironment
 var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var surface: WorldSurface
+var weather_effects: WeatherEffects
 
 var _selftest: bool = false
 var _soak: bool = false
 var _selftest_time: float = 0.0
 var _selftest_stage: int = 0
 var _selftest_start: Vector3 = Vector3.ZERO
+var _selftest_rain_wetness: float = 0.0
 
 
 func _ready() -> void:
@@ -36,6 +38,10 @@ func _ready() -> void:
 	_build_traffic()
 	_build_ui()
 	_build_look_pass()
+	_build_weather()
+	Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	if not Input.get_connected_joypads().is_empty():
+		hud.show_toast("Controller connected")
 
 	set_process(true)
 	print("Port Melbourne: Drive ready - %d roads, %d buildings, loaded in %d ms" % [
@@ -162,6 +168,11 @@ func _build_ui() -> void:
 	touch_controls.name = "TouchControls"
 	touch_layer.add_child(touch_controls)
 	touch_controls.car = car
+	touch_controls.camera_requested.connect(_cycle_camera)
+	touch_controls.weather_requested.connect(_cycle_weather)
+	touch_controls.reset_requested.connect(_reset_car)
+	touch_controls.headlights_requested.connect(_toggle_headlights)
+	touch_controls.help_requested.connect(_toggle_help)
 
 
 func _build_look_pass() -> void:
@@ -179,6 +190,16 @@ func _build_look_pass() -> void:
 	canvas.add_child(rect)
 
 
+func _build_weather() -> void:
+	weather_effects = WeatherEffects.new()
+	weather_effects.name = "WeatherEffects"
+	add_child(weather_effects)
+	weather_effects.sky = sky_controller
+	weather_effects.camera = camera_rig.camera
+	weather_effects.car = car
+	car.road_wetness = sky_controller.wetness
+
+
 func _process(delta: float) -> void:
 	if post_material != null and car != null:
 		post_material.set_shader_parameter("speed", clampf(car.speed_kmh / 235.0, 0.0, 1.0))
@@ -188,20 +209,52 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("camera_mode"):
-		camera_rig.cycle_mode()
+		_cycle_camera()
 	elif event.is_action_pressed("reset_car"):
-		car.reset_to_road()
-		hud.show_toast("Reset to the nearest road")
+		_reset_car()
 	elif event.is_action_pressed("cycle_time"):
-		sky_controller.cycle_preset()
-		hud.show_toast("Time: %02d:%02d" % [int(sky_controller.time_of_day), int(fmod(sky_controller.time_of_day, 1.0) * 60.0)])
+		_cycle_time()
+	elif event.is_action_pressed("cycle_weather"):
+		_cycle_weather()
 	elif event.is_action_pressed("toggle_help"):
-		hud.toggle_help()
+		_toggle_help()
 	elif event.is_action_pressed("toggle_headlights"):
-		car.toggle_headlights()
-		hud.show_toast("Headlights " + ("on" if car.headlights_on else "off"))
+		_toggle_headlights()
 	elif event.is_action_pressed("ui_cancel"):
 		get_tree().quit()
+
+
+func _cycle_camera() -> void:
+	camera_rig.cycle_mode()
+
+
+func _reset_car() -> void:
+	car.reset_to_road()
+	hud.show_toast("Reset to the nearest road")
+
+
+func _cycle_time() -> void:
+	sky_controller.cycle_preset()
+	hud.show_toast("Time: %02d:%02d" % [int(sky_controller.time_of_day), int(fmod(sky_controller.time_of_day, 1.0) * 60.0)])
+
+
+func _cycle_weather() -> void:
+	sky_controller.cycle_weather()
+	hud.show_toast("Weather: " + sky_controller.weather_name())
+
+
+func _toggle_help() -> void:
+	hud.toggle_help()
+
+
+func _toggle_headlights() -> void:
+	car.toggle_headlights()
+	hud.show_toast("Headlights " + ("on" if car.headlights_on else "off"))
+
+
+func _on_joy_connection_changed(_device: int, connected: bool) -> void:
+	if hud != null:
+		hud.show_toast("Controller connected" if connected else "Controller disconnected")
 
 
 func _on_car_sank() -> void:
@@ -226,20 +279,46 @@ func _selftest_tick(delta: float) -> void:
 			car.global_position, WorldData.driving_surface_height(Vector2(car.global_position.x, car.global_position.z)),
 			WorldData.is_water(Vector2(car.global_position.x, car.global_position.z))
 		])
+		print("SELFTEST weather=%s wetness=%.2f rain=%.2f controller_ok=%s" % [
+			sky_controller.weather_name(), sky_controller.wetness, sky_controller.rain_amount,
+			str(_controller_ok())
+		])
 	elif _selftest_stage == 1 and _selftest_time > 2.3:
 		_selftest_stage = 2
 		print("SELFTEST settled pos=%s chunks=%d tris=%d colliders_ok=%s" % [
 			car.global_position, chunk_manager.loaded_chunk_count(), chunk_manager.built_triangles,
 			str(WorldData.nearest_road(Vector2(car.global_position.x, car.global_position.z), 60.0) != {})
 		])
+		_selftest_rain_wetness = sky_controller.wetness
+		sky_controller.cycle_weather()
+		print("SELFTEST weather_cycle -> %s" % sky_controller.weather_name())
 		Input.action_press("accelerate")
 	elif _selftest_stage == 2 and _selftest_time > (20.0 if _soak else 6.0):
 		_selftest_stage = 3
 		Input.action_release("accelerate")
 		var travelled: float = car.global_position.distance_to(_selftest_start)
-		var ok: bool = travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0
+		var weather_ok: bool = _selftest_rain_wetness > 0.8 and sky_controller.wetness < 0.6 and sky_controller.weather_name() == "CLEAR"
+		var controller_ok: bool = _controller_ok()
+		var ok: bool = travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0 and weather_ok and controller_ok
 		print("SELFTEST drove=%.1fm speed=%.1fkm/h gear=%d rpm=%.0f travelled_ok=%s" % [
-			travelled, car.speed_kmh, car.gear, car.rpm, str(ok)
+			travelled, car.speed_kmh, car.gear, car.rpm, str(travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0)
+		])
+		print("SELFTEST weather_ok=%s wetness=%.2f rain=%.2f controller_ok=%s" % [
+			str(weather_ok), sky_controller.wetness, sky_controller.rain_amount, str(controller_ok)
 		])
 		print("SELFTEST %s" % ("PASS" if ok else "FAIL"))
 		get_tree().quit(0 if ok else 1)
+
+
+func _has_joypad_event(action: StringName) -> bool:
+	for event: InputEvent in InputMap.action_get_events(action):
+		if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+			return true
+	return false
+
+
+func _controller_ok() -> bool:
+	for action: StringName in [&"accelerate", &"brake", &"steer_left", &"steer_right", &"handbrake", &"camera_mode", &"reset_car", &"cycle_time", &"cycle_weather", &"toggle_headlights", &"toggle_help"]:
+		if not _has_joypad_event(action):
+			return false
+	return true

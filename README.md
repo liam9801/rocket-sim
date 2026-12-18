@@ -51,21 +51,24 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 
 ### Controls
 
-| Action | Keyboard |
-| --- | --- |
-| Throttle / brake-reverse | W / S (or Up / Down) |
-| Steer | A / D (or Left / Right) |
-| Handbrake | Space |
-| Manual shift | Q / E |
-| Camera (chase / bonnet / cinema) | C |
-| Reset to nearest road | R |
-| Time of day (dawn, noon, golden hour, night) | T |
-| Headlights | L |
-| Help panel | H |
-| Quit | Esc |
+| Action | Keyboard | Controller (Xbox-style) |
+| --- | --- | --- |
+| Throttle / brake-reverse | W / S (or Up / Down) | RT / LT |
+| Steer | A / D (or Left / Right) | Left stick or D-pad left / right |
+| Handbrake | Space | A |
+| Manual shift | Q / E | LB / RB |
+| Camera (chase / bonnet / cinema) | C | B |
+| Reset to nearest road | R | X |
+| Time of day (dawn, noon, golden hour, night) | T | D-pad up |
+| Weather (rain, clear, overcast, drizzle) | Y | Y |
+| Headlights | L | D-pad down |
+| Help panel | H | View / Back |
+| Quit | Esc | — |
 
-On iPad/Xogot the on-screen steering pads, pedals and handbrake appear
-automatically.
+On iPad/Xogot the on-screen steering pads, pedals, handbrake and a compact
+action row (CAM, RAIN, RESET, LIGHTS, HELP) appear automatically. Pair a
+Bluetooth controller in iPad Settings, then press a button after the game opens
+so the game can find it.
 
 ---
 
@@ -91,6 +94,9 @@ automatically.
   wing, spoked wheels) on a custom four-strut suspension with a torque-curve
   engine, six-speed auto gearbox, friction-circle tyres, downforce and
   handbrake drifts. Grass and gravel have less grip; the bay will swallow you.
+- **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
+  streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
+  sound and less tyre grip on wet asphalt.
 - **Traffic** - ambient cars cruise the actual street graph, turn at real
   junctions and respect one-way tags.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
@@ -108,6 +114,7 @@ scripts/core/game.gd          bootstrap: environment, world, car, HUD, self-test
 scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
 scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
 scripts/world/chunk_manager.gd streaming + collider lifecycle
+scripts/world/weather_effects.gd  camera-following rain and wet-grip link
 scripts/vehicle/car.gd        vehicle simulation
 scripts/vehicle/car_mesh.gd   procedural hero car
 scripts/vehicle/car_camera.gd chase / bonnet / cinematic cameras

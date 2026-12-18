@@ -69,7 +69,7 @@ func _build() -> void:
 	_clock = _make_label(root, 15, Color(0.92, 0.94, 0.98, 0.85))
 	_clock.anchor_left = 1.0
 	_clock.anchor_right = 1.0
-	_clock.offset_left = -190.0
+	_clock.offset_left = -300.0
 	_clock.offset_top = 268.0
 	_clock.offset_right = -22.0
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -94,7 +94,7 @@ func _build() -> void:
 	_hint.offset_right = 300.0
 	_hint.offset_bottom = -10.0
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.text = "WASD drive · SPACE handbrake · C camera · R reset · T time · L lights · H help"
+	_hint.text = "WASD / RT·LT drive · C / B camera · R / X reset · T time · Y weather · H / View help"
 
 	_toast = _make_label(root, 20, Color(1.0, 0.92, 0.72, 0.98))
 	_toast.anchor_left = 0.5
@@ -114,10 +114,10 @@ func _build() -> void:
 	_help.anchor_right = 0.5
 	_help.anchor_top = 0.5
 	_help.anchor_bottom = 0.5
-	_help.offset_left = -230.0
-	_help.offset_top = -150.0
-	_help.offset_right = 230.0
-	_help.offset_bottom = 150.0
+	_help.offset_left = -260.0
+	_help.offset_top = -250.0
+	_help.offset_right = 260.0
+	_help.offset_bottom = 250.0
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = Color(0.02, 0.03, 0.045, 0.86)
 	style.border_color = Color(1.0, 1.0, 1.0, 0.12)
@@ -133,7 +133,7 @@ func _build() -> void:
 	var help_title: Label = _make_label(help_box, 20, Color(0.98, 0.82, 0.4))
 	help_title.text = "PORT MELBOURNE: DRIVE"
 	var help_body: Label = _make_label(help_box, 13, Color(0.88, 0.91, 0.96, 0.9))
-	help_body.text = "W / S        throttle and brake (reverse when stopped)\nA / D        steer\nSPACE        handbrake\nQ / E        shift down / up\nC            camera (chase, bonnet, cinematic)\nR            reset onto the nearest road\nT            advance time of day\nL            headlights\nH            hide this panel"
+	help_body.text = "KEYBOARD\nW / S        throttle and brake (reverse when stopped)\nA / D        steer\nSPACE        handbrake\nQ / E        shift down / up\nC            camera (chase, bonnet, cinematic)\nR            reset onto the nearest road\nT            advance time of day\nY            cycle weather (rain, clear, overcast, drizzle)\nL            headlights\nH            hide this panel\n\nCONTROLLER\nRT / LT      throttle and brake\nLeft stick   steer\nA            handbrake\nB            camera\nX            reset\nY            weather\nD-pad up     time of day\nD-pad down   headlights\nLB / RB      shift down / up\nView         help"
 	help_body.modulate = Color(1.0, 1.0, 1.0, 0.92)
 
 
@@ -158,7 +158,7 @@ func _process(delta: float) -> void:
 	if sky != null:
 		var hours: int = int(floor(sky.time_of_day))
 		var minutes: int = int(floor((sky.time_of_day - float(hours)) * 60.0))
-		_clock.text = "%02d:%02d · %s" % [hours, minutes, "NIGHT" if sky.is_night() else "DAY"]
+		_clock.text = "%02d:%02d · %s · %s" % [hours, minutes, "NIGHT" if sky.is_night() else "DAY", sky.weather_name()]
 
 	_location_timer -= delta
 	if _location_timer <= 0.0 and car != null:
