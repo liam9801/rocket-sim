@@ -38,6 +38,8 @@ const CAM_HEIGHT: float = 1.52
 const CAM_COVER_HEIGHT: float = 1.02
 const INTERACT_RANGE: float = 2.4
 const MELEE_RANGE: float = 2.3
+## GTA-style wheel: 8 fixed slots, clockwise from the top.
+const WHEEL_SLOTS: Array = ["unarmed", "melee", "pistol", "smg", "shotgun", "rifle", "heavy", "thrown"]
 
 var car: Car
 var in_vehicle: bool = true
@@ -60,10 +62,15 @@ var reloading: bool = false
 var reload_left: float = 0.0
 
 var weapons: Array[WeaponDef] = []
+var equipped_id: String = "pistol"
 var weapon_index: int = 0
 var wheel_open: bool = false
-var wheel_index: int = 0
+var wheel_index: int = 2
 var cash: int = 0
+var zombiks: int = 0
+var energy_boost: float = 0.0
+var dying: bool = false
+var dying_time: float = 0.0
 
 # touch input written by TouchControls
 var touch_fwd: bool = false
@@ -137,6 +144,9 @@ func _ready() -> void:
 	camera.current = false
 
 	weapons = [WeaponDef.pistol(), WeaponDef.smg()]
+	equipped_id = "pistol"
+	weapon_index = 0
+	wheel_index = slot_for_id("pistol")
 
 	_tracer_material = _fx_material(Color(1.0, 0.82, 0.42), 4.0)
 	_spark_material = _fx_material(Color(1.0, 0.62, 0.20), 4.5)
@@ -146,8 +156,6 @@ func _ready() -> void:
 	_gun_player.name = "GunAudio"
 	_gun_player.volume_db = -9.0
 	add_child(_gun_player)
-	_pistol_stream = _make_gun_stream(false)
-	_smg_stream = _make_gun_stream(true)
 
 	_set_active(false)
 	set_process(true)
@@ -219,7 +227,7 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	reloading = false
 	reload_left = 0.0
 	wheel_open = false
-	wheel_index = weapon_index
+	wheel_index = slot_for_equipped()
 	_fire_held = false
 	_punch_was_held = false
 	_punch_timer = 0.0
@@ -287,19 +295,67 @@ func set_touch_focus(pressed: bool) -> void:
 
 
 func take_damage(amount: float, _from_pos: Vector3) -> void:
-	if health <= 0.0:
+	if health <= 0.0 or dying:
 		return
 	health = maxf(0.0, health - amount)
 	_hurt_timer = 0.4
 	_regen_delay = REGEN_DELAY
 	if health <= 0.0:
+		health = 0.0
+		dying = true
+		dying_time = 0.0
+		wheel_open = false
+		aiming = false
+		sprinting = false
+		in_cover = false
+		reloading = false
+		reload_left = 0.0
+		_fire_held = false
+		velocity.x = 0.0
+		velocity.z = 0.0
 		knocked_out.emit()
+
+
+func revive() -> void:
+	dying = false
+	dying_time = 0.0
+	health = MAX_HEALTH
+	velocity = Vector3.ZERO
+	grounded = true
+	_hurt_timer = 0.0
+	_regen_delay = 0.0
+	_water_time = 0.0
+	_cam_ready = false
+	if mesh_rig != null:
+		mesh_rig.reset_death()
+
+
+func heal(amount: float) -> void:
+	if dying:
+		return
+	health = minf(MAX_HEALTH, health + amount)
+	_hurt_timer = 0.0
+	_regen_delay = 0.0
 
 
 func restore_health() -> void:
 	health = MAX_HEALTH
 	_hurt_timer = 0.0
 	_regen_delay = 0.0
+
+
+func drink_zombik() -> void:
+	if dying or wheel_open:
+		return
+	if zombiks <= 0:
+		notice.emit("No Zombik - buy one at a supermarket")
+		return
+	zombiks -= 1
+	energy_boost = 14.0
+	health = minf(MAX_HEALTH, health + 35.0)
+	_regen_delay = 0.0
+	Sfx.play(self, "slurp", -5.0)
+	notice.emit("Zombik! +35 HP · ENERGY BOOST")
 
 
 # ---------------------------------------------------------------------------
@@ -381,9 +437,11 @@ func _process(delta: float) -> void:
 		return
 	_update_camera(delta)
 	if mesh_rig != null:
+		if dying:
+			mesh_rig.animate_death(delta, dying_time)
+			return
 		var w: WeaponDef = active_weapon()
-		if w != null:
-			mesh_rig.show_weapon(w.id)
+		mesh_rig.show_weapon(w.id if w != null else "")
 		var speed_h: float = Vector2(velocity.x, velocity.z).length()
 		mesh_rig.animate(
 			delta, speed_h, grounded, aiming or _shot_pose_timer > 0.0,
@@ -399,6 +457,23 @@ func _physics_process(delta: float) -> void:
 		return
 	if not active_on_foot:
 		return
+	if dying:
+		_update_look_stick(delta)
+		velocity.x = move_toward(velocity.x, 0.0, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 16.0 * delta)
+		if not grounded:
+			velocity.y -= GRAVITY * delta
+		move_and_slide()
+		var dpos: Vector3 = global_position
+		var dgy: float = WorldData.driving_surface_height(Vector2(dpos.x, dpos.z))
+		if dpos.y <= dgy:
+			dpos.y = dgy
+			velocity.y = 0.0
+			grounded = true
+		global_position = dpos
+		if mesh_rig != null:
+			mesh_rig.rotation.y = facing_yaw
+		return
 	_update_look_stick(delta)
 	_update_phone_input()
 	_update_pickup_bob()
@@ -409,8 +484,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_timers(delta: float) -> void:
+	if dying:
+		dying_time += delta
 	_hurt_timer = maxf(0.0, _hurt_timer - delta)
-	if health > 0.0 and health < MAX_HEALTH:
+	energy_boost = maxf(0.0, energy_boost - delta)
+	if health > 0.0 and not dying and health < MAX_HEALTH:
 		if _regen_delay > 0.0:
 			_regen_delay = maxf(0.0, _regen_delay - delta)
 		else:
@@ -446,6 +524,8 @@ func _update_fx(delta: float) -> void:
 
 
 func _update_look_stick(delta: float) -> void:
+	if wheel_open:
+		return
 	var lx: float = Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
 	var ly: float = Input.get_action_strength("look_up") - Input.get_action_strength("look_down")
 	if absf(lx) > 0.01:
@@ -527,6 +607,8 @@ func _update_movement(delta: float) -> void:
 		speed = AIM_SPEED
 	elif sprinting and move_in.y > 0.1:
 		speed = SPRINT_SPEED
+	if energy_boost > 0.0 and grounded:
+		speed *= 1.15
 	if focus_active:
 		speed *= FOCUS_FACTOR
 	if move_in.length() < 0.05:
@@ -582,14 +664,104 @@ func _update_movement(delta: float) -> void:
 # ---------------------------------------------------------------------------
 
 func active_weapon() -> WeaponDef:
-	if weapons.is_empty():
+	if equipped_id == "unarmed":
 		return null
-	return weapons[clampi(weapon_index, 0, weapons.size() - 1)]
+	return _find_weapon(equipped_id)
+
+
+func _find_weapon(id: String) -> WeaponDef:
+	for w: WeaponDef in weapons:
+		if w.id == id:
+			return w
+	return null
+
+
+func has_weapon(id: String) -> bool:
+	if id == "unarmed":
+		return true
+	return _find_weapon(id) != null
+
+
+func reserve_for(id: String) -> int:
+	var w: WeaponDef = _find_weapon(id)
+	return w.reserve if w != null else 0
+
+
+func give_weapon(id: String) -> bool:
+	if has_weapon(id):
+		equip_slot(slot_for_id(id))
+		return false
+	var nw: WeaponDef = WeaponDef.by_id(id)
+	if nw == null:
+		return false
+	weapons.append(nw)
+	equip_slot(slot_for_id(id))
+	return true
+
+
+func add_ammo(id: String, rounds: int) -> void:
+	var w: WeaponDef = _find_weapon(id)
+	if w != null:
+		w.reserve += rounds
+
+
+func wheel_slot_id(slot: int) -> String:
+	return String(WHEEL_SLOTS[clampi(slot, 0, WHEEL_SLOTS.size() - 1)])
+
+
+func slot_for_id(id: String) -> int:
+	var i: int = WHEEL_SLOTS.find(id)
+	return i if i >= 0 else 0
+
+
+func slot_for_equipped() -> int:
+	return slot_for_id(equipped_id)
+
+
+func slot_available(slot: int) -> bool:
+	var id: String = wheel_slot_id(slot)
+	return id == "unarmed" or _find_weapon(id) != null
+
+
+func slot_display_name(slot: int) -> String:
+	match wheel_slot_id(slot):
+		"unarmed":
+			return "UNARMED"
+		"melee":
+			return "MELEE"
+		"pistol":
+			return "PISTOL"
+		"smg":
+			return "SMG"
+		"shotgun":
+			return "SHOTGUN"
+		"rifle":
+			return "RIFLE"
+		"heavy":
+			return "HEAVY"
+		"thrown":
+			return "THROWN"
+	return "EMPTY"
+
+
+func slot_ammo_text(slot: int) -> String:
+	var id: String = wheel_slot_id(slot)
+	if id == "unarmed":
+		return "FISTS"
+	var w: WeaponDef = _find_weapon(id)
+	if w == null:
+		return "NO WEAPON"
+	return "%d / %d" % [w.mag, w.reserve]
 
 
 func _update_wheel_button() -> void:
 	var action: StringName = &"wheel_drive" if in_vehicle else &"wheel_foot"
 	var held: bool = Input.is_action_pressed(action) or touch_wheel
+	if dying:
+		if wheel_open:
+			close_wheel(false)
+		_wheel_held_prev = held
+		return
 	if held and not _wheel_held_prev:
 		open_wheel()
 	elif not held and _wheel_held_prev:
@@ -600,76 +772,129 @@ func _update_wheel_button() -> void:
 
 
 func open_wheel() -> void:
-	if weapons.is_empty():
+	if dying:
 		return
 	wheel_open = true
-	wheel_index = weapon_index
+	wheel_index = slot_for_equipped()
 	aiming = false
 	_wheel_stick_latched = false
 
 
 func close_wheel(select: bool) -> void:
-	if select:
-		select_weapon(wheel_index)
+	if select and wheel_open:
+		_wheel_apply(wheel_index)
 	wheel_open = false
+
+
+func _wheel_apply(slot: int) -> void:
+	if not slot_available(slot):
+		var current: WeaponDef = active_weapon()
+		if current != null:
+			notice.emit("No weapon in that slot - %s equipped" % current.display_name)
+		else:
+			notice.emit("No weapon in that slot")
+		return
+	var before: String = equipped_id
+	if equip_slot(slot) and equipped_id != before:
+		if equipped_id == "unarmed":
+			notice.emit("Unarmed")
+		else:
+			var w: WeaponDef = active_weapon()
+			if w != null:
+				notice.emit("Equipped " + w.display_name)
+
+
+func equip_slot(slot: int) -> bool:
+	var id: String = wheel_slot_id(slot)
+	if id == "unarmed":
+		if equipped_id != "unarmed":
+			reloading = false
+			reload_left = 0.0
+		equipped_id = "unarmed"
+		weapon_index = -1
+		wheel_index = slot
+		if mesh_rig != null:
+			mesh_rig.show_weapon("")
+		return true
+	for i in range(weapons.size()):
+		if weapons[i].id == id:
+			if equipped_id != id:
+				reloading = false
+				reload_left = 0.0
+			equipped_id = id
+			weapon_index = i
+			wheel_index = slot
+			if mesh_rig != null:
+				mesh_rig.show_weapon(id)
+			return true
+	return false
 
 
 func select_weapon(index: int) -> void:
 	if weapons.is_empty():
 		return
 	var next: int = clampi(index, 0, weapons.size() - 1)
-	if next != weapon_index:
-		reloading = false
-		reload_left = 0.0
-	weapon_index = next
-	wheel_index = next
+	equip_slot(slot_for_id(weapons[next].id))
 	wheel_open = false
 
 
+func _cycle_weapon(step: int) -> void:
+	var ids: Array[String] = ["unarmed"]
+	for w: WeaponDef in weapons:
+		ids.append(w.id)
+	var cur: int = ids.find(equipped_id)
+	if cur < 0:
+		cur = 0
+	var next: int = (cur + step + ids.size()) % ids.size()
+	equip_slot(slot_for_id(ids[next]))
+	if ids[next] == "unarmed":
+		notice.emit("Unarmed")
+	else:
+		var w2: WeaponDef = active_weapon()
+		if w2 != null:
+			notice.emit("Equipped " + w2.display_name)
+
+
 func _update_wheel_selection() -> void:
-	var count: int = weapons.size()
-	if count <= 0:
-		return
+	var count: int = WHEEL_SLOTS.size()
 	if Input.is_action_just_pressed("weapon_next"):
 		wheel_index = (wheel_index + 1) % count
-		notice.emit("Selected " + weapons[wheel_index].display_name)
 	elif Input.is_action_just_pressed("weapon_prev"):
 		wheel_index = (wheel_index - 1 + count) % count
-		notice.emit("Selected " + weapons[wheel_index].display_name)
 	else:
-		var lx: float = Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
-		if absf(lx) > 0.6 and not _wheel_stick_latched:
+		var rx: float = Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
+		var ry: float = Input.get_action_strength("look_down") - Input.get_action_strength("look_up")
+		var mag: float = Vector2(rx, ry).length()
+		if mag > 0.6:
+			var angle: float = atan2(rx, -ry)
+			if angle < 0.0:
+				angle += TAU
+			wheel_index = int(round(angle / (TAU / float(count)))) % count
 			_wheel_stick_latched = true
-			var step: int = 1 if lx > 0.0 else -1
-			wheel_index = (wheel_index + step + count) % count
-			notice.emit("Selected " + weapons[wheel_index].display_name)
-		elif absf(lx) < 0.3:
+		elif mag < 0.3:
 			_wheel_stick_latched = false
 
 
 func _update_foot_weapons() -> void:
-	var w: WeaponDef = active_weapon()
-	if w == null:
-		return
 	if wheel_open:
 		aiming = false
-		if not weapons.is_empty():
-			var ww: WeaponDef = weapons[wheel_index]
-			mesh_rig.show_weapon(ww.id)
 		return
 
-	# quick switch with D-pad left / right
+	# quick switch with D-pad left / right (cycles unarmed and carried guns)
 	if Input.is_action_just_pressed("weapon_next"):
-		select_weapon((weapon_index + 1) % weapons.size())
-		w = active_weapon()
+		_cycle_weapon(1)
 	elif Input.is_action_just_pressed("weapon_prev"):
-		select_weapon((weapon_index - 1 + weapons.size()) % weapons.size())
-		w = active_weapon()
+		_cycle_weapon(-1)
+	var w: WeaponDef = active_weapon()
 
 	# reload
 	if Input.is_action_just_pressed("reload_foot") or _touch_reload_queued:
 		_touch_reload_queued = false
-		_start_reload()
+		if w != null:
+			_start_reload()
+		elif _out_of_ammo_cooldown <= 0.0:
+			_out_of_ammo_cooldown = 0.6
+			notice.emit("No weapon equipped")
 
 	# melee combat
 	var combat_now: bool = Input.is_action_pressed("combat") or _touch_combat_queued
@@ -689,6 +914,11 @@ func _update_foot_weapons() -> void:
 	var held: bool = Input.is_action_pressed("shoot_foot") or touch_fire
 	var pressed: bool = held and not _fire_held
 	_fire_held = held
+	if w == null:
+		# unarmed: RT throws a punch
+		if pressed and _punch_cooldown <= 0.0:
+			_do_melee()
+		return
 	if reloading:
 		return
 	var want_fire: bool = false
@@ -707,12 +937,11 @@ func _update_foot_weapons() -> void:
 func _update_vehicle_weapons() -> void:
 	if car == null or not car.driver_inside:
 		return
+	if wheel_open:
+		_fire_held = Input.is_action_pressed("shoot_drive") or touch_fire
+		return
 	var w: WeaponDef = active_weapon()
 	if w == null:
-		return
-	if wheel_open:
-		var ww: WeaponDef = weapons[wheel_index]
-		mesh_rig.show_weapon(ww.id)
 		_fire_held = Input.is_action_pressed("shoot_drive") or touch_fire
 		return
 	if Input.is_action_just_pressed("reload_drive") or _touch_reload_queued:
@@ -737,7 +966,7 @@ func _update_vehicle_weapons() -> void:
 
 
 func _start_reload() -> void:
-	if reloading or wheel_open:
+	if reloading or wheel_open or dying:
 		return
 	var w: WeaponDef = active_weapon()
 	if w == null:
@@ -777,12 +1006,12 @@ func _do_melee() -> void:
 		if not ped_hit.is_empty():
 			people.apply_melee(int(ped_hit["index"]), origin, 32.0)
 			_spawn_impact(ped_hit["point"] as Vector3, -dir)
-			_play_gunshot(false, 0.55, -14.0)
+			Sfx.play(self, "punch", -7.0, randf_range(0.92, 1.08))
 			return
 	var hit: Dictionary = _raycast(origin, origin + dir * MELEE_RANGE, exclude)
 	if not hit.is_empty():
 		_spawn_impact(hit["position"] as Vector3, hit["normal"] as Vector3)
-		_play_gunshot(false, 0.55, -14.0)
+		Sfx.play(self, "punch", -9.0, randf_range(0.92, 1.08))
 
 
 func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
@@ -809,31 +1038,46 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 		if not cam_hit.is_empty():
 			aim_point = cam_hit["position"] as Vector3
 		spread = w.spread_aim if aiming else w.spread_hip
-
-	var dir: Vector3 = (aim_point - muzzle).normalized()
-	if dir.length_squared() < 0.01:
-		dir = -camera.global_transform.basis.z
-	dir = _apply_spread(dir, spread)
-	var end_point: Vector3 = muzzle + dir * 140.0
-	var hit: Dictionary = _raycast(muzzle, end_point, exclude)
-	var phys_dist: float = muzzle.distance_to(end_point)
-	if not hit.is_empty():
-		phys_dist = muzzle.distance_to(hit["position"] as Vector3)
-	var ped_hit: Dictionary = {}
-	if people != null:
-		ped_hit = people.raycast_hit(muzzle, dir, phys_dist)
-	if not ped_hit.is_empty():
-		end_point = ped_hit["point"] as Vector3
-		people.apply_shot(int(ped_hit["index"]), muzzle, 16.0 if w.automatic else 34.0)
-		_spawn_impact(end_point, -dir)
-	elif not hit.is_empty():
-		end_point = hit["position"] as Vector3
-		_spawn_impact(end_point, hit["normal"] as Vector3)
-	_spawn_tracer(muzzle, end_point)
+	var base_dir: Vector3 = (aim_point - muzzle).normalized()
+	if base_dir.length_squared() < 0.01:
+		base_dir = -camera.global_transform.basis.z
+	if w.id == "shotgun":
+		spread = minf(spread, 0.075) if aiming else 0.10
+	var any_ped_hit: bool = false
+	var pellets: int = maxi(1, w.pellets)
+	for pellet in range(pellets):
+		var dir: Vector3 = _apply_spread(base_dir, spread)
+		var end_point: Vector3 = muzzle + dir * 140.0
+		var hit: Dictionary = _raycast(muzzle, end_point, exclude)
+		var phys_dist: float = muzzle.distance_to(end_point)
+		if not hit.is_empty():
+			phys_dist = muzzle.distance_to(hit["position"] as Vector3)
+		var ped_hit: Dictionary = {}
+		if people != null:
+			ped_hit = people.raycast_hit(muzzle, dir, phys_dist)
+		if not ped_hit.is_empty():
+			end_point = ped_hit["point"] as Vector3
+			people.apply_shot(int(ped_hit["index"]), muzzle, w.damage)
+			any_ped_hit = true
+			if pellet == 0 or pellets <= 2:
+				_spawn_impact(end_point, -dir)
+		elif not hit.is_empty():
+			end_point = hit["position"] as Vector3
+			if pellet == 0 or pellets <= 2:
+				_spawn_impact(end_point, hit["normal"] as Vector3)
+		if pellet == 0:
+			_spawn_tracer(muzzle, end_point)
 	_spawn_flash(muzzle)
-	_play_gunshot(w.automatic, randf_range(0.94, 1.06), -9.0)
+	var sfx_kind: String = "pistol"
+	if w.id == "smg":
+		sfx_kind = "smg"
+	elif w.id == "shotgun":
+		sfx_kind = "shotgun"
+	elif w.id == "rifle":
+		sfx_kind = "rifle"
+	_play_gunshot(sfx_kind, randf_range(0.94, 1.06), -7.0 if w.id == "shotgun" else -9.0)
 	if people != null:
-		people.alert_gunfire(muzzle, 27.0, ped_hit.is_empty())
+		people.alert_gunfire(muzzle, 40.0 if w.id == "shotgun" else 27.0, not any_ped_hit)
 
 
 func _raycast(from: Vector3, to: Vector3, exclude: Array[RID]) -> Dictionary:
@@ -852,10 +1096,10 @@ func _apply_spread(dir: Vector3, angle: float) -> Vector3:
 	return (dir + right * cos(theta) * radius + true_up * sin(theta) * radius).normalized()
 
 
-func _play_gunshot(automatic: bool, pitch: float, volume: float) -> void:
+func _play_gunshot(kind: String, pitch: float, volume: float) -> void:
 	if _gun_player == null:
 		return
-	_gun_player.stream = _smg_stream if automatic else _pistol_stream
+	_gun_player.stream = Sfx.stream(kind)
 	_gun_player.pitch_scale = pitch
 	_gun_player.volume_db = volume
 	_gun_player.play()
@@ -931,12 +1175,16 @@ func _update_camera(delta: float) -> void:
 	var sp: float = sin(look_pitch)
 	var dir: Vector3 = Vector3(-sin(look_yaw) * cp, sp, -cos(look_yaw) * cp)
 	var right: Vector3 = Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
+	var dying_k: float = clampf(dying_time / 0.9, 0.0, 1.0) if dying else 0.0
 	var pivot_y: float = CAM_COVER_HEIGHT if in_cover else CAM_HEIGHT
+	pivot_y = lerpf(pivot_y, 0.45, dying_k)
 	var pivot: Vector3 = global_position + Vector3(0.0, pivot_y, 0.0)
 	var shoulder: float = CAM_AIM_SHOULDER if aiming else CAM_SHOULDER
+	shoulder = lerpf(shoulder, 0.15, dying_k)
 	var dist: float = CAM_AIM_DISTANCE if aiming else CAM_DISTANCE
 	if in_cover:
 		dist *= 0.85
+	dist = lerpf(dist, 3.0, dying_k)
 	var anchor: Vector3 = pivot + right * shoulder
 	var desired: Vector3 = anchor - dir * dist
 	var ground_cam: float = WorldData.driving_surface_height(Vector2(desired.x, desired.z)) + 0.30
@@ -955,7 +1203,7 @@ func _update_camera(delta: float) -> void:
 		if anchor.distance_to(safe) < anchor.distance_to(desired):
 			desired = safe
 
-	var look_target: Vector3 = pivot + dir * 20.0 + right * shoulder
+	var look_target: Vector3 = pivot + dir * lerpf(20.0, 7.0, dying_k) + right * shoulder
 	if not _cam_ready:
 		_cam_pos = desired
 		_cam_look = look_target
@@ -969,6 +1217,8 @@ func _update_camera(delta: float) -> void:
 	var target_fov: float = 56.0 if aiming else (74.0 if sprinting else 70.0)
 	if focus_active:
 		target_fov -= 6.0
+	if dying:
+		target_fov = lerpf(target_fov, 60.0, dying_k)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 
 
@@ -1065,10 +1315,10 @@ func _collect_pickup(index: int) -> void:
 	var label: String = String(entry["name"])
 	match kind:
 		"pistol_ammo":
-			weapons[0].reserve += 24
+			add_ammo("pistol", 24)
 			notice.emit("Took pistol ammo (+24)")
 		"smg_ammo":
-			weapons[1].reserve += 60
+			add_ammo("smg", 60)
 			notice.emit("Took SMG ammo (+60)")
 		"cash":
 			cash += 250

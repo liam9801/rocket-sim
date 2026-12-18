@@ -33,6 +33,17 @@ const HAIRS: Array[Color] = [
 	Color(0.09, 0.07, 0.05), Color(0.22, 0.14, 0.08), Color(0.42, 0.30, 0.16),
 	Color(0.10, 0.10, 0.11), Color(0.55, 0.48, 0.38),
 ]
+const NAMES: Array[String] = ["Mick", "Sarah", "Davo", "Chloe", "Thanh", "Marco", "Jules", "Sam", "Bec", "Noah", "Priya", "Dec"]
+const TALK_LINES: Array[String] = [
+	"That supermarket on the corner sells Zombik. Keeps you going.",
+	"Police take their time getting here, but once they've seen you it's hard to shake them.",
+	"Nice brick townhouse, 139 Cruikshank. You live there?",
+	"Cruikshank Firearms does a decent pump shotgun if you've got the cash.",
+	"Hold LT near someone to get their attention, then press Y to talk.",
+	"If you get knocked out you wake up at home. Costs you a medical bill though.",
+	"Watch the trams and the traffic round Garden City. Everyone drives like a local.",
+	"You can leave the gun in the wheel, mate. Fists work fine.",
+]
 
 var player: Player
 var car: Car
@@ -149,6 +160,7 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 		"pos": pos, "walk_speed": walk_speed, "state": "walk",
 		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
 		"yaw": yaw, "health": 100.0, "attack_cd": 0.0, "punch_t": 0.0, "reported": false,
+		"name": NAMES[randi() % NAMES.size()], "line_seed": randi() % TALK_LINES.size(),
 	})
 	return true
 
@@ -178,6 +190,7 @@ func spawn_cop(pos: Vector3, _stars: int) -> bool:
 		"pos": flat, "walk_speed": 3.4, "state": "fight",
 		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
 		"yaw": 0.0, "health": 150.0, "attack_cd": 0.7, "punch_t": 0.0, "reported": false,
+		"name": "Officer", "line_seed": 0,
 	})
 	return true
 
@@ -263,6 +276,14 @@ func _physics_process(delta: float) -> void:
 				fighting = true
 				speed_now = _update_fight(p, delta, player_pos2)
 				state = String(p["state"])
+			"talk":
+				# paused to talk to Liam, facing him
+				var to_p: Vector2 = player_pos2 - pos
+				if to_p.length_squared() > 0.04:
+					p["yaw"] = atan2(-to_p.x, -to_p.y)
+				speed_now = 0.0
+				if to_p.length() > 5.5 or player.in_vehicle:
+					p["state"] = "return"
 			"dodge":
 				var dd: Vector2 = p["dodge_dir"] as Vector2
 				var dodge_speed: float = float(p["dodge_speed"])
@@ -663,6 +684,86 @@ func all_walkers_on_footpath() -> bool:
 		if float(hit["distance"]) <= road.width * 0.5 + 0.2:
 			return false
 	return walkers > 0
+
+
+## Best pedestrian Liam could talk to while holding LT (aim).
+func talk_candidate(player_pos: Vector3, look_yaw: float, aiming: bool) -> int:
+	if not aiming:
+		return -1
+	var flat: Vector2 = Vector2(player_pos.x, player_pos.z)
+	var fwd: Vector2 = Vector2(-sin(look_yaw), -cos(look_yaw))
+	var best: int = -1
+	var best_score: float = 999.0
+	for i in range(_peds.size()):
+		var p: Dictionary = _peds[i]
+		var st: String = String(p["state"])
+		if st == "down" or st == "fight":
+			continue
+		var pp: Vector2 = p["pos"] as Vector2
+		var to: Vector2 = pp - flat
+		var d: float = to.length()
+		if d > 4.4 or d < 0.2:
+			continue
+		var dot: float = fwd.dot(to / d)
+		if dot < 0.2:
+			continue
+		var score: float = d - dot * 1.6
+		if score < best_score:
+			best_score = score
+			best = i
+	return best
+
+
+func start_talk(index: int, player_pos: Vector3) -> Dictionary:
+	if index < 0 or index >= _peds.size():
+		return {}
+	var p: Dictionary = _peds[index]
+	var st: String = String(p["state"])
+	if st == "down" or st == "fight":
+		return {}
+	p["state"] = "talk"
+	p["timer"] = 0.0
+	var pp: Vector2 = p["pos"] as Vector2
+	var to: Vector2 = Vector2(player_pos.x, player_pos.z) - pp
+	if to.length_squared() > 0.001:
+		p["yaw"] = atan2(-to.x, -to.y)
+	var is_cop: bool = String(p["kind"]) == "cop"
+	var ped_name: String = "Officer" if is_cop else String(p.get("name", "Local"))
+	var lines: Array[String] = []
+	if is_cop:
+		lines = ["Keep walking, Liam.", "I've got my eye on you tonight.", "Don't start anything and we won't have a problem."]
+	else:
+		var seed_i: int = int(p.get("line_seed", 0))
+		lines = [
+			"G'day, I'm %s. Lovely night in Port Melbourne." % ped_name,
+			TALK_LINES[seed_i % TALK_LINES.size()],
+			"Catch you round - I'm off.",
+		]
+	_peds[index] = p
+	return {"name": ped_name, "lines": lines, "index": index}
+
+
+func end_talk(index: int) -> void:
+	if index < 0 or index >= _peds.size():
+		return
+	var p: Dictionary = _peds[index]
+	if String(p["state"]) == "talk":
+		p["state"] = "return"
+
+
+func talk_state(index: int) -> String:
+	if index < 0 or index >= _peds.size():
+		return ""
+	return String(_peds[index]["state"])
+
+
+func ped_display_name(index: int) -> String:
+	if index < 0 or index >= _peds.size():
+		return "Local"
+	var p: Dictionary = _peds[index]
+	if String(p["kind"]) == "cop":
+		return "Officer"
+	return String(p.get("name", "Local"))
 
 
 func nearest_ped_index(pos: Vector3) -> int:

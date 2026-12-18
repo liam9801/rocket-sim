@@ -29,13 +29,31 @@ var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var surface: WorldSurface
 var weather_effects: WeatherEffects
+var home: HomeManager
+var shops: ShopManager
+var shop_ui: ShopUI
+var death_overlay: DeathOverlay
+
+## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
+const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
 
 var in_vehicle: bool = true
 var _paused: bool = false
 var _map_open: bool = false
+var _shop_open: bool = false
 var wanted_stars: int = 0
+var _heat: float = 0.0
 var _evade_timer: float = 0.0
+var _evade_tick: float = 0.0
 var _focus_now: bool = false
+var _dying_active: bool = false
+var _dying_timer: float = 0.0
+var _death_bill: int = 0
+var _crash_sfx_cd: float = 0.0
+var _talk_ped: int = -1
+var _talk_lines: Array[String] = []
+var _talk_line_index: int = 0
+var _talk_speaker: String = ""
 
 var _selftest: bool = false
 var _soak: bool = false
@@ -220,6 +238,20 @@ func _build_world_life() -> void:
 	robberies.setup(WorldData.spawn_transform().origin)
 	robberies.robbed.connect(_on_robbed)
 
+	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) and
+	# the supermarkets / gun shops.
+	home = HomeManager.new()
+	home.name = "Home"
+	add_child(home)
+
+	shops = ShopManager.new()
+	shops.name = "Shops"
+	add_child(shops)
+	var avoid: Array[Vector2] = [home.house_center(), Vector2(home.door_pos().x, home.door_pos().z)]
+	for rspot: Dictionary in robberies.spots():
+		avoid.append(rspot["pos"] as Vector2)
+	shops.setup(WorldData.spawn_transform().origin, avoid)
+
 
 func _build_traffic() -> void:
 	traffic = TrafficManager.new()
@@ -298,7 +330,33 @@ func _build_ui() -> void:
 	map_screen.robberies = robberies
 	map_layer.add_child(map_screen)
 	map_screen.close_requested.connect(_close_map)
+	map_screen.home = home
+	map_screen.shops = shops
 	hud.map_screen = map_screen
+	hud.set_world_markers(home, shops)
+
+	# Shop / supermarket interface (layer 8, works while the game is paused)
+	shop_ui = ShopUI.new()
+	shop_ui.name = "ShopUI"
+	shop_ui.shop = shops
+	shop_ui.player = player
+	add_child(shop_ui)
+	shop_ui.close_requested.connect(_close_shop)
+	shop_ui.purchased.connect(_on_shop_purchased)
+
+	# WASTED overlay (above the weapon wheel)
+	var death_layer: CanvasLayer = CanvasLayer.new()
+	death_layer.name = "DeathLayer"
+	death_layer.layer = 6
+	add_child(death_layer)
+	death_overlay = DeathOverlay.new()
+	death_overlay.name = "DeathOverlay"
+	death_layer.add_child(death_overlay)
+
+	if car != null:
+		car.crashed.connect(_on_car_crashed)
+	if traffic != null:
+		traffic.crashed.connect(_on_traffic_crashed)
 
 
 func _build_look_pass() -> void:
@@ -330,10 +388,16 @@ func _process(delta: float) -> void:
 	if post_material != null and car != null:
 		var speed_value: float = clampf(car.speed_kmh / 235.0, 0.0, 1.0) if in_vehicle else 0.0
 		post_material.set_shader_parameter("speed", speed_value)
+	_crash_sfx_cd = maxf(0.0, _crash_sfx_cd - delta)
+	_update_talk_state()
 	_update_wanted(delta)
+	if _dying_active:
+		_dying_timer -= delta
+		if _dying_timer <= 0.0:
+			_finish_death_respawn()
 	if hud != null:
 		hud.wanted_stars = wanted_stars
-	_update_robbery_hint()
+	_update_external_hints()
 	if _selftest:
 		if car != null and car.abs_active:
 			_selftest_abs_seen = true
@@ -343,10 +407,19 @@ func _process(delta: float) -> void:
 func _physics_process(_delta: float) -> void:
 	if Input.is_action_just_pressed("interact"):
 		_interact_pressed()
+	if Input.is_action_just_pressed("drink_zombik") and not in_vehicle and player != null:
+		if not _paused and not _map_open and not _shop_open and not _dying_active:
+			player.drink_zombik()
 	_update_focus_state()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _paused or _map_open or _shop_open or _dying_active:
+		return
+	if event.is_action_pressed("map_close") and _talk_ped >= 0:
+		_end_talk()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("pause_game"):
 		_open_pause()
 		get_viewport().set_input_as_handled()
@@ -375,19 +448,39 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _interact_pressed() -> void:
-	if _paused or _map_open or player == null:
+	if _paused or _map_open or _shop_open or _dying_active or player == null:
 		return
 	if in_vehicle:
 		if player.wheel_open:
 			return
 		_try_exit_vehicle()
-	else:
-		if player.wheel_open:
+		return
+	if player.wheel_open or player.dying:
+		return
+	# active conversation: Y advances the line
+	if _talk_ped >= 0:
+		_advance_talk()
+		return
+	# shops (supermarkets / gun shops)
+	if shops != null:
+		var shop_idx: int = shops.try_interact(player.global_position)
+		if shop_idx >= 0:
+			_open_shop(shop_idx)
 			return
-		if robberies != null and not player.external_hint.is_empty():
-			if robberies.try_interact(player.global_position):
-				return
-		player.try_interact()
+	# Liam's house at 139 Cruikshank St
+	if home != null and home.try_interact(player.global_position):
+		_on_home_changed()
+		return
+	# robbery shops
+	if robberies != null and robberies.try_interact(player.global_position):
+		return
+	# hold LT near a pedestrian, then Y to talk
+	if people != null and (Input.is_action_pressed("aim") or player.touch_aim or player.aiming):
+		var cand: int = people.talk_candidate(player.global_position, player.look_yaw, true)
+		if cand >= 0:
+			_start_talk(cand)
+			return
+	player.try_interact()
 
 
 func _try_exit_vehicle() -> void:
@@ -410,10 +503,11 @@ func _try_exit_vehicle() -> void:
 
 
 func _try_enter_vehicle() -> void:
-	if in_vehicle or player == null:
+	if in_vehicle or player == null or _dying_active:
 		return
 	if player.distance_to_car() > Player.INTERACT_RANGE:
 		return
+	_end_talk()
 	in_vehicle = true
 	player.leave_foot()
 	car.set_driver_inside(true)
@@ -469,6 +563,9 @@ func _find_exit_position() -> Vector3:
 
 func _update_mode_targets() -> void:
 	var node: Node3D = car if in_vehicle else player
+	if not in_vehicle and home != null and home.at_home and home.stream_anchor() != null:
+		# keep streaming the city around the house while Liam is indoors
+		node = home.stream_anchor()
 	chunk_manager.target = node
 	traffic.target = node
 	if police != null:
@@ -501,8 +598,9 @@ func _on_player_notice(text: String) -> void:
 
 
 func _open_pause() -> void:
-	if _paused or _map_open:
+	if _paused or _map_open or _shop_open or _dying_active:
 		return
+	_end_talk()
 	_paused = true
 	_focus_now = false
 	Engine.time_scale = 1.0
@@ -561,8 +659,9 @@ func _quit_game() -> void:
 # ---------------------------------------------------------------------------
 
 func _open_map() -> void:
-	if _paused or _map_open or map_screen == null:
+	if _paused or _map_open or _shop_open or _dying_active or map_screen == null:
 		return
+	_end_talk()
 	_map_open = true
 	_focus_now = false
 	Engine.time_scale = 1.0
@@ -586,39 +685,212 @@ func _close_map() -> void:
 
 
 func _update_focus_state() -> void:
-	var want: bool = false
-	if not _paused and not _map_open and player != null:
+	var want_focus: bool = false
+	var want_wheel: bool = false
+	if not _paused and not _map_open and not _shop_open and player != null and not _dying_active and not player.dying:
 		var both: bool = Input.is_action_pressed("stick_left_click") and Input.is_action_pressed("stick_right_click")
-		want = both or player.touch_focus
-	_focus_now = want
+		want_focus = both or player.touch_focus
+		want_wheel = player.wheel_open
+	_focus_now = want_focus
 	if player != null:
-		player.focus_active = want
-	var target_scale: float = Player.FOCUS_FACTOR if want else 1.0
+		player.focus_active = want_focus
+	var target_scale: float = 1.0
+	if _dying_active:
+		target_scale = 0.65
+	elif want_wheel:
+		target_scale = 0.28
+	elif want_focus:
+		target_scale = Player.FOCUS_FACTOR
 	if not is_equal_approx(Engine.time_scale, target_scale):
 		Engine.time_scale = target_scale
 
 
-func _update_robbery_hint() -> void:
-	if player == null or robberies == null:
+# ---------------------------------------------------------------------------
+# Shops, Liam's house, and LT + Y conversations
+# ---------------------------------------------------------------------------
+
+func _update_external_hints() -> void:
+	if player == null:
 		return
-	if not in_vehicle and player.active_on_foot and not player.wheel_open and not _paused and not _map_open:
-		player.external_hint = robberies.hint_at(player.global_position)
+	if not in_vehicle and player.active_on_foot and not player.wheel_open and not _paused and not _map_open and not _shop_open and not _dying_active and not player.dying:
+		if _talk_ped >= 0:
+			player.external_hint = "Y  Continue talking   ·   B  End chat" if _talk_line_index < _talk_lines.size() - 1 else "Y  Finish chat"
+			return
+		var hint: String = ""
+		if shops != null:
+			hint = shops.hint_at(player.global_position)
+		if hint.is_empty() and home != null:
+			hint = home.hint_at(player.global_position)
+		if hint.is_empty() and robberies != null:
+			hint = robberies.hint_at(player.global_position)
+		if hint.is_empty() and people != null and (Input.is_action_pressed("aim") or player.touch_aim):
+			var cand: int = people.talk_candidate(player.global_position, player.look_yaw, true)
+			if cand >= 0:
+				hint = "Y  Talk to %s" % people.ped_display_name(cand)
+		player.external_hint = hint
 	else:
 		player.external_hint = ""
+
+
+func _open_shop(index: int) -> void:
+	if _paused or _map_open or _shop_open or _dying_active or player == null or shop_ui == null:
+		return
+	if index < 0 or shops == null or index >= shops.shop_count():
+		return
+	_end_talk()
+	_shop_open = true
+	Engine.time_scale = 1.0
+	player.focus_active = false
+	player.external_hint = ""
+	touch_controls.reset_inputs()
+	player.close_wheel(false)
+	phone_ui.visible = false
+	shop_ui.open_shop(index, shops, player)
+	_set_mouse_visible()
+	get_tree().paused = true
+
+
+func _close_shop() -> void:
+	if not _shop_open:
+		return
+	_shop_open = false
+	get_tree().paused = false
+	if shop_ui != null:
+		shop_ui.close()
+	if player != null:
+		player.external_hint = ""
+	_set_mouse_captured(not in_vehicle)
+
+
+func _on_shop_purchased(message: String, ok: bool) -> void:
+	if hud != null and ok:
+		hud.show_toast(message)
+
+
+func _on_home_changed() -> void:
+	if home == null or player == null:
+		return
+	Sfx.play(self, "door", -5.0, randf_range(0.94, 1.06))
+	if home.at_home:
+		_end_talk()
+		player.teleport_on_foot(home.interior_spawn_pos())
+		player.look_yaw = home.interior_spawn_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.14
+		player.heal(Player.MAX_HEALTH)
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Home sweet home · 139 Cruikshank St")
+	else:
+		player.teleport_on_foot(home.foot_spawn_pos())
+		player.look_yaw = home.foot_spawn_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.14
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Back on Cruikshank St")
+
+
+func _update_talk_state() -> void:
+	if _talk_ped < 0:
+		return
+	var still_talking: bool = not in_vehicle and not _paused and not _map_open and not _shop_open and not _dying_active and people != null and people.talk_state(_talk_ped) == "talk"
+	if not still_talking:
+		_end_talk()
+
+
+func _start_talk(ped_index: int) -> void:
+	if people == null or player == null:
+		return
+	var info: Dictionary = people.start_talk(ped_index, player.global_position)
+	if info.is_empty():
+		return
+	_talk_ped = int(info["index"])
+	_talk_speaker = String(info["name"])
+	_talk_lines.clear()
+	for line_v: Variant in info["lines"] as Array:
+		_talk_lines.append(String(line_v))
+	_talk_line_index = 0
+	if _talk_lines.is_empty():
+		_end_talk()
+		return
+	player.external_hint = ""
+	if hud != null:
+		hud.set_dialogue(_talk_speaker, _talk_lines[0])
+	player.facing_yaw = player.look_yaw
+
+
+func _advance_talk() -> void:
+	if _talk_ped < 0:
+		return
+	_talk_line_index += 1
+	if _talk_line_index >= _talk_lines.size():
+		_end_talk()
+		if hud != null:
+			hud.show_toast("Chat finished")
+		return
+	if hud != null:
+		hud.set_dialogue(_talk_speaker, _talk_lines[_talk_line_index])
+
+
+func _end_talk() -> void:
+	if _talk_ped >= 0 and people != null:
+		people.end_talk(_talk_ped)
+	_talk_ped = -1
+	_talk_lines.clear()
+	_talk_line_index = 0
+	_talk_speaker = ""
+	if hud != null:
+		hud.clear_dialogue()
+
+
+# ---------------------------------------------------------------------------
+# Wanted heat, evasion, robberies and crashes
+# ---------------------------------------------------------------------------
+
+func _stars_for_heat(value: float) -> int:
+	var stars: int = 0
+	for threshold: float in HEAT_THRESHOLDS:
+		if value >= threshold:
+			stars += 1
+	return stars
+
+
+func _add_heat(points: float, reason: String) -> void:
+	if points <= 0.0:
+		return
+	var before: int = wanted_stars
+	_heat = clampf(_heat + points, 0.0, 140.0)
+	var now: int = _stars_for_heat(_heat)
+	if now != wanted_stars:
+		wanted_stars = now
+		if police != null:
+			police.set_wanted(wanted_stars)
+			if wanted_stars > before:
+				var delay: float = 0.0
+				if before == 0 and police.active_count() == 0:
+					delay = 4.5 + float(wanted_stars) * 1.0
+				else:
+					delay = 1.8 + float(wanted_stars - before) * 1.0
+				if police.active_count() == 0:
+					police.set_dispatch_delay(delay)
+				else:
+					police.add_dispatch_delay(delay)
+		_evade_timer = 0.0
+		_evade_tick = 0.0
+		if wanted_stars > before and hud != null:
+			var suffix: String = " · Police responding" if police != null and police.active_count() == 0 else ""
+			hud.show_toast("WANTED %d  ·  %s%s" % [wanted_stars, reason, suffix])
+	elif wanted_stars > 0:
+		_evade_timer = 0.0
+		_evade_tick = 0.0
 
 
 func _on_crime(stars: int, reason: String) -> void:
 	if stars <= 0:
 		return
-	var before: int = wanted_stars
-	wanted_stars = clampi(wanted_stars + stars, 0, 5)
-	_evade_timer = 0.0
-	if wanted_stars != before:
-		if police != null:
-			police.set_wanted(wanted_stars)
-		if hud != null:
-			hud.wanted_stars = wanted_stars
-			hud.show_toast("WANTED %d  ·  %s" % [wanted_stars, reason])
+	# PedestrianManager reports in old star units; 1 unit = 10 heat points.
+	_add_heat(float(stars) * 10.0, reason)
 
 
 func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
@@ -626,17 +898,20 @@ func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
 		return
 	player.cash += amount
 	if people != null:
-		people.alert_robbery(pos, 30.0)
-	_on_crime(2, "Robbery")
+		people.alert_robbery(pos, 38.0)
+	_add_heat(22.0, "Robbery")
 	if hud != null:
-		hud.show_toast("Robbed $%d from %s - police alerted" % [amount, spot_name])
+		hud.show_toast("Robbed $%d from %s - witnesses called police" % [amount, spot_name])
 
 
 func _clear_wanted_state() -> void:
 	wanted_stars = 0
+	_heat = 0.0
 	_evade_timer = 0.0
+	_evade_tick = 0.0
 	if police != null:
 		police.set_wanted(0)
+		police.use_fallback = false
 	if people != null:
 		people.clear_cops()
 		people.calm_all()
@@ -644,30 +919,50 @@ func _clear_wanted_state() -> void:
 		hud.wanted_stars = 0
 
 
+func _drop_star() -> void:
+	if wanted_stars <= 1:
+		_clear_wanted_state()
+		if hud != null:
+			hud.show_toast("You lost the police")
+		return
+	wanted_stars -= 1
+	_heat = clampf(HEAT_THRESHOLDS[wanted_stars - 1] - 1.0, 0.0, 140.0)
+	if police != null:
+		police.set_wanted(wanted_stars)
+	if hud != null:
+		hud.show_toast("WANTED %d  ·  You lost a star" % wanted_stars)
+
+
 func _update_wanted(delta: float) -> void:
-	if wanted_stars <= 0 or police == null:
+	if police == null:
 		return
 	police.in_vehicle = in_vehicle
-	var here: Vector3 = car.global_position if in_vehicle else player.global_position
-	if police.active_count() > 0 and police.nearest_distance(here) > 85.0:
+	police.use_fallback = not in_vehicle and home != null and home.at_home
+	if home != null:
+		police.fallback_target = home.house_center() + HomeManager.OUT_NORMAL * 10.0
+	if wanted_stars <= 0:
+		_heat = maxf(0.0, _heat - 1.5 * delta)
+		return
+	if _dying_active:
+		return
+	# Police only spawn after a dispatch delay. Once they are out, avoiding
+	# their line of sight for 4 s starts dropping stars, one every 3.5 s.
+	if police.active_count() > 0 and not police.any_sees():
 		_evade_timer += delta
-		if _evade_timer >= 18.0:
-			wanted_stars = maxi(0, wanted_stars - 1)
-			if wanted_stars == 0:
-				_clear_wanted_state()
-				if hud != null:
-					hud.show_toast("You lost the police")
-			else:
-				_evade_timer = 11.0
-				police.set_wanted(wanted_stars)
-				if hud != null:
-					hud.show_toast("Wanted level down: %d" % wanted_stars)
+		if _evade_timer >= 4.0:
+			_evade_tick += delta
+			if _evade_tick >= 3.5:
+				_evade_tick = 0.0
+				_drop_star()
+		else:
+			_evade_tick = 0.0
 	else:
 		_evade_timer = 0.0
+		_evade_tick = 0.0
 
 
 func _on_busted() -> void:
-	if wanted_stars <= 0:
+	if wanted_stars <= 0 or _dying_active:
 		return
 	var fine: int = mini(player.cash, 150)
 	player.cash = maxi(0, player.cash - fine)
@@ -679,16 +974,63 @@ func _on_busted() -> void:
 
 
 func _on_player_knocked_out() -> void:
-	var bill: int = mini(player.cash, 100)
-	player.cash = maxi(0, player.cash - bill)
+	if _dying_active or player == null:
+		return
+	_dying_active = true
+	_dying_timer = 3.0
+	_end_talk()
+	if _map_open:
+		_close_map()
+	if _shop_open:
+		_close_shop()
+	_death_bill = mini(player.cash, 100)
+	player.cash = maxi(0, player.cash - _death_bill)
 	_clear_wanted_state()
-	player.restore_health()
+	touch_controls.reset_inputs()
+	phone_ui.visible = false
+	player.close_wheel(false)
+	if death_overlay != null:
+		death_overlay.show_death(_death_bill)
+	Engine.time_scale = 0.65
+
+
+func _finish_death_respawn() -> void:
+	_dying_active = false
+	Engine.time_scale = 1.0
+	if death_overlay != null:
+		death_overlay.hide_death()
+	if home != null:
+		home.at_home = false
 	if in_vehicle:
-		car.reset_to_road()
+		if home != null:
+			car.set_spawn(home.drive_spawn_transform())
+		else:
+			car.respawn()
+		player.revive()
 	else:
-		_reset_player_on_foot()
+		if home != null:
+			player.teleport_on_foot(home.foot_spawn_pos())
+			player.look_yaw = home.foot_spawn_yaw()
+			player.facing_yaw = player.look_yaw
+		else:
+			_reset_player_on_foot()
+		player.revive()
+	_update_mode_targets()
 	if hud != null:
-		hud.show_toast("Liam was knocked out - medical bill $%d" % bill)
+		hud.show_toast("Liam woke up at 139 Cruikshank St · medical bill $%d" % _death_bill)
+
+
+func _on_car_crashed(strength: float) -> void:
+	if camera_rig != null:
+		camera_rig.add_shake(clampf(strength / 22.0, 0.15, 0.85))
+
+
+func _on_traffic_crashed(strength: float) -> void:
+	if camera_rig != null:
+		camera_rig.add_shake(clampf(strength / 24.0, 0.12, 0.7))
+	if _crash_sfx_cd <= 0.0:
+		_crash_sfx_cd = 0.25
+		Sfx.play(self, "crash", -5.0, randf_range(0.9, 1.1))
 
 
 func _is_headless() -> bool:
@@ -912,11 +1254,33 @@ func _selftest_tick(delta: float) -> void:
 				var peds_ok: bool = people.ped_count() > 0 and people.all_walkers_on_footpath()
 				var boats_ok: bool = boats.boat_count() > 0 and boats.all_in_water()
 				var rob_ok: bool = robberies.spot_count() >= 3 and robberies.all_spots_clear_of_road_centre()
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s extra_ok=%s" % [
+				# GTA-style weapon wheel, unarmed slot, hidden start help, map close on B
+				var wheel_ok: bool = Player.WHEEL_SLOTS.size() == 8 and player.slot_available(0)
+				var saved_slot: int = player.slot_for_equipped()
+				player.open_wheel()
+				player.wheel_index = 0
+				player.close_wheel(true)
+				var unarmed_ok: bool = player.equipped_id == "unarmed" and player.active_weapon() == null
+				player.open_wheel()
+				player.wheel_index = saved_slot
+				player.close_wheel(true)
+				var rearm_ok: bool = player.active_weapon() != null and player.slot_for_equipped() == saved_slot
+				var help_hidden_ok: bool = not hud.is_help_visible()
+				var map_close_ok: bool = _action_has_button(&"map_close", 1) and _action_has_button(&"drink_zombik", 12)
+				var home_ok: bool = home != null and home.excluded_index() >= 0 and not home.at_home and home.foot_spawn_pos() != Vector3.ZERO
+				var shops_n: int = shops.shop_count() if shops != null else 0
+				var shops_ok: bool = shops != null and shops.supermarket_count() >= 1 and shops.gun_shop_count() >= 1
+				var heat_ok: bool = _stars_for_heat(10.0) == 0 and _stars_for_heat(22.0) == 1 and _stars_for_heat(104.0) == 5
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(extra_ok)
+					robberies.spot_count(), str(rob_ok)
+				])
+				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s heat_ok=%s new_ok=%s extra_ok=%s" % [
+					shops_n, str(home_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
+					str(help_hidden_ok), str(map_close_ok), str(heat_ok), str(new_ok), str(extra_ok)
 				])
 				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and extra_ok)
 
@@ -988,5 +1352,7 @@ func _controller_ok() -> bool:
 	if not _action_has_button(&"combat", 2) or not _action_has_button(&"weapon_prev", 13):
 		return false
 	if not _action_has_button(&"weapon_next", 14):
+		return false
+	if not _action_has_button(&"map_close", 1) or not _action_has_button(&"drink_zombik", 12):
 		return false
 	return true

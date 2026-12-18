@@ -14,6 +14,11 @@ var _smooth_position: Vector3 = Vector3.ZERO
 var _smooth_look: Vector3 = Vector3.ZERO
 var _orbit: float = 0.0
 var _initialised: bool = false
+var _shake_trauma: float = 0.0
+
+
+func add_shake(amount: float) -> void:
+	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
 
 
 func _ready() -> void:
@@ -79,13 +84,17 @@ func _process(delta: float) -> void:
 			_apply_smooth(desired, look_at, delta, 9.0)
 			camera.fov = lerpf(63.0, 82.0, speed_ratio)
 
-	# subtle shake at speed and under braking
+	# subtle shake at speed plus crash impact trauma (decays quickly)
 	var shake: float = speed_ratio * speed_ratio * 0.018
+	_shake_trauma = maxf(0.0, _shake_trauma - delta * 1.8)
+	var trauma_amp: float = _shake_trauma * _shake_trauma * 0.42
 	camera.position = Vector3(
-		randf_range(-shake, shake),
-		randf_range(-shake, shake),
+		randf_range(-shake, shake) + randf_range(-trauma_amp, trauma_amp),
+		randf_range(-shake, shake) + randf_range(-trauma_amp, trauma_amp),
 		0.0
 	)
+	if trauma_amp > 0.001:
+		camera.rotate_object_local(Vector3(0.0, 0.0, 1.0), randf_range(-trauma_amp, trauma_amp) * 0.35)
 
 
 func _apply_smooth(position: Vector3, look: Vector3, delta: float, rate: float) -> void:

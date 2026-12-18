@@ -45,6 +45,8 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	for idx: Variant in data["rails"] as Array:
 		_build_rail(_world.rails[int(idx)] as PackedVector2Array, padded)
 	for idx: Variant in data["buildings"] as Array:
+		if WorldData.excluded_buildings.has(int(idx)):
+			continue
 		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
 
 	var mesh: ArrayMesh = _commit()

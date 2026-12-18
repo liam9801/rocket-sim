@@ -72,6 +72,8 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Headlights | L | D-pad down |
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Map (set a waypoint) | N | View / Back |
+| Close map | N or Backspace | B |
+| Close map | N or Backspace | B |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
@@ -91,7 +93,10 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Weapon wheel (hold) | Tab | RB |
 | Reload | V | B |
 | Combat (melee) | X | X |
-| Get in vehicle / take item / rob | F | Y |
+| Get in vehicle / take item / rob / enter home | F | Y |
+| Talk (hold Aim, then press Use) / next line | Hold RMB + F | Hold LT + Y |
+| End chat | - | B |
+| Drink a Zombik | G | touch: ZOMBIK |
 | Phone | M | D-pad up |
 | Change weapon | Z / B | D-pad left / right |
 | Map (set a waypoint) | N | View / Back |
@@ -108,17 +113,26 @@ anywhere to set a waypoint, drag to pan, mouse wheel or LB / RB to zoom. With a
 controller, move the right-stick cursor and press A to set the waypoint, X to
 clear it, Y to centre on Liam. The waypoint is a red pin on the map and on the
 minimap, with a dotted line and the distance on the HUD. The map also shows
-robbery shops (`$`) and flashing police cars.
+robbery shops (`$`), supermarkets (`Z`), gun shops (`G`), Liam's house (`H`)
+and flashing police cars. Press **B** (or **N** / **Backspace**) to close it.
 
 **Focus mode:** hold L3 and R3 down together (or hold the FOCUS touch button).
 Time and movement slow to 55 % while you hold them. Let go to go back to normal.
+
+**Weapon wheel (hold RB / Tab):** GTA-style ring of 8 slots: Unarmed, Melee,
+Pistol, SMG, Shotgun, Rifle, Heavy and Thrown. Pick with the right stick or a
+click and release the button to equip. Time slows to 28 % while the wheel is
+open, and Liam's health bar sits under it. **Unarmed** means no gun in hand.
+Slots you do not own yet are dimmed. D-pad left / right cycles Unarmed and the
+guns you own. The on-screen help card is hidden at startup; press H or open the
+pause menu to read it.
 
 On iPad/Xogot two on-screen button maps appear automatically. The driving map
 has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), FOCUS (hold), WHEEL (LB),
 FIRE (RB), RELOAD (X), EXIT (Y) and a top row (MENU, MAP, CAM, RAIN, RESET,
 LIGHTS). The walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A),
 SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (RB), RELOAD (B), COMBAT (X),
-USE (Y), PHONE (D-pad up) and a top row (MENU, MAP, HELP); drag on empty screen
+USE (Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP); drag on empty screen
 space to look around. Pair a Bluetooth controller in iPad Settings, then press a
 button after the game opens so the game can find it.
 
@@ -155,23 +169,50 @@ button after the game opens so the game can find it.
   will swallow you.
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
-  pistol and an SMG can be aimed (LT), fired (RT), reloaded, picked from the
-  weapon wheel (hold RB) and swung in melee (X). Y gets back in the car, robs a
-  shop or takes ammo and cash pickups near the start, and RB also fires from the
-  car window while driving. Liam's name, health bar and state (DRIVING / ON
-  FOOT / FOCUS / HURT) are top left; his health slowly recovers after 5 s.
+  pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
+  picked from the 8-slot GTA-style weapon wheel (hold RB; the wheel shows his
+  health bar) and swung in melee (X). An Unarmed slot leaves Liam with no gun
+  in hand (RT throws a punch). Y gets back in the car, robs a shop, enters his
+  house or takes pickups near the start, and RB also fires from the car window
+  while driving. Liam's name, health bar and state (DRIVING / ON FOOT / FOCUS /
+  HURT) are top left; his health slowly recovers after 5 s.
+- **Dying and waking up** - when Liam's health hits zero he plays a dying
+  animation, the screen fades to a dark red WASTED overlay with a medical bill
+  (up to $100), and after three seconds he wakes up outside his house on
+  Cruikshank St with full health and no wanted stars.
+- **Shops and Zombik** - two supermarkets (Garden City Market and Cruikshank
+  Corner Store) sell Zombik energy drink ($6, 4-pack $20, restores 35 HP and
+  gives a speed boost; drink with G or the ZOMBIK touch button) and hot meat
+  pies ($5, +25 HP). Two gun shops (Cruikshank Firearms and Port Gun & Ammo)
+  sell a pump shotgun ($1200), a rifle ($2500) and ammo. Walk up to the glowing
+  pad and press Y to open the shop menu; buy with A / click, close with B /
+  Esc. Supermarkets are marked `Z` and gun shops `G` on the map and minimap.
+- **139 Cruikshank St** - Liam's two-storey brick townhouse sits on its real
+  OpenStreetMap footprint (the baked building is replaced at runtime), with a
+  front yard, fence, porch and bins. The front door opens with Y into a small
+  furnished interior (living room, kitchen, bedroom, lights and colliders);
+  walking into it heals Liam and the city keeps streaming around the house.
+  Leave through the door to step back onto Cruikshank St. The house is marked
+  `H` on the map. The facade is an assumed Port Melbourne townhouse style,
+  because no public photos or plans of the real house were available.
+- **Talking (LT + Y)** - hold LT (or right mouse) near a pedestrian to see
+  `Y Talk to <name>`, then press Y to chat. Y advances the dialogue and B ends it.
 - **People** - 16 civilians walk the footpaths beside local streets (never in
   the middle of the road), follow the street graph, step aside for Liam on foot,
   dodge a car that is about to hit them, flee from gunfire and may fight back
-  (chase and punch) if shot or punched. Run one over and you get a crime.
-- **Cops and wanted stars (1-5)** - shooting, hitting people, gunfire in public
-  and robberies raise the wanted level, shown as gold stars top right. Police
-  cars spawn on the streets nearest to you, drive up with flashing red / blue
-  light bars, close in and pull up beside you. On foot, officers get out and
-  shoot; in a car, stay still next to them for about 2.6 s and you are busted
-  (fine, back to the road, stars cleared). Stars fade one by one when you get
-  more than 85 m away from every police car for long enough. Being knocked out
-  costs a medical bill and clears the stars.
+  (chase and punch) if shot or punched. Run one over and you get a crime. Hold
+  LT near a walker and press Y to talk. Each ped is now 5 merged mesh parts.
+- **Cops and wanted stars (1-5)** - crimes add heat points (10 per old star:
+  shooting, hitting people, gunfire in public; a robbery adds 22), and stars
+  appear only when heat passes 12 / 32 / 56 / 80 / 104, shown top right.
+  Police do not appear instantly: the first dispatch takes 4.5 s + 1 s per
+  star, then more time to drive in from 140-280 m away. Cars have colliders,
+  flashing red / blue light bars and a siren, and chase only while they can
+  see Liam (`SIGHT_RANGE 88 m`, or 13 m close up); otherwise they drive to the
+  last place they saw him and search. Hide out of sight for 4 s and you start
+  losing a star every 3.5 s until the heat is gone. On foot, officers get out
+  and shoot; in a car, stay still next to them for about 2.6 s and you are
+  busted (fine, back to the road, stars cleared).
 - **Robberies** - four shops near the start (Corner store $450, Bottle shop $650,
   Fish and chips $800, Servo $1000) sit on footpaths, marked by a glowing pad, a
   `ROB $...` sign and a `$` marker on the map. Stand on the pad on foot and press
@@ -179,7 +220,10 @@ button after the game opens so the game can find it.
 - **Traffic** - ambient cars cruise the actual street graph, turn at real
   junctions and respect one-way tags. Every car has a visible driver (right-hand
   drive) and often a passenger. Traffic brakes and swerves to the side of the
-  road to dodge Liam's car when he drives at it.
+  road to dodge Liam's car. Hit a car hard and it gets shoved and spun sideways,
+  is stunned for a moment, then rejoins the nearest road. Hard crashes play a
+  crunch sound, shake the camera, add damage to Liam's car and cut its engine
+  power until it is reset.
 - **Boats** - nine boats (speedboats, yachts, sailboats, a ferry, a cargo ship
   and a tug) cruise and bob on the bay south of Port Melbourne, turn away from
   the shore and piers, stay on water and leave a wake.
@@ -195,7 +239,10 @@ button after the game opens so the game can find it.
   name and health card, wanted stars, waypoint distance, weapon and ammo
   readout, cash, interaction prompts, aiming crosshair, live minimap drawn from
   the same road data (follows you on foot too) with the waypoint pin, street
-  name, clock, help card, phone, weapon wheel and pause menu with help page.
+  name, clock, phone, weapon wheel with health bar, shop menu, dialogue panel,
+  WASTED death overlay and pause menu with help page. The help card is hidden
+  until you press H. The minimap, status card, stars and speedo redraw only
+  when needed instead of every frame.
 - **Audio** - engine, tyre squeal and wind are synthesised at runtime with
   `AudioStreamGenerator`, so there are no audio assets to ship.
 
@@ -203,6 +250,10 @@ button after the game opens so the game can find it.
 
 ```
 scripts/core/game.gd          bootstrap: environment, world, car, HUD, self-test
+scripts/core/mesh_kit.gd      merges coloured primitives into one vertex-coloured mesh
+scripts/core/sfx.gd           procedural sound effects (crash, guns, door, siren...)
+scripts/core/shop_manager.gd  supermarkets and gun shops
+scripts/world/home_manager.gd 139 Cruikshank St exterior + interior
 scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
 scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
 scripts/world/chunk_manager.gd streaming + collider lifecycle
@@ -214,7 +265,7 @@ scripts/vehicle/car_audio.gd  procedural engine and tyre audio
 scripts/vehicle/traffic_manager.gd ambient traffic on the OSM street graph
 scripts/player/player.gd      on-foot movement, camera, weapons, pickups
 scripts/player/player_mesh.gd procedural on-foot character
-scripts/player/weapon_def.gd  pistol and SMG data
+scripts/player/weapon_def.gd  unarmed, melee, pistol, SMG, shotgun, rifle data
 scripts/people/pedestrian_manager.gd  civilians and cops on foot
 scripts/people/ped_mesh.gd    procedural pedestrian / officer
 scripts/people/police_manager.gd  wanted 1-5 response, police cars, busting
@@ -224,7 +275,7 @@ scripts/ui/map_screen.gd      full-screen map and waypoints
 scripts/ui/player_status.gd   LIAM health / state card
 scripts/ui/wanted_stars.gd    wanted stars 1-5
 scripts/ui/                   HUD, speedometer, minimap, crosshair, touch maps,
-                              weapon wheel, phone, pause menu with help page
+                              weapon wheel, phone, pause menu, shop UI, death overlay
 shaders/                      sky, asphalt, building, ground, water, post
 world/port_melbourne.json     baked map (3 MB)   world/water_distance.png
 tools/convert_osm.py          OSM -> game world converter
@@ -245,8 +296,12 @@ projection origin (`LAT0` / `LON0`) in `tools/convert_osm.py`.
 ## Performance notes
 
 Tuning lives at the top of `scripts/world/chunk_manager.gd`:
-`BUILD_RADIUS`, `UNLOAD_RADIUS`, `COLLIDER_RADIUS` and
-`MAX_BUILDS_PER_FRAME`. On an iPad, lowering `BUILD_RADIUS` to ~900 m and the
-shadow split distance in `scripts/core/game.gd` keeps the frame rate up. The
-renderer is the Mobile one; MSAA 2x is on, glow and depth fog are enabled and
-volumetric effects are not used.
+`BUILD_RADIUS` (1280 m), `UNLOAD_RADIUS` (1700 m), `COLLIDER_RADIUS` (540 m)
+and `MAX_BUILDS_PER_FRAME` (1). The renderer is the Mobile one with MSAA off,
+glow and depth fog on, and no volumetric effects. For speed: traffic cars,
+police cars, boats, Liam's house and shops are each merged into one
+vertex-coloured mesh per object (`MeshKit`); pedestrians use 5 merged parts
+with limb shadows off; the minimap only redraws when Liam moves or turns; and
+the status card, stars and speedo redraw at 10-40 Hz instead of every frame.
+If an iPad still struggles, lower `BUILD_RADIUS` to ~900 m and the shadow
+split distance in `scripts/core/game.gd`.

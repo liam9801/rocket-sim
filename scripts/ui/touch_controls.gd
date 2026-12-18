@@ -212,6 +212,9 @@ func _build_walk() -> void:
 			player.request_combat(), 12)
 	_add_tap(root, "USE\nY", 1.0, 1.0, -104.0, -190.0, -28.0, -136.0, func() -> void:
 		interact_requested.emit(), 12)
+	_add_tap(root, "ZOMBIK\nG", 1.0, 1.0, -344.0, -130.0, -248.0, -38.0, func() -> void:
+		if player != null:
+			player.drink_zombik(), 12)
 	# aim and fire
 	_add_hold(root, "AIM\nLT", 1.0, 1.0, -238.0, -130.0, -134.0, -38.0, func(pressed: bool) -> void:
 		if player != null:

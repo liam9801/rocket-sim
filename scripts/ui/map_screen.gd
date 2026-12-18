@@ -16,6 +16,8 @@ var player: Player
 var car: Car
 var police: PoliceManager
 var robberies: RobberyManager
+var home: HomeManager
+var shops: ShopManager
 
 var _center: Vector2 = Vector2.ZERO
 var _radius: float = DEFAULT_RADIUS
@@ -77,7 +79,7 @@ func _make_button(text: String, top: float, callback: Callable) -> Button:
 
 
 func _build_buttons() -> void:
-	_make_button("CLOSE  (View)", 96.0, func() -> void: close_requested.emit())
+	_make_button("CLOSE  (View / B)", 96.0, func() -> void: close_requested.emit())
 	_make_button("ZOOM  +", 148.0, func() -> void: _zoom(0.75))
 	_make_button("ZOOM  -", 200.0, func() -> void: _zoom(1.33))
 	_make_button("CLEAR WAYPOINT", 252.0, func() -> void: clear_waypoint())
@@ -262,7 +264,7 @@ func _clamp_center(c: Vector2) -> Vector2:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event.is_action_pressed("open_map") or event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause_game"):
+	if event.is_action_pressed("open_map") or event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause_game") or event.is_action_pressed("map_close"):
 		get_viewport().set_input_as_handled()
 		close_requested.emit()
 
@@ -376,6 +378,33 @@ func _draw() -> void:
 			var nw: float = font.get_string_size(name_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 			draw_string(font, sp + Vector2(-nw * 0.5, 27.0), name_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.92, 0.82, 0.9))
 
+	# home and shop markers
+	if home != null:
+		var hs: Vector2 = _to_screen(home.house_center())
+		if hs.x > 12.0 and hs.x < size.x - 170.0 and hs.y > 96.0 and hs.y < size.y - 46.0:
+			draw_circle(hs, 15.0, Color(0.03, 0.04, 0.05, 0.92))
+			draw_circle(hs, 12.5, Color(0.98, 0.82, 0.38))
+			var hw: float = font.get_string_size("H", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+			draw_string(font, hs + Vector2(-hw * 0.5, 5.0), "H", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.14, 0.09, 0.03))
+			var ht: String = "HOME · 139 Cruikshank St"
+			var htw: float = font.get_string_size(ht, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			draw_string(font, hs + Vector2(-htw * 0.5, 29.0), ht, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.92, 0.7, 0.95))
+	if shops != null:
+		for spot: Dictionary in shops.spots():
+			var sw: Vector2 = _to_screen(spot["pos"] as Vector2)
+			if sw.x < 12.0 or sw.x > size.x - 170.0 or sw.y < 96.0 or sw.y > size.y - 46.0:
+				continue
+			var is_super: bool = String(spot["kind"]) == "supermarket"
+			var scol: Color = Color(0.30, 0.82, 0.46) if is_super else Color(0.98, 0.58, 0.20)
+			draw_circle(sw, 13.0, Color(0.03, 0.04, 0.05, 0.9))
+			draw_circle(sw, 10.5, scol)
+			var glyph: String = "Z" if is_super else "G"
+			var gw: float = font.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+			draw_string(font, sw + Vector2(-gw * 0.5, 4.6), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.05, 0.07, 0.05))
+			var label_txt: String = String(spot["name"])
+			var lw: float = font.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			draw_string(font, sw + Vector2(-lw * 0.5, 27.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.93, 0.95, 0.9, 0.92))
+
 	# police cars (flashing red / blue dots)
 	if police != null and police.active_count() > 0:
 		var flash: bool = int(Time.get_ticks_msec() / 220) % 2 == 0
@@ -427,7 +456,7 @@ func _draw() -> void:
 	# header
 	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.93), Color(1.0, 1.0, 1.0, 0.12), 1, 14), Rect2(24.0, 16.0, size.x - 48.0, 62.0))
 	draw_string(font, Vector2(44.0, 46.0), "LIAM'S MAP  ·  " + WorldData.world_name.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.98, 0.82, 0.4))
-	draw_string(font, Vector2(46.0, 67.0), "ZONE: " + _dist_text(_radius) + " ACROSS   ·   $ = ROBBERY   ·   RED / BLUE = POLICE", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 0.83, 0.92, 0.85))
+	draw_string(font, Vector2(46.0, 67.0), "ZONE: " + _dist_text(_radius) + " ACROSS   ·   $ ROBBERY   ·   H HOME   ·   Z SUPERMARKET   ·   G GUN SHOP   ·   RED / BLUE POLICE", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 0.83, 0.92, 0.85))
 	if _has_waypoint:
 		var street: String = waypoint_street()
 		var dist: String = _dist_text(pworld.distance_to(_waypoint))
@@ -437,7 +466,7 @@ func _draw() -> void:
 
 	# footer hint
 	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.9), Color(1.0, 1.0, 1.0, 0.1), 1, 12), Rect2(24.0, size.y - 46.0, size.x - 48.0, 32.0))
-	var hint: String = "Click / tap map or A on cursor: set waypoint   ·   Drag: pan   ·   Wheel or LB / RB: zoom   ·   X: clear waypoint   ·   Y: centre on Liam   ·   View / B: close"
+	var hint: String = "Click / tap or A: waypoint   ·   Drag: pan   ·   Wheel / LB / RB: zoom   ·   X: clear   ·   Y: centre on Liam   ·   B / View: close"
 	draw_string(font, Vector2(24.0, size.y - 25.0), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 48.0, 12, Color(0.82, 0.87, 0.94, 0.9))
 
 

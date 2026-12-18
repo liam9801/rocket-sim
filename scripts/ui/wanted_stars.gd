@@ -5,6 +5,7 @@ extends Control
 
 var stars: int = 0
 var _t: float = 0.0
+var _redraw_acc: float = 0.0
 
 
 func _ready() -> void:
@@ -14,7 +15,10 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	queue_redraw()
+	_redraw_acc += delta
+	if _redraw_acc >= 0.09:
+		_redraw_acc = 0.0
+		queue_redraw()
 
 
 func _draw() -> void:

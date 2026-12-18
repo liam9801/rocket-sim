@@ -1,32 +1,41 @@
 class_name PoliceManager
 extends Node3D
-## Police response for wanted levels 1-5. Cars spawn on the streets nearest to
-## Liam and drive down that road toward him, then close in directly, pull up
-## beside him and let officers dismount when he is on foot. Holding still next
-## to a police car gets Liam busted.
+## Police response for wanted levels 1-5.
+##
+## Dispatch is delayed so police do not appear the instant a crime happens.
+## Cars spawn far away on the nearest street and drive along it toward Liam.
+## They only chase directly when they can actually see him (line of sight or
+## very close); when they lose sight they drive to the last place they saw him
+## and search there, which lets Liam shake them off.
 
 signal busted
 
 const MAX_CARS: int = 5
-const CAR_BASE_SPEED: float = 15.0
-const SPAWN_INTERVAL: float = 1.2
-const DIRECT_RANGE: float = 60.0
-const STOP_DISTANCE: float = 5.6
+const CAR_BASE_SPEED: float = 12.5
+const SPAWN_INTERVAL: float = 1.6
+const DIRECT_RANGE: float = 48.0
+const SIGHT_RANGE: float = 88.0
+const SIGHT_CLOSE: float = 13.0
+const STOP_DISTANCE: float = 5.8
 const BUST_DISTANCE: float = 6.5
 const BUST_TIME: float = 2.6
-const COP_RANGE: float = 28.0
+const COP_RANGE: float = 34.0
 
 var car: Car
 var player: Player
 var people: PedestrianManager
 var wanted: int = 0
 var in_vehicle: bool = true
+## When Liam is inside his house, Game points dispatch at the house front.
+var use_fallback: bool = false
+var fallback_target: Vector2 = Vector2.ZERO
 
 var _cars: Array[Dictionary] = []
 var _spawn_cd: float = 0.0
 var _cop_cd: float = 0.0
 var _bust_timer: float = 0.0
 var _flash_time: float = 0.0
+var _dispatch_delay: float = 0.0
 
 
 func _ready() -> void:
@@ -40,6 +49,18 @@ func set_wanted(stars: int) -> void:
 	wanted = clamped
 
 
+func set_dispatch_delay(seconds: float) -> void:
+	_dispatch_delay = maxf(_dispatch_delay, seconds)
+
+
+func add_dispatch_delay(seconds: float) -> void:
+	_dispatch_delay = maxf(_dispatch_delay, seconds)
+
+
+func dispatch_delay_left() -> float:
+	return maxf(0.0, _dispatch_delay)
+
+
 func clear_all() -> void:
 	for entry: Dictionary in _cars:
 		var node: Node3D = entry["node"] as Node3D
@@ -48,6 +69,7 @@ func clear_all() -> void:
 	_cars.clear()
 	_bust_timer = 0.0
 	_cop_cd = 0.0
+	_dispatch_delay = 0.0
 	if people != null:
 		people.clear_cops()
 
@@ -55,6 +77,8 @@ func clear_all() -> void:
 func _target_pos() -> Vector2:
 	if car == null:
 		return Vector2.ZERO
+	if use_fallback:
+		return fallback_target
 	if not in_vehicle and player != null and player.active_on_foot:
 		return Vector2(player.global_position.x, player.global_position.z)
 	return Vector2(car.global_position.x, car.global_position.z)
@@ -70,17 +94,28 @@ func _physics_process(delta: float) -> void:
 		if not _cars.is_empty():
 			clear_all()
 		return
-	if _cars.size() < wanted and _spawn_cd <= 0.0:
+	if _dispatch_delay > 0.0:
+		_dispatch_delay = maxf(0.0, _dispatch_delay - delta)
+	if _dispatch_delay <= 0.0 and _cars.size() < wanted and _spawn_cd <= 0.0:
 		if _spawn_car():
 			_spawn_cd = SPAWN_INTERVAL
 
 	var target_pos: Vector2 = _target_pos()
 	var nearest_dist: float = 99999.0
 	var nearest_node: Node3D = null
+	var seen_count: int = 0
 	for entry: Dictionary in _cars:
 		var node: Node3D = entry["node"] as Node3D
 		if not is_instance_valid(node):
 			continue
+		var sees: bool = _can_see(node, target_pos)
+		entry["sees"] = sees
+		if sees:
+			entry["last_seen"] = target_pos
+			entry["lost_time"] = 0.0
+			seen_count += 1
+		else:
+			entry["lost_time"] = float(entry["lost_time"]) + delta
 		_update_car(entry, delta, target_pos)
 		_update_lights(entry)
 		var d: float = Vector2(node.global_position.x, node.global_position.z).distance_to(target_pos)
@@ -88,18 +123,19 @@ func _physics_process(delta: float) -> void:
 			nearest_dist = d
 			nearest_node = node
 
-	# officers on foot when Liam is on foot and a police car is close
+	# officers on foot when Liam is on foot and a police car is close / sees him
 	if player.active_on_foot and not in_vehicle and nearest_node != null and people != null:
-		if _cop_cd <= 0.0 and nearest_dist < COP_RANGE and people.cop_count() < mini(2 + wanted, 6):
+		var can_dismount: bool = seen_count > 0 or nearest_dist < 26.0
+		if can_dismount and _cop_cd <= 0.0 and nearest_dist < COP_RANGE and people.cop_count() < mini(2 + wanted, 6):
 			var side: Vector3 = nearest_node.global_transform.basis.x
 			var spawn_pos: Vector3 = nearest_node.global_position + side * 1.5 - nearest_node.global_transform.basis.z * 0.6
 			spawn_pos.y = WorldData.driving_surface_height(Vector2(spawn_pos.x, spawn_pos.z))
 			if people.spawn_cop(spawn_pos, wanted):
-				_cop_cd = 1.7
+				_cop_cd = 2.4
 
 	# busted: stationary in a car while police are right beside Liam
 	if in_vehicle and wanted > 0:
-		if car.speed_kmh < 3.0 and nearest_dist < BUST_DISTANCE:
+		if car.speed_kmh < 3.0 and nearest_dist < BUST_DISTANCE and (seen_count > 0 or nearest_dist < 12.0):
 			_bust_timer += delta
 			if _bust_timer >= BUST_TIME:
 				_bust_timer = 0.0
@@ -108,54 +144,77 @@ func _physics_process(delta: float) -> void:
 			_bust_timer = maxf(0.0, _bust_timer - delta * 2.0)
 
 
+func _can_see(node: Node3D, target_pos: Vector2) -> bool:
+	var cop_pos: Vector2 = Vector2(node.global_position.x, node.global_position.z)
+	var flat_dist: float = cop_pos.distance_to(target_pos)
+	if flat_dist > SIGHT_RANGE:
+		return false
+	if flat_dist < SIGHT_CLOSE:
+		return true
+	var from: Vector3 = Vector3(node.global_position.x, node.global_position.y + 1.6, node.global_position.z)
+	var to: Vector3 = Vector3(target_pos.x, WorldData.driving_surface_height(target_pos) + 1.45, target_pos.y)
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to, 1)
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	if in_vehicle and car != null:
+		var exclude: Array[RID] = [car.get_rid()]
+		query.exclude = exclude
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return true
+	var hit_pos: Vector3 = hit["position"] as Vector3
+	var hit_dist: float = Vector2(hit_pos.x, hit_pos.z).distance_to(cop_pos)
+	return hit_dist >= flat_dist - 1.8
+
+
 func _spawn_car() -> bool:
 	var origin: Vector2 = _target_pos()
-	var candidates: Array[int] = WorldData.roads_in_radius(origin, 95.0, 160)
+	var candidates: Array[int] = WorldData.roads_in_radius(origin, 340.0, 1400)
 	if candidates.is_empty():
 		return false
-	# nearest drivable roads to Liam, with the offset along each closest to him
 	var shortlist: Array[Dictionary] = []
 	for idx: int in candidates:
 		var road: RoadData = WorldData.roads[idx]
-		if not road.is_drivable() or road.is_bridge or road.road_class > 6 or road.length < 28.0:
+		if not road.is_drivable() or road.is_bridge or road.road_class > 6 or road.length < 24.0:
 			continue
 		var hit: Dictionary = road.closest_point(origin)
-		var d: float = float(hit["distance"])
-		if d > 55.0:
+		var off0: float = clampf(float(hit["offset"]), 4.0, road.length - 4.0)
+		var p0: Vector2 = road.point_at_offset(off0)
+		var pd: float = p0.distance_to(origin)
+		# Arrive from 140-280 m away, never right next to the player.
+		if pd < 105.0 or pd > 340.0 or WorldData.is_water(p0):
 			continue
-		shortlist.append({
-			"idx": idx, "road": road, "dist": d,
-			"offset": clampf(float(hit["offset"]), 6.0, road.length - 6.0),
-		})
+		var want: float = randf_range(140.0, 270.0)
+		shortlist.append({"idx": idx, "road": road, "score": absf(pd - want), "offset": off0})
 	if shortlist.is_empty():
 		return false
-	shortlist.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) < float(b["dist"]))
-	var max_roads: int = mini(shortlist.size(), 4)
-	for _attempt in range(48):
-		var info: Dictionary = shortlist[randi() % max_roads]
+	shortlist.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
+	var top: int = mini(shortlist.size(), 8)
+	for _attempt in range(40):
+		var info: Dictionary = shortlist[randi() % top]
 		var road: RoadData = info["road"] as RoadData
-		var target_off: float = float(info["offset"])
-		var side: float = 1.0 if randf() < 0.5 else -1.0
-		var want: float = randf_range(70.0, 140.0)
-		var spawn_off: float = target_off - side * want
-		if spawn_off < 4.0 or spawn_off > road.length - 4.0:
-			spawn_off = target_off + side * want
-		if spawn_off < 4.0 or spawn_off > road.length - 4.0:
-			# short road: spawn at whichever end has more room
-			var lo_room: float = target_off - 4.0
-			var hi_room: float = road.length - 4.0 - target_off
-			if maxf(lo_room, hi_room) < 30.0:
-				continue
-			spawn_off = 4.0 if lo_room >= hi_room else road.length - 4.0
+		var off0: float = float(info["offset"])
+		# Give the car a run-up along the road toward the side nearest Liam.
+		var run_up: float = randf_range(15.0, 55.0)
+		var lo_off: float = maxf(4.0, off0 - run_up)
+		var hi_off: float = minf(road.length - 4.0, off0 + run_up)
+		var p_lo: Vector2 = road.point_at_offset(lo_off)
+		var p_hi: Vector2 = road.point_at_offset(hi_off)
+		var spawn_off: float = lo_off
+		var dir: float = 1.0
+		if p_hi.distance_to(origin) > p_lo.distance_to(origin):
+			spawn_off = hi_off
+			dir = -1.0
 		var point: Vector2 = road.point_at_offset(spawn_off)
 		if WorldData.is_water(point):
 			continue
-		if point.distance_to(origin) < 35.0:
+		var spawn_dist: float = point.distance_to(origin)
+		if spawn_dist < 100.0:
 			continue
 		var occupied: bool = false
 		for entry: Dictionary in _cars:
 			var other: Node3D = entry["node"] as Node3D
-			if is_instance_valid(other) and Vector2(other.global_position.x, other.global_position.z).distance_to(point) < 14.0:
+			if is_instance_valid(other) and Vector2(other.global_position.x, other.global_position.z).distance_to(point) < 16.0:
 				occupied = true
 				break
 		if occupied:
@@ -165,9 +224,10 @@ func _spawn_car() -> bool:
 		add_child(node)
 		var entry: Dictionary = {
 			"node": node, "road": road, "index": int(info["idx"]), "offset": spawn_off,
-			"dir": 1.0 if target_off > spawn_off else -1.0,
-			"speed": CAR_BASE_SPEED + float(wanted) * 1.3,
+			"dir": dir,
+			"speed": CAR_BASE_SPEED + float(wanted) * 1.05,
 			"yaw": 0.0, "mode": "road",
+			"last_seen": origin, "lost_time": 0.0, "sees": false, "search_timer": 0.0,
 			"red": built["red"], "blue": built["blue"],
 			"phase": randf() * 0.2,
 		}
@@ -194,10 +254,16 @@ func _place_road(entry: Dictionary, snap: bool = false) -> void:
 	node.rotation.y = float(entry["yaw"])
 
 
-func _drive_road(entry: Dictionary, delta: float) -> void:
+func _drive_road(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 	# keep driving along this road toward Liam; turn around at the road ends
 	var road: RoadData = entry["road"] as RoadData
 	var direction: float = float(entry["dir"])
+	var hit: Dictionary = road.closest_point(target_pos)
+	var desired_dir: float = 1.0 if float(hit["offset"]) >= float(entry["offset"]) else -1.0
+	if absf(float(hit["offset"]) - float(entry["offset"])) > 8.0 and direction != desired_dir:
+		# turn around toward the player's side of the road
+		entry["dir"] = desired_dir
+		direction = desired_dir
 	var offset: float = float(entry["offset"]) + direction * float(entry["speed"]) * delta
 	if offset > road.length - 1.0 or offset < 1.0:
 		direction = -direction
@@ -207,40 +273,79 @@ func _drive_road(entry: Dictionary, delta: float) -> void:
 	_place_road(entry)
 
 
+func _attach_road(entry: Dictionary, anchor: Vector2) -> void:
+	var pos: Vector2 = Vector2((entry["node"] as Node3D).global_position.x, (entry["node"] as Node3D).global_position.z)
+	var hit: Dictionary = WorldData.nearest_road(pos, 60.0)
+	if hit.is_empty():
+		hit = WorldData.nearest_road(anchor, 120.0)
+	if hit.is_empty():
+		return
+	var road: RoadData = hit["road"] as RoadData
+	if not road.is_drivable() or road.is_bridge or road.road_class > 6:
+		return
+	var idx: int = WorldData.roads.find(road)
+	if idx < 0:
+		return
+	var off: float = clampf(float(hit["offset"]), 2.0, road.length - 2.0)
+	var t_hit: Dictionary = road.closest_point(anchor)
+	entry["road"] = road
+	entry["index"] = idx
+	entry["offset"] = off
+	entry["dir"] = 1.0 if float(t_hit["offset"]) >= off else -1.0
+	entry["mode"] = "road"
+	_place_road(entry, true)
+
+
 func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 	var node: Node3D = entry["node"] as Node3D
 	if not is_instance_valid(node):
 		return
 	var pos2: Vector2 = Vector2(node.global_position.x, node.global_position.z)
 	var dist: float = pos2.distance_to(target_pos)
+	var sees: bool = bool(entry["sees"])
+	var lost_time: float = float(entry["lost_time"])
+	var last_seen: Vector2 = entry["last_seen"] as Vector2
 	var mode: String = String(entry["mode"])
-	if mode == "road":
-		if dist < DIRECT_RANGE:
+
+	if mode == "search":
+		# stop at the last known spot and scan around
+		entry["search_timer"] = float(entry["search_timer"]) - delta
+		if sees:
 			entry["mode"] = "direct"
-		else:
-			_drive_road(entry, delta)
 			return
-	# direct pursuit
-	if dist > 85.0:
-		# Liam has pulled far ahead: find the nearest street and drive down it
-		var hit: Dictionary = WorldData.nearest_road(pos2, 45.0)
-		if not hit.is_empty():
-			var road: RoadData = hit["road"] as RoadData
-			var idx: int = WorldData.roads.find(road)
-			if idx >= 0 and road.is_drivable() and not road.is_bridge and road.road_class <= 6:
-				var off: float = float(hit["offset"])
-				var t_hit: Dictionary = road.closest_point(target_pos)
-				entry["road"] = road
-				entry["index"] = idx
-				entry["offset"] = off
-				entry["dir"] = 1.0 if float(t_hit["offset"]) >= off else -1.0
-				entry["mode"] = "road"
-				_place_road(entry, true)
-				return
-	if dist > STOP_DISTANCE:
-		var to_target: Vector2 = target_pos - pos2
-		var dir2: Vector2 = to_target / maxf(dist, 0.001)
-		var next: Vector2 = pos2 + dir2 * float(entry["speed"]) * 0.72 * delta
+		entry["yaw"] = float(entry["yaw"]) + 0.85 * delta
+		node.rotation.y = float(entry["yaw"])
+		if float(entry["search_timer"]) <= 0.0:
+			_attach_road(entry, last_seen)
+		return
+
+	if mode == "road":
+		if dist < DIRECT_RANGE and (sees or lost_time < 1.2):
+			entry["mode"] = "direct"
+		elif not sees and dist < 14.0:
+			entry["mode"] = "search"
+			entry["search_timer"] = 5.0
+		else:
+			_drive_road(entry, delta, target_pos if sees else last_seen)
+			return
+
+	# direct pursuit only while Liam is in sight; otherwise head to last seen
+	var goal: Vector2 = target_pos if sees else last_seen
+	var to_goal: Vector2 = goal - pos2
+	var goal_dist: float = to_goal.length()
+	if not sees and goal_dist < 7.5:
+		entry["mode"] = "search"
+		entry["search_timer"] = 5.5
+		return
+	if not sees and lost_time > 5.0:
+		_attach_road(entry, last_seen)
+		return
+	if dist > 96.0:
+		_attach_road(entry, last_seen)
+		return
+	if goal_dist > STOP_DISTANCE:
+		var dir2: Vector2 = to_goal / maxf(goal_dist, 0.001)
+		var next: Vector2 = pos2 + dir2 * float(entry["speed"]) * 0.82 * delta
 		if WorldData.is_water(next):
 			return
 		var target_yaw: float = atan2(-dir2.x, -dir2.y)
@@ -248,8 +353,7 @@ func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 		node.global_position = Vector3(next.x, WorldData.driving_surface_height(next), next.y)
 		node.rotation.y = float(entry["yaw"])
 	else:
-		# pull up facing Liam
-		var face: Vector2 = target_pos - pos2
+		var face: Vector2 = goal - pos2
 		if face.length_squared() > 0.05:
 			var target_yaw2: float = atan2(-face.x, -face.y)
 			entry["yaw"] = lerp_angle(float(entry["yaw"]), target_yaw2, clampf(3.0 * delta, 0.0, 1.0))
@@ -268,86 +372,47 @@ func _update_lights(entry: Dictionary) -> void:
 	blue.emission_energy_multiplier = 7.5 if blue_on else 0.25
 
 
-func _mat(color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = roughness
-	mat.metallic = metallic
-	return mat
-
-
-func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mesh: BoxMesh = BoxMesh.new()
-	mesh.size = size
-	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.position = pos
-	instance.material_override = mat
-	parent.add_child(instance)
-	return instance
-
-
-func _add_wheel(parent: Node3D, pos: Vector3, radius: float, width: float, mat: Material) -> void:
-	var mesh: CylinderMesh = CylinderMesh.new()
-	mesh.top_radius = radius
-	mesh.bottom_radius = radius
-	mesh.height = width
-	mesh.radial_segments = 14
-	mesh.rings = 2
-	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.position = pos
-	instance.rotation.z = PI * 0.5
-	instance.material_override = mat
-	parent.add_child(instance)
-
-
 func _build_police_car() -> Dictionary:
 	var root: Node3D = Node3D.new()
 	root.name = "PoliceCar"
-	var white: StandardMaterial3D = _mat(Color(0.93, 0.94, 0.96), 0.34, 0.15)
-	var blue: StandardMaterial3D = _mat(Color(0.07, 0.19, 0.62), 0.4, 0.2)
-	var glass: StandardMaterial3D = StandardMaterial3D.new()
-	glass.albedo_color = Color(0.08, 0.13, 0.18, 0.86)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.roughness = 0.12
-	glass.metallic = 0.25
-	var dark: StandardMaterial3D = _mat(Color(0.035, 0.035, 0.04), 0.7)
-	var head_mat: StandardMaterial3D = _mat(Color(1.0, 0.97, 0.85), 0.2)
-	head_mat.emission_enabled = true
-	head_mat.emission = Color(1.0, 0.95, 0.8)
-	head_mat.emission_energy_multiplier = 2.2
-	var tail_mat: StandardMaterial3D = _mat(Color(0.75, 0.05, 0.05), 0.3)
-	tail_mat.emission_enabled = true
-	tail_mat.emission = Color(1.0, 0.08, 0.05)
-	tail_mat.emission_energy_multiplier = 1.4
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.93, 0.94, 0.96)
+	var blue: Color = Color(0.07, 0.19, 0.62)
+	var glass: Color = Color(0.08, 0.13, 0.18)
+	var dark: Color = Color(0.035, 0.035, 0.04)
+	var head: Color = Color(1.0, 0.97, 0.85)
+	var tail: Color = Color(0.75, 0.05, 0.05)
 
 	# body, bonnet and boot
-	_add_box(root, Vector3(1.84, 0.58, 4.36), Vector3(0.0, 0.70, 0.0), white)
-	_add_box(root, Vector3(1.80, 0.16, 3.9), Vector3(0.0, 1.00, 0.0), white)
-	# blue side stripes
-	_add_box(root, Vector3(0.03, 0.24, 3.2), Vector3(-0.93, 0.70, 0.0), blue)
-	_add_box(root, Vector3(0.03, 0.24, 3.2), Vector3(0.93, 0.70, 0.0), blue)
+	kit.box(Vector3(1.84, 0.58, 4.36), Vector3(0.0, 0.70, 0.0), white)
+	kit.box(Vector3(1.80, 0.16, 3.9), Vector3(0.0, 1.00, 0.0), white)
+	# blue side stripes and boot stripe
+	kit.box(Vector3(0.035, 0.24, 3.2), Vector3(-0.93, 0.70, 0.0), blue)
+	kit.box(Vector3(0.035, 0.24, 3.2), Vector3(0.93, 0.70, 0.0), blue)
+	kit.box(Vector3(1.2, 0.20, 0.04), Vector3(0.0, 0.76, 2.19), blue)
 	# cabin and glass
-	_add_box(root, Vector3(1.56, 0.56, 2.05), Vector3(0.0, 1.34, 0.08), white)
-	_add_box(root, Vector3(1.60, 0.40, 1.35), Vector3(0.0, 1.38, 0.08), glass)
-	_add_box(root, Vector3(1.42, 0.40, 0.06), Vector3(0.0, 1.38, -0.96), glass)
-	_add_box(root, Vector3(1.42, 0.40, 0.06), Vector3(0.0, 1.38, 1.12), glass)
+	kit.box(Vector3(1.56, 0.56, 2.05), Vector3(0.0, 1.34, 0.08), white)
+	kit.box(Vector3(1.60, 0.40, 1.35), Vector3(0.0, 1.38, 0.08), glass)
+	kit.box(Vector3(1.42, 0.40, 0.06), Vector3(0.0, 1.38, -0.96), glass)
+	kit.box(Vector3(1.42, 0.40, 0.06), Vector3(0.0, 1.38, 1.12), glass)
 	# bumpers and bull bar
-	_add_box(root, Vector3(1.88, 0.24, 0.22), Vector3(0.0, 0.46, -2.24), dark)
-	_add_box(root, Vector3(1.88, 0.24, 0.22), Vector3(0.0, 0.46, 2.24), dark)
-	_add_box(root, Vector3(1.10, 0.42, 0.08), Vector3(0.0, 0.62, -2.38), dark)
+	kit.box(Vector3(1.88, 0.24, 0.22), Vector3(0.0, 0.46, -2.24), dark)
+	kit.box(Vector3(1.88, 0.24, 0.22), Vector3(0.0, 0.46, 2.24), dark)
+	kit.box(Vector3(1.10, 0.42, 0.08), Vector3(0.0, 0.62, -2.38), dark)
 	# lights
-	_add_box(root, Vector3(0.42, 0.14, 0.05), Vector3(-0.62, 0.78, -2.19), head_mat)
-	_add_box(root, Vector3(0.42, 0.14, 0.05), Vector3(0.62, 0.78, -2.19), head_mat)
-	_add_box(root, Vector3(0.42, 0.13, 0.05), Vector3(-0.62, 0.80, 2.19), tail_mat)
-	_add_box(root, Vector3(0.42, 0.13, 0.05), Vector3(0.62, 0.80, 2.19), tail_mat)
+	kit.box(Vector3(0.42, 0.14, 0.05), Vector3(-0.62, 0.78, -2.19), head)
+	kit.box(Vector3(0.42, 0.14, 0.05), Vector3(0.62, 0.78, -2.19), head)
+	kit.box(Vector3(0.42, 0.13, 0.05), Vector3(-0.62, 0.80, 2.19), tail)
+	kit.box(Vector3(0.42, 0.13, 0.05), Vector3(0.62, 0.80, 2.19), tail)
 	# wheels
 	for wx: float in [-0.86, 0.86]:
 		for wz: float in [-1.38, 1.42]:
-			_add_wheel(root, Vector3(wx, 0.36, wz), 0.36, 0.24, dark)
-	# light bar
-	_add_box(root, Vector3(1.14, 0.06, 0.28), Vector3(0.0, 1.64, 0.05), dark)
+			kit.cylinder(0.36, 0.24, Vector3(wx, 0.36, wz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+	# light bar base
+	kit.box(Vector3(1.14, 0.06, 0.28), Vector3(0.0, 1.64, 0.05), dark)
+	kit.commit(root, 0.48, 0.10, true, "PoliceBodyMesh")
+
+	# Flashing red / blue lamps stay separate so their materials can pulse.
 	var red: StandardMaterial3D = StandardMaterial3D.new()
 	red.albedo_color = Color(0.75, 0.06, 0.06)
 	red.emission_enabled = true
@@ -358,13 +423,52 @@ func _build_police_car() -> Dictionary:
 	blue_light.emission_enabled = true
 	blue_light.emission = Color(0.1, 0.3, 1.0)
 	blue_light.emission_energy_multiplier = 0.25
-	_add_box(root, Vector3(0.48, 0.13, 0.25), Vector3(-0.29, 1.73, 0.05), red)
-	_add_box(root, Vector3(0.48, 0.13, 0.25), Vector3(0.29, 1.73, 0.05), blue_light)
+	for side: float in [-1.0, 1.0]:
+		var lamp: MeshInstance3D = MeshInstance3D.new()
+		var lamp_mesh: BoxMesh = BoxMesh.new()
+		lamp_mesh.size = Vector3(0.48, 0.13, 0.25)
+		lamp.mesh = lamp_mesh
+		lamp.position = Vector3(0.29 * side, 1.73, 0.05)
+		lamp.material_override = red if side < 0.0 else blue_light
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(lamp)
+
+	# siren audio (looping wail, 3D positional)
+	var siren: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+	siren.name = "Siren"
+	siren.stream = Sfx.stream("siren")
+	siren.volume_db = -5.0
+	siren.unit_size = 9.0
+	siren.max_distance = 170.0
+	siren.autoplay = true
+	root.add_child(siren)
+
+	# physical collider so Liam's car can hit police cars
+	var body: AnimatableBody3D = AnimatableBody3D.new()
+	body.name = "Collider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.sync_to_physics = false
+	var shape: BoxShape3D = BoxShape3D.new()
+	shape.size = Vector3(1.86, 1.5, 4.4)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	cs.shape = shape
+	cs.position = Vector3(0.0, 0.85, 0.0)
+	body.add_child(cs)
+	root.add_child(body)
 	return {"root": root, "red": red, "blue": blue_light}
 
 
 func active_count() -> int:
 	return _cars.size()
+
+
+func any_sees() -> bool:
+	for entry: Dictionary in _cars:
+		var node: Node3D = entry["node"] as Node3D
+		if is_instance_valid(node) and bool(entry["sees"]):
+			return true
+	return false
 
 
 func nearest_distance(pos: Vector3) -> float:

@@ -1,8 +1,11 @@
 class_name TrafficManager
 extends Node3D
 ## Ambient traffic: cars cruise the real street graph near the player, turning at
-## junctions. Each car has a visible driver (and often a passenger), and traffic
-## brakes and swerves to dodge Liam's car when he drives at it.
+## junctions. Each car is one merged mesh (one draw call) with a visible driver
+## (and often a passenger). Traffic brakes and swerves to dodge Liam's car, and
+## gets knocked spinning when he actually hits it.
+
+signal crashed(strength: float)
 
 const MAX_CARS: int = 14
 const CULL_DISTANCE: float = 900.0
@@ -103,6 +106,10 @@ func _spawn_car() -> void:
 		"lateral": 0.0,
 		"lateral_target": 0.0,
 		"evade_hold": 0.0,
+		"knock": Vector2.ZERO,
+		"spin": 0.0,
+		"stun": 0.0,
+		"hit_cd": 0.0,
 	}
 	_cars.append(entry)
 	_place(entry)
@@ -114,6 +121,63 @@ func _drive(entry: Dictionary, delta: float) -> void:
 	var direction: float = float(entry["dir"])
 	var speed: float = float(entry["speed"])
 	var lateral: float = float(entry["lateral"])
+	var body_node: AnimatableBody3D = entry["body"] as AnimatableBody3D
+	entry["hit_cd"] = maxf(0.0, float(entry["hit_cd"]) - delta)
+
+	# knock-back and spin after Liam's car hits this car
+	if float(entry["stun"]) > 0.0:
+		entry["stun"] = float(entry["stun"]) - delta
+		var knock: Vector2 = entry["knock"] as Vector2
+		var cur: Vector2 = Vector2(body_node.global_position.x, body_node.global_position.z)
+		var next_pos: Vector2 = cur + knock * delta
+		if WorldData.is_water(next_pos):
+			next_pos = cur
+		var yaw_k: float = float(entry["yaw"]) + float(entry["spin"]) * delta
+		entry["yaw"] = yaw_k
+		entry["knock"] = knock * exp(-2.3 * delta)
+		entry["spin"] = float(entry["spin"]) * exp(-2.0 * delta)
+		body_node.global_transform = Transform3D(
+			Basis(Vector3.UP, yaw_k),
+			Vector3(next_pos.x, WorldData.driving_surface_height(next_pos), next_pos.y)
+		)
+		if float(entry["stun"]) <= 0.0:
+			# settle back onto the nearest road lane
+			var hit: Dictionary = WorldData.nearest_road(next_pos, 45.0)
+			if not hit.is_empty():
+				var r: RoadData = hit["road"] as RoadData
+				var ri: int = WorldData.roads.find(r)
+				if ri >= 0 and r.is_drivable() and not r.is_bridge:
+					entry["road"] = r
+					entry["index"] = ri
+					entry["offset"] = clampf(float(hit["offset"]), 1.0, r.length - 1.0)
+					entry["lateral"] = 0.0
+					entry["lateral_target"] = 0.0
+					entry["evade_hold"] = 0.0
+					_place(entry)
+		return
+
+	# impact with Liam's car: realistic shove + yaw spin
+	if player_car != null and is_instance_valid(player_car) and player_car.driver_inside:
+		var tpos: Vector2 = Vector2(body_node.global_position.x, body_node.global_position.z)
+		var ppos: Vector2 = Vector2(player_car.global_position.x, player_car.global_position.z)
+		var pvel: Vector2 = Vector2(player_car.linear_velocity.x, player_car.linear_velocity.z)
+		var sep: Vector2 = tpos - ppos
+		var sep_d: float = sep.length()
+		var p_speed: float = pvel.length()
+		if sep_d < 2.7 and sep_d > 0.05 and float(entry["hit_cd"]) <= 0.0 and p_speed > 3.2:
+			var away: Vector2 = sep / sep_d
+			var closing: float = pvel.dot(-away)
+			if closing > 0.5 or p_speed > 6.0:
+				var side_factor: float = clampf(absf(pvel.normalized().cross(away)), 0.0, 1.0)
+				var spin_sign: float = 1.0 if pvel.normalized().cross(away) > 0.0 else -1.0
+				entry["knock"] = away * (2.6 + p_speed * 0.38) + pvel * 0.30
+				entry["spin"] = spin_sign * (0.35 + side_factor * 1.6) * clampf(p_speed / 12.0, 0.4, 1.8)
+				entry["stun"] = clampf(0.55 + p_speed * 0.055, 0.65, 2.1)
+				entry["hit_cd"] = 0.95
+				entry["lateral_target"] = 0.0
+				entry["evade_hold"] = 0.0
+				crashed.emit(clampf(p_speed, 2.0, 22.0))
+				return
 
 	# brake and swerve to dodge Liam's car when he is about to hit this car
 	var evade_active: bool = false
@@ -218,137 +282,44 @@ func _build_car(paint: Color) -> AnimatableBody3D:
 	collision.position = Vector3(0.0, 0.78, 0.0)
 	body.add_child(collision)
 
-	var paint_material: StandardMaterial3D = StandardMaterial3D.new()
-	paint_material.albedo_color = paint
-	paint_material.metallic = 0.45
-	paint_material.roughness = 0.35
-
-	var lower: MeshInstance3D = MeshInstance3D.new()
-	var lower_mesh: BoxMesh = BoxMesh.new()
-	lower_mesh.size = Vector3(1.78, 0.62, 4.2)
-	lower.mesh = lower_mesh
-	lower.position = Vector3(0.0, 0.72, 0.0)
-	lower.material_override = paint_material
-	body.add_child(lower)
-
-	var cabin: MeshInstance3D = MeshInstance3D.new()
-	var cabin_mesh: BoxMesh = BoxMesh.new()
-	cabin_mesh.size = Vector3(1.55, 0.55, 2.05)
-	cabin.mesh = cabin_mesh
-	cabin.position = Vector3(0.0, 1.28, 0.1)
-	var glass: StandardMaterial3D = StandardMaterial3D.new()
-	glass.albedo_color = Color(0.10, 0.14, 0.19, 0.62)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.metallic = 0.35
-	glass.roughness = 0.10
-	cabin.material_override = glass
-	body.add_child(cabin)
-
+	# One vertex-coloured mesh for the whole car, occupants and wheels.
+	var kit: MeshKit = MeshKit.new()
+	var glass: Color = Color(0.10, 0.14, 0.19)
+	var dark: Color = Color(0.05, 0.05, 0.055)
+	kit.box(Vector3(1.78, 0.62, 4.2), Vector3(0.0, 0.72, 0.0), paint)
+	kit.box(Vector3(1.55, 0.55, 2.05), Vector3(0.0, 1.28, 0.1), glass)
+	kit.box(Vector3(1.56, 0.07, 1.90), Vector3(0.0, 1.56, 0.1), paint)
+	# pillars
+	kit.box(Vector3(0.06, 0.55, 0.08), Vector3(-0.77, 1.28, -0.55), paint)
+	kit.box(Vector3(0.06, 0.55, 0.08), Vector3(0.77, 1.28, -0.55), paint)
+	kit.box(Vector3(0.06, 0.55, 0.08), Vector3(-0.77, 1.28, 0.75), paint)
+	kit.box(Vector3(0.06, 0.55, 0.08), Vector3(0.77, 1.28, 0.75), paint)
+	# bumpers
+	kit.box(Vector3(1.82, 0.16, 0.18), Vector3(0.0, 0.44, -2.12), dark)
+	kit.box(Vector3(1.82, 0.16, 0.18), Vector3(0.0, 0.44, 2.12), dark)
 	# driver (right-hand drive) and an occasional passenger
-	_add_occupant(body, 0.36, true)
+	_add_occupant_kit(kit, 0.36, true)
 	if randf() < 0.55:
-		_add_occupant(body, -0.36, false)
-
-	var wheel_material: StandardMaterial3D = StandardMaterial3D.new()
-	wheel_material.albedo_color = Color(0.05, 0.05, 0.055)
-	wheel_material.roughness = 0.9
+		_add_occupant_kit(kit, -0.36, false)
+	# wheels
 	for sx: float in [-0.82, 0.82]:
 		for sz: float in [-1.35, 1.35]:
-			var wheel: MeshInstance3D = MeshInstance3D.new()
-			var wheel_mesh: CylinderMesh = CylinderMesh.new()
-			wheel_mesh.top_radius = 0.33
-			wheel_mesh.bottom_radius = 0.33
-			wheel_mesh.height = 0.22
-			wheel_mesh.radial_segments = 10
-			wheel.mesh = wheel_mesh
-			wheel.rotation = Vector3(0.0, 0.0, PI * 0.5)
-			wheel.position = Vector3(sx, 0.33, sz)
-			wheel.material_override = wheel_material
-			body.add_child(wheel)
-
-	var light_material: StandardMaterial3D = StandardMaterial3D.new()
-	light_material.albedo_color = Color(0.9, 0.9, 0.95)
-	light_material.emission_enabled = true
-	light_material.emission = Color(0.95, 0.92, 0.8)
-	light_material.emission_energy_multiplier = 1.4
-	var tail_material: StandardMaterial3D = StandardMaterial3D.new()
-	tail_material.albedo_color = Color(0.4, 0.03, 0.03)
-	tail_material.emission_enabled = true
-	tail_material.emission = Color(0.9, 0.05, 0.03)
-	tail_material.emission_energy_multiplier = 1.2
+			kit.cylinder(0.33, 0.22, Vector3(sx, 0.33, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
+	# headlights and tail lights
 	for sx: float in [-0.62, 0.62]:
-		var head: MeshInstance3D = MeshInstance3D.new()
-		var head_mesh: BoxMesh = BoxMesh.new()
-		head_mesh.size = Vector3(0.34, 0.16, 0.06)
-		head.mesh = head_mesh
-		head.position = Vector3(sx, 0.85, -2.1)
-		head.material_override = light_material
-		body.add_child(head)
-		var tail: MeshInstance3D = MeshInstance3D.new()
-		var tail_mesh: BoxMesh = BoxMesh.new()
-		tail_mesh.size = Vector3(0.34, 0.14, 0.06)
-		tail.mesh = tail_mesh
-		tail.position = Vector3(sx, 0.88, 2.1)
-		tail.material_override = tail_material
-		body.add_child(tail)
-
+		kit.box(Vector3(0.34, 0.16, 0.06), Vector3(sx, 0.85, -2.1), Color(0.96, 0.94, 0.84))
+		kit.box(Vector3(0.34, 0.14, 0.06), Vector3(sx, 0.88, 2.1), Color(0.90, 0.10, 0.07))
+	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	return body
 
 
-func _add_occupant(body: AnimatableBody3D, x: float, is_driver: bool) -> void:
-	var shirt_mat: StandardMaterial3D = StandardMaterial3D.new()
-	shirt_mat.albedo_color = SHIRTS[randi() % SHIRTS.size()]
-	shirt_mat.roughness = 0.85
-	var skin_mat: StandardMaterial3D = StandardMaterial3D.new()
-	skin_mat.albedo_color = SKIN_TONES[randi() % SKIN_TONES.size()]
-	skin_mat.roughness = 0.75
-	var hair_mat: StandardMaterial3D = StandardMaterial3D.new()
-	hair_mat.albedo_color = Color(0.08, 0.07, 0.06) if randf() < 0.7 else Color(0.42, 0.30, 0.16)
-	hair_mat.roughness = 0.92
-	# torso
-	var torso: MeshInstance3D = MeshInstance3D.new()
-	var torso_mesh: BoxMesh = BoxMesh.new()
-	torso_mesh.size = Vector3(0.34, 0.36, 0.20)
-	torso.mesh = torso_mesh
-	torso.position = Vector3(x, 1.20, 0.15 if is_driver else 0.25)
-	torso.material_override = shirt_mat
-	body.add_child(torso)
-	# head
-	var head: MeshInstance3D = MeshInstance3D.new()
-	var head_mesh: SphereMesh = SphereMesh.new()
-	head_mesh.radius = 0.105
-	head_mesh.height = 0.21
-	head_mesh.radial_segments = 10
-	head_mesh.rings = 5
-	head.mesh = head_mesh
-	head.position = Vector3(x, 1.46, 0.15 if is_driver else 0.25)
-	head.material_override = skin_mat
-	body.add_child(head)
-	# hair cap
-	var hair: MeshInstance3D = MeshInstance3D.new()
-	var hair_mesh: BoxMesh = BoxMesh.new()
-	hair_mesh.size = Vector3(0.22, 0.08, 0.22)
-	hair.mesh = hair_mesh
-	hair.position = Vector3(x, 1.55, 0.15 if is_driver else 0.25)
-	hair.material_override = hair_mat
-	body.add_child(hair)
+func _add_occupant_kit(kit: MeshKit, x: float, is_driver: bool):
+	var shirt: Color = SHIRTS[randi() % SHIRTS.size()]
+	var skin: Color = SKIN_TONES[randi() % SKIN_TONES.size()]
+	var hair: Color = Color(0.08, 0.07, 0.06) if randf() < 0.7 else Color(0.42, 0.30, 0.16)
+	var z: float = 0.15 if is_driver else 0.25
+	kit.box(Vector3(0.34, 0.36, 0.20), Vector3(x, 1.20, z), shirt)
+	kit.sphere(0.105, Vector3(x, 1.46, z), skin, 8, 4)
+	kit.box(Vector3(0.22, 0.08, 0.22), Vector3(x, 1.55, z), hair)
 	if is_driver:
-		# steering wheel
-		var wheel: MeshInstance3D = MeshInstance3D.new()
-		var wheel_mesh: TorusMesh = TorusMesh.new()
-		wheel_mesh.inner_radius = 0.12
-		wheel_mesh.outer_radius = 0.17
-		wheel_mesh.rings = 12
-		wheel_mesh.ring_segments = 8
-		wheel.mesh = wheel_mesh
-		wheel.position = Vector3(x, 1.17, -0.22)
-		wheel.rotation = Vector3(0.35, 0.0, 0.0)
-		wheel.material_override = wheel_material_placeholder()
-		body.add_child(wheel)
-
-
-func wheel_material_placeholder() -> StandardMaterial3D:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.04, 0.04, 0.045)
-	mat.roughness = 0.8
-	return mat
+		kit.box(Vector3(0.28, 0.05, 0.05), Vector3(x, 1.18, -0.22), Color(0.04, 0.04, 0.045))

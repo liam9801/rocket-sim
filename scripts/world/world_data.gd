@@ -34,6 +34,9 @@ var chunks: Dictionary = {}
 ## Vector2i node key -> Array[int] of connected road indices (traffic graph).
 var road_links: Dictionary = {}
 
+## Building indices replaced by custom detailed models (e.g. 139 Cruikshank St).
+var excluded_buildings: Dictionary = {}
+
 var _grip_cache: Dictionary = {}
 var _water_cache: Dictionary = {}
 
@@ -162,6 +165,21 @@ func load_world() -> void:
 	print("WorldData: %d roads, %d buildings, %d water polygons, %d ms" % [
 		roads.size(), buildings.size(), water_polygons.size(), load_ms
 	])
+
+
+## Hide a baked OSM building whose centre is closest to `center`, so a custom
+## model can take its place without overlapping. Returns the building index.
+func exclude_building_near(center: Vector2, tolerance: float = 3.0) -> int:
+	var best: int = -1
+	var best_d: float = tolerance
+	for i in range(buildings.size()):
+		var d: float = buildings[i].center.distance_to(center)
+		if d < best_d:
+			best_d = d
+			best = i
+	if best >= 0:
+		excluded_buildings[best] = true
+	return best
 
 
 func _to_polygon(flat: Array) -> PackedVector2Array:

@@ -200,14 +200,16 @@ func _add_prism(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot:
 func _build_boat(kind: String, index: int) -> Dictionary:
 	var root: Node3D = Node3D.new()
 	root.name = "Boat_%s_%d" % [kind, index]
-	var white: StandardMaterial3D = _mat(Color(0.93, 0.94, 0.95), 0.42)
-	var navy: StandardMaterial3D = _mat(Color(0.07, 0.13, 0.27), 0.5)
-	var red: StandardMaterial3D = _mat(Color(0.62, 0.10, 0.08), 0.5)
-	var dark: StandardMaterial3D = _mat(Color(0.05, 0.06, 0.07), 0.62)
-	var deck: StandardMaterial3D = _mat(Color(0.72, 0.60, 0.42), 0.8)
-	var glass: StandardMaterial3D = _mat(Color(0.08, 0.15, 0.23), 0.15, 0.25)
-	var orange: StandardMaterial3D = _mat(Color(0.92, 0.42, 0.08), 0.5)
-	var sail: StandardMaterial3D = _mat(Color(0.96, 0.95, 0.90), 0.85)
+	# All parts of one boat are merged into a single vertex-coloured mesh.
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.93, 0.94, 0.95)
+	var navy: Color = Color(0.07, 0.13, 0.27)
+	var red: Color = Color(0.62, 0.10, 0.08)
+	var dark: Color = Color(0.05, 0.06, 0.07)
+	var deck: Color = Color(0.72, 0.60, 0.42)
+	var glass: Color = Color(0.08, 0.15, 0.23)
+	var orange: Color = Color(0.92, 0.42, 0.08)
+	var sail: Color = Color(0.96, 0.95, 0.90)
 	var half_len: float = 4.0
 	var beam: float = 2.2
 
@@ -215,83 +217,84 @@ func _build_boat(kind: String, index: int) -> Dictionary:
 		"speedboat":
 			half_len = 3.8
 			beam = 2.2
-			_add_box(root, Vector3(beam, 0.56, half_len * 2.0), Vector3(0.0, 0.36, 0.0), white)
-			_add_box(root, Vector3(beam * 0.98, 0.16, 0.6), Vector3(0.0, 0.5, -half_len + 0.2), navy)
-			_add_box(root, Vector3(beam * 0.84, 0.16, half_len * 1.05), Vector3(0.0, 0.70, 0.45), deck)
-			_add_box(root, Vector3(beam * 0.76, 0.44, 0.08), Vector3(0.0, 0.97, -0.55), glass)
-			_add_box(root, Vector3(beam * 0.80, 0.10, 0.95), Vector3(0.0, 0.82, 0.15), navy)
-			_add_box(root, Vector3(0.5, 0.72, 0.42), Vector3(0.0, 0.55, half_len + 0.14), dark)
+			kit.box(Vector3(beam, 0.56, half_len * 2.0), Vector3(0.0, 0.36, 0.0), white)
+			kit.box(Vector3(beam * 0.98, 0.16, 0.6), Vector3(0.0, 0.5, -half_len + 0.2), navy)
+			kit.box(Vector3(beam * 0.84, 0.16, half_len * 1.05), Vector3(0.0, 0.70, 0.45), deck)
+			kit.box(Vector3(beam * 0.76, 0.44, 0.08), Vector3(0.0, 0.97, -0.55), glass)
+			kit.box(Vector3(beam * 0.80, 0.10, 0.95), Vector3(0.0, 0.82, 0.15), navy)
+			kit.box(Vector3(0.5, 0.72, 0.42), Vector3(0.0, 0.55, half_len + 0.14), dark)
 		"yacht":
 			half_len = 6.5
 			beam = 3.8
-			_add_box(root, Vector3(beam, 1.15, half_len * 2.0), Vector3(0.0, 0.56, 0.0), white)
-			_add_box(root, Vector3(beam + 0.06, 0.2, half_len * 2.0), Vector3(0.0, 0.58, 0.0), navy)
-			_add_box(root, Vector3(beam * 0.80, 1.0, 5.0), Vector3(0.0, 1.62, -0.4), white)
-			_add_box(root, Vector3(beam * 0.82, 0.36, 3.6), Vector3(0.0, 1.78, -0.4), glass)
-			_add_box(root, Vector3(beam * 0.62, 0.62, 2.2), Vector3(0.0, 2.42, -0.6), white)
-			_add_box(root, Vector3(beam * 0.64, 0.28, 1.7), Vector3(0.0, 2.52, -0.6), glass)
-			_add_cyl(root, 0.3, 0.5, Vector3(0.0, 2.98, 0.2), white)
-			_add_cyl(root, 0.05, 1.0, Vector3(0.0, 3.6, 0.8), dark, Vector3(0.25, 0.0, 0.0))
-			_add_prism(root, Vector3(beam * 0.55, 0.42, 2.4), Vector3(0.0, 1.28, -4.4), white)
+			kit.box(Vector3(beam, 1.15, half_len * 2.0), Vector3(0.0, 0.56, 0.0), white)
+			kit.box(Vector3(beam + 0.06, 0.2, half_len * 2.0), Vector3(0.0, 0.58, 0.0), navy)
+			kit.box(Vector3(beam * 0.80, 1.0, 5.0), Vector3(0.0, 1.62, -0.4), white)
+			kit.box(Vector3(beam * 0.82, 0.36, 3.6), Vector3(0.0, 1.78, -0.4), glass)
+			kit.box(Vector3(beam * 0.62, 0.62, 2.2), Vector3(0.0, 2.42, -0.6), white)
+			kit.box(Vector3(beam * 0.64, 0.28, 1.7), Vector3(0.0, 2.52, -0.6), glass)
+			kit.cylinder(0.3, 0.5, Vector3(0.0, 2.98, 0.2), white, 10)
+			kit.cylinder(0.05, 1.0, Vector3(0.0, 3.6, 0.8), dark, 8, Vector3(0.25, 0.0, 0.0))
+			kit.prism(Vector3(beam * 0.55, 0.42, 2.4), Vector3(0.0, 1.28, -4.4), white)
 		"sailboat":
 			half_len = 5.0
 			beam = 2.6
-			_add_box(root, Vector3(beam, 1.0, half_len * 2.0), Vector3(0.0, 0.5, 0.0), white)
-			_add_box(root, Vector3(beam + 0.04, 0.16, half_len * 2.0), Vector3(0.0, 0.58, 0.0), navy)
-			_add_box(root, Vector3(beam * 0.66, 0.58, 2.8), Vector3(0.0, 1.25, 0.4), white)
-			_add_box(root, Vector3(beam * 0.68, 0.22, 2.2), Vector3(0.0, 1.32, 0.4), glass)
-			_add_cyl(root, 0.07, 11.0, Vector3(0.0, 6.2, -0.6), dark)
-			_add_cyl(root, 0.05, 3.4, Vector3(0.0, 2.25, 0.95), dark, Vector3(PI * 0.5, 0.0, 0.0))
-			_add_prism(root, Vector3(3.6, 8.4, 0.06), Vector3(1.75, 5.5, 0.75), sail)
-			_add_prism(root, Vector3(2.2, 5.2, 0.05), Vector3(-1.1, 3.9, -1.35), sail)
+			kit.box(Vector3(beam, 1.0, half_len * 2.0), Vector3(0.0, 0.5, 0.0), white)
+			kit.box(Vector3(beam + 0.04, 0.16, half_len * 2.0), Vector3(0.0, 0.58, 0.0), navy)
+			kit.box(Vector3(beam * 0.66, 0.58, 2.8), Vector3(0.0, 1.25, 0.4), white)
+			kit.box(Vector3(beam * 0.68, 0.22, 2.2), Vector3(0.0, 1.32, 0.4), glass)
+			kit.cylinder(0.07, 11.0, Vector3(0.0, 6.2, -0.6), dark, 8)
+			kit.cylinder(0.05, 3.4, Vector3(0.0, 2.25, 0.95), dark, 8, Vector3(PI * 0.5, 0.0, 0.0))
+			kit.prism(Vector3(3.6, 8.4, 0.06), Vector3(1.75, 5.5, 0.75), sail)
+			kit.prism(Vector3(2.2, 5.2, 0.05), Vector3(-1.1, 3.9, -1.35), sail)
 		"ferry":
 			half_len = 12.0
 			beam = 5.6
-			_add_box(root, Vector3(beam, 1.6, half_len * 2.0), Vector3(0.0, 0.8, 0.0), white)
-			_add_box(root, Vector3(beam + 0.06, 0.34, half_len * 2.0), Vector3(0.0, 0.72, 0.0), orange)
-			_add_box(root, Vector3(beam * 0.84, 0.16, half_len * 1.9), Vector3(0.0, 1.66, 0.0), deck)
-			_add_box(root, Vector3(beam * 0.82, 1.55, 9.0), Vector3(0.0, 2.48, -1.0), white)
-			_add_box(root, Vector3(beam * 0.84, 0.5, 7.5), Vector3(0.0, 2.75, -1.0), glass)
-			_add_box(root, Vector3(beam * 0.72, 1.25, 6.2), Vector3(0.0, 3.88, -1.0), white)
-			_add_box(root, Vector3(beam * 0.74, 0.44, 5.4), Vector3(0.0, 4.02, -1.0), glass)
-			_add_cyl(root, 0.55, 2.2, Vector3(0.0, 5.4, 2.6), orange)
-			_add_cyl(root, 0.58, 0.3, Vector3(0.0, 6.6, 2.6), dark)
-			_add_cyl(root, 0.05, 2.2, Vector3(0.0, 6.3, -3.6), dark)
+			kit.box(Vector3(beam, 1.6, half_len * 2.0), Vector3(0.0, 0.8, 0.0), white)
+			kit.box(Vector3(beam + 0.06, 0.34, half_len * 2.0), Vector3(0.0, 0.72, 0.0), orange)
+			kit.box(Vector3(beam * 0.84, 0.16, half_len * 1.9), Vector3(0.0, 1.66, 0.0), deck)
+			kit.box(Vector3(beam * 0.82, 1.55, 9.0), Vector3(0.0, 2.48, -1.0), white)
+			kit.box(Vector3(beam * 0.84, 0.5, 7.5), Vector3(0.0, 2.75, -1.0), glass)
+			kit.box(Vector3(beam * 0.72, 1.25, 6.2), Vector3(0.0, 3.88, -1.0), white)
+			kit.box(Vector3(beam * 0.74, 0.44, 5.4), Vector3(0.0, 4.02, -1.0), glass)
+			kit.cylinder(0.55, 2.2, Vector3(0.0, 5.4, 2.6), orange, 10)
+			kit.cylinder(0.58, 0.3, Vector3(0.0, 6.6, 2.6), dark, 10)
+			kit.cylinder(0.05, 2.2, Vector3(0.0, 6.3, -3.6), dark, 8)
 		"cargo":
 			half_len = 23.0
 			beam = 10.0
-			_add_box(root, Vector3(beam, 3.2, half_len * 2.0), Vector3(0.0, 1.35, 0.0), navy)
-			_add_box(root, Vector3(beam + 0.06, 0.8, half_len * 2.0), Vector3(0.0, 0.5, 0.0), red)
-			_add_box(root, Vector3(beam * 0.96, 0.2, half_len * 1.95), Vector3(0.0, 3.0, 0.0), deck)
-			_add_box(root, Vector3(8.0, 8.6, 8.0), Vector3(0.0, 7.2, 15.5), white)
-			_add_box(root, Vector3(8.1, 0.55, 7.0), Vector3(0.0, 10.2, 15.4), glass)
-			_add_cyl(root, 0.9, 3.4, Vector3(0.0, 12.8, 18.0), orange)
-			_add_cyl(root, 0.94, 0.4, Vector3(0.0, 14.3, 18.0), dark)
-			var box_colors: Array[StandardMaterial3D] = [
-				_mat(Color(0.62, 0.16, 0.10), 0.6), _mat(Color(0.10, 0.28, 0.44), 0.6),
-				_mat(Color(0.72, 0.52, 0.10), 0.6), _mat(Color(0.14, 0.36, 0.22), 0.6),
+			kit.box(Vector3(beam, 3.2, half_len * 2.0), Vector3(0.0, 1.35, 0.0), navy)
+			kit.box(Vector3(beam + 0.06, 0.8, half_len * 2.0), Vector3(0.0, 0.5, 0.0), red)
+			kit.box(Vector3(beam * 0.96, 0.2, half_len * 1.95), Vector3(0.0, 3.0, 0.0), deck)
+			kit.box(Vector3(8.0, 8.6, 8.0), Vector3(0.0, 7.2, 15.5), white)
+			kit.box(Vector3(8.1, 0.55, 7.0), Vector3(0.0, 10.2, 15.4), glass)
+			kit.cylinder(0.9, 3.4, Vector3(0.0, 12.8, 18.0), orange, 10)
+			kit.cylinder(0.94, 0.4, Vector3(0.0, 14.3, 18.0), dark, 10)
+			var box_colors: Array[Color] = [
+				Color(0.62, 0.16, 0.10), Color(0.10, 0.28, 0.44),
+				Color(0.72, 0.52, 0.10), Color(0.14, 0.36, 0.22),
 			]
 			for row in range(3):
 				for col in range(4):
 					for layer in range(2):
 						if (row + col + layer) % 5 == 4:
 							continue
-						var mat: Material = box_colors[(row * 3 + col + layer) % box_colors.size()]
-						_add_box(root, Vector3(2.1, 2.5, 5.6),
-							Vector3(-3.3 + float(col) * 2.2, 4.4 + float(layer) * 2.56, -15.0 + float(row) * 6.0), mat)
+						var col_c: Color = box_colors[(row * 3 + col + layer) % box_colors.size()]
+						kit.box(Vector3(2.1, 2.5, 5.6),
+							Vector3(-3.3 + float(col) * 2.2, 4.4 + float(layer) * 2.56, -15.0 + float(row) * 6.0), col_c)
 		"tug":
 			half_len = 4.6
 			beam = 3.0
-			_add_box(root, Vector3(beam, 1.0, half_len * 2.0), Vector3(0.0, 0.48, 0.0), dark)
-			_add_box(root, Vector3(beam + 0.04, 0.2, half_len * 2.0), Vector3(0.0, 0.52, 0.0), red)
-			_add_box(root, Vector3(beam * 0.9, 0.14, half_len * 1.9), Vector3(0.0, 1.0, 0.0), deck)
-			_add_box(root, Vector3(2.0, 1.25, 2.6), Vector3(0.0, 1.72, -0.3), white)
-			_add_box(root, Vector3(2.04, 0.36, 2.0), Vector3(0.0, 1.88, -0.3), glass)
-			_add_cyl(root, 0.32, 1.25, Vector3(0.0, 2.95, 0.6), orange)
-			_add_cyl(root, 0.34, 0.18, Vector3(0.0, 3.62, 0.6), dark)
+			kit.box(Vector3(beam, 1.0, half_len * 2.0), Vector3(0.0, 0.48, 0.0), dark)
+			kit.box(Vector3(beam + 0.04, 0.2, half_len * 2.0), Vector3(0.0, 0.52, 0.0), red)
+			kit.box(Vector3(beam * 0.9, 0.14, half_len * 1.9), Vector3(0.0, 1.0, 0.0), deck)
+			kit.box(Vector3(2.0, 1.25, 2.6), Vector3(0.0, 1.72, -0.3), white)
+			kit.box(Vector3(2.04, 0.36, 2.0), Vector3(0.0, 1.88, -0.3), glass)
+			kit.cylinder(0.32, 1.25, Vector3(0.0, 2.95, 0.6), orange, 10)
+			kit.cylinder(0.34, 0.18, Vector3(0.0, 3.62, 0.6), dark, 10)
 			for fz: float in [-1.9, 0.4, 2.2]:
-				_add_cyl(root, 0.2, 0.85, Vector3(-beam * 0.5, 0.62, fz), dark, Vector3(PI * 0.5, 0.0, 0.0))
-				_add_cyl(root, 0.2, 0.85, Vector3(beam * 0.5, 0.62, fz), dark, Vector3(PI * 0.5, 0.0, 0.0))
+				kit.cylinder(0.2, 0.85, Vector3(-beam * 0.5, 0.62, fz), dark, 8, Vector3(PI * 0.5, 0.0, 0.0))
+				kit.cylinder(0.2, 0.85, Vector3(beam * 0.5, 0.62, fz), dark, 8, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.commit(root, 0.58, 0.04, false, "BoatMesh")
 	return {"root": root, "half_len": half_len, "beam": beam}
 
 

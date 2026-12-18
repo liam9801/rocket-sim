@@ -8,6 +8,7 @@ extends RigidBody3D
 ## When the driver is on foot (`driver_inside == false`) the car parks itself.
 
 signal sank
+signal crashed(strength: float)
 
 # ---- chassis ----
 const BODY_MASS: float = 1420.0
@@ -104,7 +105,11 @@ var headlights_on: bool = false
 var driver_inside: bool = true
 var water_time: float = 0.0
 var road_wetness: float = 0.0
+var damage: float = 0.0
 
+var _prev_velocity: Vector3 = Vector3.ZERO
+var _crash_cd: float = 0.0
+var _crash_player: AudioStreamPlayer = null
 var _steer_angle: float = 0.0
 var _shift_timer: float = 0.0
 var _manual_timer: float = 0.0
@@ -207,6 +212,12 @@ func _ready() -> void:
 	_audio.name = "Audio"
 	add_child(_audio)
 
+	_crash_player = AudioStreamPlayer.new()
+	_crash_player.name = "CrashAudio"
+	_crash_player.stream = Sfx.stream("crash")
+	_crash_player.volume_db = -6.0
+	add_child(_crash_player)
+
 	set_physics_process(true)
 
 
@@ -232,6 +243,9 @@ func respawn() -> void:
 	wheelspin = 0.0
 	abs_active = false
 	braking = false
+	damage = 0.0
+	_prev_velocity = Vector3.ZERO
+	_crash_cd = 0.0
 	for i in range(4):
 		_compression[i] = 0.0
 		_prev_compression[i] = 0.0
@@ -277,9 +291,34 @@ func _physics_process(delta: float) -> void:
 		_flipped_time = 0.0
 
 	_update_wheel_visuals()
+	_update_crash(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
 		_audio.set_rain(road_wetness)
+
+
+## Detect sudden velocity changes from hitting buildings, poles or other cars:
+## add body damage, play a crunch and let the camera rig / HUD react.
+func _update_crash(delta: float) -> void:
+	_crash_cd = maxf(0.0, _crash_cd - delta)
+	var v: Vector3 = linear_velocity
+	var dv: Vector3 = Vector3(v.x - _prev_velocity.x, 0.0, v.z - _prev_velocity.z)
+	var impact: float = dv.length()
+	_prev_velocity = v
+	if _crash_cd > 0.0 or impact < 3.6 or not driver_inside:
+		return
+	_crash_cd = 0.35
+	damage = clampf(damage + impact * 0.85, 0.0, 100.0)
+	crashed.emit(impact)
+	if _crash_player != null and impact > 4.5:
+		_crash_player.stream = Sfx.stream("crash")
+		_crash_player.volume_db = clampf(-15.0 + impact * 1.1, -14.0, -2.0)
+		_crash_player.pitch_scale = randf_range(0.86, 1.12)
+		_crash_player.play()
+
+
+func power_factor() -> float:
+	return clampf(1.0 - damage * 0.0035, 0.62, 1.0)
 
 
 func set_driver_inside(inside: bool) -> void:
@@ -393,6 +432,7 @@ func _update_drivetrain(delta: float) -> void:
 		var engine_torque: float = PEAK_TORQUE * _torque_curve(rpm) * throttle * limiter
 		# Traction control trims engine torque when the rear tyres overspeed.
 		engine_torque *= 1.0 - clampf(_tcs_cut, 0.0, 0.95)
+		engine_torque *= power_factor()
 		_axle_torque = engine_torque * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 		if _shift_timer > 0.0:
 			_axle_torque = 0.0

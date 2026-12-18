@@ -3,10 +3,10 @@ extends Node3D
 ## Streams the city in and out around the player. Geometry is built per 256 m
 ## chunk from the baked OSM data; nearby chunks also get building colliders.
 
-const BUILD_RADIUS: float = 1500.0
-const UNLOAD_RADIUS: float = 1980.0
-const COLLIDER_RADIUS: float = 620.0
-const MAX_BUILDS_PER_FRAME: int = 2
+const BUILD_RADIUS: float = 1280.0
+const UNLOAD_RADIUS: float = 1700.0
+const COLLIDER_RADIUS: float = 540.0
+const MAX_BUILDS_PER_FRAME: int = 1
 
 var target: Node3D
 

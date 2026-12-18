@@ -3,14 +3,13 @@ extends CanvasLayer
 ## Game HUD: dials, minimap, street name, clock, weapon and ammo, prompts,
 ## crosshair, help card and toasts.
 
-const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
-const WALK_HINT: String = "Stick move · L3 sprint · R3 cover · LT aim · RT shoot · Y use · View MAP · Hold L3+R3 FOCUS · MENU pause"
+const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · LB wheel · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
+const WALK_HINT: String = "Stick move · LT aim/talk · Y talk/use · RT shoot/fight · RB wheel · View MAP · B closes map · MENU pause"
 
 const HELP_TEXT: String = "DRIVING - CONTROLLER
 LT brake · RT go · Stick steer · A handbrake · Y exit · X reload
 LB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights
 View MAP · Hold L3 + R3 FOCUS (slow motion) · Menu pause
-R3 reset to road is in the pause menu (or R on keyboard).
 
 DRIVING - KEYBOARD
 W/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit
@@ -19,20 +18,35 @@ T time · Y weather · L lights · N map · H help · P/Esc pause
 
 ON FOOT - CONTROLLER
 Stick move · L3 sprint · R3 cover · A jump · Right stick look
-LT aim · RT shoot · RB wheel (hold) · B reload · X combat · Y use/rob
-D-pad up phone · D-pad left/right weapon · View MAP
-Hold L3 + R3 FOCUS (slow motion) · Menu pause
+Hold LT near someone to get their attention, then Y to talk
+LT aim · RT shoot (or punch if unarmed) · RB wheel (hold)
+B reload · X combat · Y use / rob / shop / enter home
+D-pad up phone · D-pad left/right weapon · D-pad down: drink Zombik
+View MAP (B or Backspace closes the map) · Hold L3 + R3 FOCUS · Menu pause
 
 ON FOOT - KEYBOARD / MOUSE
 WASD move · Shift sprint · Space jump · C cover · Mouse look
 Right mouse aim · Left mouse shoot · Tab wheel · V reload
-X combat · F use / get in / rob · Z/B weapon · M phone · N map
-P/Esc pause
+X combat · F use / talk / shop / get in · Z/B weapon · G drink Zombik
+M phone · N map · Esc pause
+
+WEAPON WHEEL (GTA-STYLE)
+Hold LB (driving) or RB (on foot). Push the right stick toward one of the
+8 slots (or D-pad left/right), release to equip. Slots: unarmed, melee,
+pistol, SMG, shotgun, rifle, heavy, thrown. Pick UNARMED to carry no gun.
+The wheel shows Liam's health bar, cash and Zombik cans.
 
 MAP (View or N)
 Tap / click: set waypoint · Drag: pan · Wheel or LB/RB: zoom
-A: set at cursor · X: clear · Y: centre on Liam · View/B: close
-Your waypoint shows on the minimap and its distance shows on the HUD.
+A: set at cursor · X: clear · Y: centre on Liam · B / View / Backspace: close
+H = 139 Cruikshank St (home) · Z = supermarket · G = gun shop · $ = robbery
+
+SHOPS, TALKING, HOME
+Supermarkets sell Zombik energy drinks (+35 HP and a 14 s energy boost).
+Gun shops sell a shotgun, a rifle and ammo. Hold LT near a pedestrian and
+press Y to talk. Your house at 139 Cruikshank St is enterable: press Y at
+the front door; press Y inside to leave. It is free healing, and you wake
+up there after being wasted (with a medical bill).
 
 FOCUS MODE
 Hold both sticks down (L3 + R3) or the FOCUS touch button.
@@ -40,12 +54,15 @@ Time and movement slow down while held. Let go to go back to normal.
 
 PEOPLE, POLICE, ROBBERIES
 People stay on footpaths and dodge your car. Shot people may fight back.
-Robbery shops are marked with $ signs. Crimes give wanted stars 1-5.
-Police chase by car, shoot on foot and bust you if you stop beside them.
-Stars fade when you get away. Boats cruise on the bay.
+Robbery shops are marked with $ signs. Crimes build heat slowly, so one
+crime rarely brings police straight away. Police arrive after a delay and
+only chase directly when they can see you. Break line of sight and wait to
+lose stars. Boats cruise on the bay.
 
 LIAM
-You play as Liam. Your health is top left and slowly recovers."
+You play as Liam. Your health is top left and slowly recovers, and it is
+also shown in the weapon wheel. If it reaches zero, Liam falls down, the
+screen shows WASTED, and he wakes up at 139 Cruikshank St."
 
 var car: Car
 var camera_rig: CarCamera
@@ -70,10 +87,13 @@ var _weapon: Label
 var _weapon_sub: Label
 var _toast: Label
 var _help: PanelContainer
+var _dialogue: PanelContainer
+var _dialogue_name: Label
+var _dialogue_text: Label
 
 var _location_timer: float = 0.0
 var _toast_timer: float = 0.0
-var _help_timer: float = 9.0
+var _help_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -254,6 +274,39 @@ func _build() -> void:
 	var help_body: Label = _make_label(help_box, 11, Color(0.88, 0.91, 0.96, 0.9))
 	help_body.text = HELP_TEXT
 	help_body.modulate = Color(1.0, 1.0, 1.0, 0.92)
+	# Help starts hidden: press H or open the pause menu > HELP when needed.
+	_help.visible = false
+
+	# Talk / dialogue panel (LT + Y near a pedestrian)
+	_dialogue = PanelContainer.new()
+	_dialogue.name = "Dialogue"
+	_dialogue.anchor_left = 0.5
+	_dialogue.anchor_right = 0.5
+	_dialogue.anchor_top = 1.0
+	_dialogue.anchor_bottom = 1.0
+	_dialogue.offset_left = -430.0
+	_dialogue.offset_right = 430.0
+	_dialogue.offset_top = -214.0
+	_dialogue.offset_bottom = -126.0
+	var dstyle: StyleBoxFlat = StyleBoxFlat.new()
+	dstyle.bg_color = Color(0.02, 0.03, 0.045, 0.88)
+	dstyle.border_color = Color(1.0, 0.82, 0.42, 0.35)
+	dstyle.set_border_width_all(1)
+	dstyle.set_corner_radius_all(10)
+	dstyle.set_content_margin_all(12.0)
+	_dialogue.add_theme_stylebox_override("panel", dstyle)
+	_dialogue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dialogue.visible = false
+	root.add_child(_dialogue)
+	var dbox: VBoxContainer = VBoxContainer.new()
+	dbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dbox.add_theme_constant_override("separation", 2)
+	_dialogue.add_child(dbox)
+	_dialogue_name = _make_label(dbox, 13, Color(1.0, 0.82, 0.42))
+	_dialogue_name.text = ""
+	_dialogue_text = _make_label(dbox, 16, Color(0.95, 0.96, 0.98))
+	_dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dialogue_text.text = ""
 
 
 func _make_label(parent: Node, font_size: int, color: Color) -> Label:
@@ -300,9 +353,13 @@ func _process(delta: float) -> void:
 		if w != null:
 			var reload_txt: String = "  RELOADING" if player.reloading else ""
 			_weapon.text = "%s  %d / %d%s" % [w.display_name, w.mag, w.reserve, reload_txt]
+		else:
+			_weapon.text = "UNARMED  ·  FISTS"
 		var status: Array[String] = []
 		if player.focus_active:
 			status.append("FOCUS")
+		if player.energy_boost > 0.0:
+			status.append("ZOMBIK BOOST")
 		if on_foot:
 			if player.sprinting:
 				status.append("SPRINT")
@@ -311,7 +368,7 @@ func _process(delta: float) -> void:
 			if player.aiming:
 				status.append("AIM")
 		var status_txt: String = (" · " + " · ".join(status)) if not status.is_empty() else ""
-		_weapon_sub.text = "CASH $%d%s" % [player.cash, status_txt]
+		_weapon_sub.text = "CASH $%d · ZOMBIK ×%d%s" % [player.cash, player.zombiks, status_txt]
 		_hint.text = WALK_HINT if on_foot else DRIVE_HINT
 		_prompt.text = player.interaction_hint() if on_foot else ""
 
@@ -345,3 +402,25 @@ func show_toast(text: String, duration: float = 2.6) -> void:
 func toggle_help() -> void:
 	_help.visible = not _help.visible
 	_help_timer = 0.0
+
+
+func is_help_visible() -> bool:
+	return _help.visible
+
+
+func set_world_markers(home_ref: HomeManager, shops_ref: ShopManager) -> void:
+	if _map != null:
+		_map.home = home_ref
+		_map.shops = shops_ref
+
+
+func set_dialogue(speaker: String, text: String) -> void:
+	_dialogue_name.text = speaker.to_upper()
+	_dialogue_text.text = text
+	_dialogue.visible = true
+
+
+func clear_dialogue() -> void:
+	_dialogue.visible = false
+	_dialogue_name.text = ""
+	_dialogue_text.text = ""

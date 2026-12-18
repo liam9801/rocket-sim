@@ -9,6 +9,8 @@ const REFRESH: float = 0.08
 var car: Car
 var player: Player
 var map_screen: MapScreen
+var home: HomeManager
+var shops: ShopManager
 
 var _timer: float = 0.0
 var _cached_roads: Array[int] = []
@@ -33,8 +35,6 @@ func _process(delta: float) -> void:
 		else:
 			_cached_origin = Vector2(car.global_position.x, car.global_position.z)
 		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 260)
-		queue_redraw()
-	else:
 		queue_redraw()
 
 
@@ -110,6 +110,25 @@ func _draw() -> void:
 		draw_circle(head_pos, 8.5, Color(0.05, 0.04, 0.04, 0.85))
 		draw_circle(head_pos, 6.5, Color(0.95, 0.27, 0.20))
 		draw_circle(head_pos, 2.4, Color(1.0, 1.0, 1.0))
+
+	# home and shop markers
+	if home != null:
+		var hrel: Vector2 = (home.house_center() - _cached_origin) * scale
+		if hrel.length() < rect_size * 0.5 - 10.0:
+			var hp: Vector2 = origin_offset + hrel
+			draw_circle(hp, 7.5, Color(0.08, 0.06, 0.02, 0.92))
+			draw_circle(hp, 5.5, Color(0.98, 0.82, 0.38))
+			draw_rect(Rect2(hp + Vector2(-3.0, -1.0), Vector2(6.0, 4.5)), Color(0.2, 0.12, 0.05), true)
+			draw_colored_polygon(PackedVector2Array([hp + Vector2(-4.0, -1.5), hp + Vector2(0.0, -4.8), hp + Vector2(4.0, -1.5)]), Color(0.6, 0.14, 0.08))
+	if shops != null:
+		for spot: Dictionary in shops.spots():
+			var srel: Vector2 = ((spot["pos"] as Vector2) - _cached_origin) * scale
+			if srel.length() > rect_size * 0.5 - 10.0:
+				continue
+			var sp: Vector2 = origin_offset + srel
+			var col: Color = Color(0.25, 0.75, 0.42) if String(spot["kind"]) == "supermarket" else Color(0.96, 0.55, 0.18)
+			draw_circle(sp, 6.2, Color(0.04, 0.05, 0.07, 0.9))
+			draw_circle(sp, 4.6, col)
 
 	# player arrow
 	var rot_y: float = -player.look_yaw if on_foot else car.global_rotation.y
