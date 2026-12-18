@@ -8,6 +8,7 @@ enum Mode { CHASE, HOOD, CINEMATIC }
 var target: Car
 var camera: Camera3D
 var mode: Mode = Mode.CHASE
+var active: bool = true
 
 var _smooth_position: Vector3 = Vector3.ZERO
 var _smooth_look: Vector3 = Vector3.ZERO
@@ -31,6 +32,13 @@ func cycle_mode() -> void:
 	_initialised = false
 
 
+func set_active(on: bool) -> void:
+	active = on
+	_initialised = false
+	if camera != null:
+		camera.current = on
+
+
 func mode_name() -> String:
 	match mode:
 		Mode.HOOD:
@@ -42,7 +50,7 @@ func mode_name() -> String:
 
 
 func _process(delta: float) -> void:
-	if target == null or camera == null:
+	if target == null or camera == null or not active:
 		return
 	var speed_ratio: float = clampf(target.speed_kmh / 230.0, 0.0, 1.0)
 	var car_transform: Transform3D = target.global_transform

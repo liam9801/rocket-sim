@@ -6,6 +6,7 @@ const RADIUS_METRES: float = 340.0
 const REFRESH: float = 0.08
 
 var car: Car
+var player: Player
 
 var _timer: float = 0.0
 var _cached_roads: Array[int] = []
@@ -19,12 +20,16 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if car == null:
+	if car == null and player == null:
 		return
+	var on_foot: bool = player != null and player.active_on_foot
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = REFRESH
-		_cached_origin = Vector2(car.global_position.x, car.global_position.z)
+		if on_foot:
+			_cached_origin = Vector2(player.global_position.x, player.global_position.z)
+		else:
+			_cached_origin = Vector2(car.global_position.x, car.global_position.z)
 		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 260)
 		queue_redraw()
 	else:
@@ -32,8 +37,9 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	if car == null:
+	if car == null and player == null:
 		return
+	var on_foot: bool = player != null and player.active_on_foot
 	var font: Font = ThemeDB.fallback_font
 	var rect_size: float = minf(size.x, size.y)
 	var origin_offset: Vector2 = Vector2(size.x, size.y) * 0.5
@@ -82,7 +88,7 @@ func _draw() -> void:
 			draw_polyline(pts, color, width, true)
 
 	# player arrow
-	var yaw: float = car.global_rotation.y
+	var yaw: float = -player.look_yaw if on_foot else car.global_rotation.y
 	var head: Vector2 = origin_offset + Vector2(sin(yaw), -cos(yaw)) * 11.0
 	var left: Vector2 = origin_offset + Vector2(sin(yaw - 2.5), -cos(yaw - 2.5)) * 8.0
 	var right_pt: Vector2 = origin_offset + Vector2(sin(yaw + 2.5), -cos(yaw + 2.5)) * 8.0

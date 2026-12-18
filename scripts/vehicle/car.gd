@@ -3,8 +3,9 @@ extends RigidBody3D
 ## Rigid-body road car: four struts with progressive springs, bump stops,
 ## dampers and anti-roll bars; slip-angle and slip-ratio tyres with load
 ## sensitivity, a combined grip circle and ABS; a torque-curve engine, six-speed
-## automatic with manual override (Q/E, LB/RB), engine braking and torque
-## converter creep. Handles bridges, grass, gravel, wet roads and water.
+## automatic with manual override (Q/E, D-pad left/right), engine braking and
+## torque converter creep. Handles bridges, grass, gravel, wet roads and water.
+## When the driver is on foot (`driver_inside == false`) the car parks itself.
 
 signal sank
 
@@ -100,6 +101,7 @@ var speed_kmh: float = 0.0
 var slip_amount: float = 0.0
 var surface_label: String = "asphalt"
 var headlights_on: bool = false
+var driver_inside: bool = true
 var water_time: float = 0.0
 var road_wetness: float = 0.0
 
@@ -280,7 +282,28 @@ func _physics_process(delta: float) -> void:
 		_audio.set_rain(road_wetness)
 
 
+func set_driver_inside(inside: bool) -> void:
+	driver_inside = inside
+	if not inside:
+		throttle = 0.0
+		brake_input = 0.0
+		steer_input = 0.0
+		handbrake = true
+		touch_throttle = 0.0
+		touch_brake = 0.0
+		touch_steer_left = 0.0
+		touch_steer_right = 0.0
+		touch_handbrake = false
+
+
 func _read_input(delta: float) -> void:
+	if not driver_inside:
+		throttle = 0.0
+		brake_input = 0.0
+		steer_input = 0.0
+		handbrake = true
+		_steer_angle = move_toward(_steer_angle, 0.0, 4.0 * delta)
+		return
 	throttle = maxf(Input.get_action_strength("accelerate"), touch_throttle)
 	brake_input = maxf(Input.get_action_strength("brake"), touch_brake)
 	steer_input = clampf(
@@ -318,7 +341,7 @@ func _update_drivetrain(delta: float) -> void:
 			_shift_timer = 0.30
 			_manual_timer = 0.0
 
-	# Manual override: Q/E or LB/RB. The automatic returns after a few seconds.
+	# Manual override: Q/E or D-pad left/right. The automatic returns after a few seconds.
 	if gear >= 1 and _shift_timer <= 0.0:
 		if Input.is_action_just_pressed("shift_down") and gear > 1:
 			gear -= 1
@@ -378,7 +401,7 @@ func _update_drivetrain(delta: float) -> void:
 			var engine_brake: float = ENGINE_BRAKE_TORQUE * (0.35 + 0.65 * rpm / REDLINE_RPM)
 			_axle_torque -= engine_brake * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 		# Torque-converter creep at idle in drive.
-		if throttle < 0.03 and brake_input < 0.03 and forward_speed >= -0.2:
+		if driver_inside and throttle < 0.03 and brake_input < 0.03 and forward_speed >= -0.2:
 			var creep: float = clampf(1.0 - forward_speed / 1.0, 0.0, 1.0)
 			_axle_torque += CREEP_TORQUE * creep * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 

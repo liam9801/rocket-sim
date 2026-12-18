@@ -51,24 +51,58 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 
 ### Controls
 
+**Driving**
+
 | Action | Keyboard | Controller (Xbox-style) |
 | --- | --- | --- |
-| Throttle / brake-reverse | W / S (or Up / Down) | RT / LT |
-| Steer | A / D (or Left / Right) | Left stick or D-pad left / right |
+| Brake / reverse | S or Down | LT |
+| Accelerator | W or Up | RT |
+| Steer | A / D or Left / Right | Left stick |
 | Handbrake | Space | A |
-| Manual shift | Q / E | LB / RB |
+| Weapon wheel (hold) | Tab | LB |
+| Shoot (drive-by) | Left mouse | RB |
+| Reload | V | X |
+| Exit vehicle | F | Y |
+| Manual shift down / up | Q / E | D-pad left / right |
 | Camera (chase / bonnet / cinema) | C | B |
-| Reset to nearest road | R | X |
+| Reset to nearest road | R | R3 (press right stick) |
 | Time of day (dawn, noon, golden hour, night) | T | D-pad up |
-| Weather (rain, clear, overcast, drizzle) | Y | Y |
 | Headlights | L | D-pad down |
+| Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Help panel | H | View / Back |
-| Quit | Esc | — |
+| Pause menu | Esc or P | Menu / Start |
 
-On iPad/Xogot the on-screen steering pads, pedals, handbrake and a compact
-action row (CAM, RAIN, RESET, LIGHTS, HELP) appear automatically. Pair a
-Bluetooth controller in iPad Settings, then press a button after the game opens
-so the game can find it.
+**On foot**
+
+| Action | Keyboard / mouse | Controller (Xbox-style) |
+| --- | --- | --- |
+| Move | WASD or arrows | Left stick |
+| Look | Mouse | Right stick |
+| Sprint (toggle) | Shift | L3 (press left stick) |
+| Jump | Space | A |
+| Cover (toggle, crouch) | C | R3 (press right stick) |
+| Aim | Right mouse | LT |
+| Shoot | Left mouse | RT |
+| Weapon wheel (hold) | Tab | RB |
+| Reload | V | B |
+| Combat (melee) | X | X |
+| Get in vehicle / take item | F | Y |
+| Phone | M | D-pad up |
+| Change weapon | Z / B | D-pad left / right |
+| Help panel | H | View / Back |
+| Pause menu | Esc or P | Menu / Start |
+
+The pause menu has Resume, Camera, Time of Day, Weather, Reset to Road,
+Controls and Quit. Camera and Reset are only shown while driving.
+
+On iPad/Xogot two on-screen button maps appear automatically. The driving map
+has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), WHEEL (LB), FIRE (RB),
+RELOAD (X), EXIT (Y) and a top row (MENU, HELP, CAM, RAIN, RESET, LIGHTS). The
+walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A), SPRINT (L3),
+COVER (R3), WHEEL (RB), RELOAD (B), COMBAT (X), USE (Y), PHONE (D-pad up) and
+the same top row; drag on empty screen space to look around. Pair a Bluetooth
+controller in iPad Settings, then press a button after the game opens so the
+game can find it.
 
 ---
 
@@ -96,11 +130,17 @@ so the game can find it.
   progressive springs, bump stops, bump/rebound dampers and anti-roll bars;
   slip-angle / slip-ratio tyres with load sensitivity, weight transfer and a
   combined grip circle; ABS and traction control; a torque-curve engine,
-  six-speed automatic with manual override (Q/E, LB/RB), engine braking,
-  torque-converter creep and auto reverse; speed-sensitive Ackermann steering,
+  six-speed automatic with manual override (Q/E, D-pad left/right), engine
+  braking, torque-converter creep and auto reverse; speed-sensitive Ackermann steering,
   downforce, drag, rolling resistance and handbrake drifts. Grass, gravel and
   wet roads have less grip, standing water can aquaplane the tyres, and the bay
   will swallow you.
+- **On foot** - press Y to get out of the car and walk Port Melbourne in third
+  person. Walk, toggle sprint (L3), jump (A) and take cover (R3). The phone
+  (D-pad up) shows the time, weather, street and cash. A pistol and an SMG can
+  be aimed (LT), fired (RT), reloaded, picked from the weapon wheel (hold RB)
+  and swung in melee (X). Y gets back in the car or takes ammo and cash pickups
+  near the start, and RB also fires from the car window while driving.
 - **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
@@ -109,8 +149,10 @@ so the game can find it.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
   full day/night cycle, fog, ACES tonemapping, glow, and a speed-reactive
   post pass with radial blur and chromatic aberration.
-- **HUD** - analogue speedo with rev ring and gear badge, live minimap drawn
-  from the same road data, street name, clock and help card.
+- **HUD** - analogue speedo with rev ring and gear badge while driving, weapon
+  and ammo readout, cash, interaction prompts, aiming crosshair, live minimap
+  drawn from the same road data (follows you on foot too), street name, clock,
+  help card, phone, weapon wheel and pause menu.
 - **Audio** - engine, tyre squeal and wind are synthesised at runtime with
   `AudioStreamGenerator`, so there are no audio assets to ship.
 
@@ -127,7 +169,11 @@ scripts/vehicle/car_mesh.gd   procedural hero car
 scripts/vehicle/car_camera.gd chase / bonnet / cinematic cameras
 scripts/vehicle/car_audio.gd  procedural engine and tyre audio
 scripts/vehicle/traffic_manager.gd ambient traffic on the OSM street graph
-scripts/ui/                   HUD, speedometer, minimap, touch controls
+scripts/player/player.gd      on-foot movement, camera, weapons, pickups
+scripts/player/player_mesh.gd procedural on-foot character
+scripts/player/weapon_def.gd  pistol and SMG data
+scripts/ui/                   HUD, speedometer, minimap, crosshair, touch maps,
+                              weapon wheel, phone, pause menu
 shaders/                      sky, asphalt, building, ground, water, post
 world/port_melbourne.json     baked map (3 MB)   world/water_distance.png
 tools/convert_osm.py          OSM -> game world converter
