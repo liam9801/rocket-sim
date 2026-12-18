@@ -24,15 +24,31 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = (world_pos.xz - sdf_origin) / sdf_size;
-	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
-		discard;
+	vec2 raw_uv = (world_pos.xz - sdf_origin) / sdf_size;
+	vec2 uv = clamp(raw_uv, vec2(0.0005), vec2(0.9995));
+	// 5-tap blur hides the 8 m grid of the baked distance texture so the
+	// shoreline reads as a smooth, natural waterline instead of a hard line.
+	vec2 texel = 1.0 / vec2(textureSize(shoreline_sdf, 0));
+	float s0 = texture(shoreline_sdf, uv).r;
+	float s1 = texture(shoreline_sdf, clamp(uv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).r;
+	float s2 = texture(shoreline_sdf, clamp(uv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0))).r;
+	float s3 = texture(shoreline_sdf, clamp(uv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).r;
+	float s4 = texture(shoreline_sdf, clamp(uv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0))).r;
+	float blur = (s0 * 2.0 + s1 + s2 + s3 + s4) / 6.0;
+	float signed_distance = (blur - 0.5) * 2.0 * sdf_range;
+	bool outside = raw_uv.x < 0.0 || raw_uv.y < 0.0 || raw_uv.x > 1.0 || raw_uv.y > 1.0;
+	if (outside) {
+		// Past the baked area: open sea continues to the horizon, land does not.
+		if (signed_distance < 8.0) {
+			discard;
+		}
+	} else {
+		float alpha_edge = smoothstep(-2.6, 4.8, signed_distance);
+		if (alpha_edge < 0.01) {
+			discard;
+		}
 	}
-	float signed_distance = (texture(shoreline_sdf, uv).r - 0.5) * 2.0 * sdf_range;
-	float alpha = smoothstep(-1.2, 5.0, signed_distance);
-	if (alpha < 0.01) {
-		discard;
-	}
+	float alpha = outside ? 1.0 : smoothstep(-2.6, 4.8, signed_distance);
 
 	float depth = clamp(signed_distance, 0.0, 60.0);
 

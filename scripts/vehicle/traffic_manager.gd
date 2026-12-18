@@ -93,7 +93,8 @@ func _spawn_car() -> void:
 		direction = -1.0
 	var offset: float = randf_range(4.0, maxf(5.0, road.length - 4.0))
 	var speed: float = randf_range(8.5, 14.5) - minf(float(road.road_class), 4.0) * 0.4
-	var body: AnimatableBody3D = _build_car(PAINTS[randi() % PAINTS.size()])
+	var paint: Color = PAINTS[randi() % PAINTS.size()]
+	var body: AnimatableBody3D = _build_car(paint)
 	body.sync_to_physics = true
 	add_child(body)
 	var entry: Dictionary = {
@@ -111,9 +112,51 @@ func _spawn_car() -> void:
 		"spin": 0.0,
 		"stun": 0.0,
 		"hit_cd": 0.0,
+		"paint": paint,
 	}
 	_cars.append(entry)
 	_place(entry)
+
+
+## Index of the traffic car Liam is standing next to, or -1.
+func steal_candidate(pos: Vector3) -> int:
+	var best: int = -1
+	var best_score: float = 999.0
+	for i in range(_cars.size()):
+		var entry: Dictionary = _cars[i]
+		var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+		if not is_instance_valid(body):
+			continue
+		var local: Vector3 = body.global_transform.affine_inverse() * pos
+		if absf(local.x) <= 1.85 and absf(local.z) <= 3.5:
+			var score: float = Vector2(maxf(absf(local.x) - 0.95, 0.0), maxf(absf(local.z) - 2.1, 0.0)).length()
+			if score < best_score:
+				best_score = score
+				best = i
+	return best
+
+
+func steal_hint_at(pos: Vector3) -> String:
+	if steal_candidate(pos) >= 0:
+		return "Y  Steal car"
+	return ""
+
+
+## Remove a traffic car from the road and hand Liam its pose and paint.
+func steal_car(index: int) -> Dictionary:
+	if index < 0 or index >= _cars.size():
+		return {}
+	var entry: Dictionary = _cars[index]
+	var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+	if not is_instance_valid(body):
+		_cars.remove_at(index)
+		return {}
+	var tf: Transform3D = body.global_transform
+	tf.origin.y += 0.10
+	var paint: Color = entry["paint"] as Color
+	_cars.remove_at(index)
+	body.queue_free()
+	return {"transform": tf, "paint": paint}
 
 
 func _drive(entry: Dictionary, delta: float) -> void:

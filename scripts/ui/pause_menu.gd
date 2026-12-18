@@ -198,13 +198,13 @@ func shows_help() -> bool:
 	return _is_open and _help_open
 
 
-func open(in_vehicle: bool) -> void:
+func open(in_vehicle: bool, show_reset: bool = false) -> void:
 	_is_open = true
 	_help_open = false
 	_apply_page()
 	visible = true
 	(_buttons["camera"] as Button).visible = in_vehicle
-	(_buttons["reset"] as Button).visible = in_vehicle
+	(_buttons["reset"] as Button).visible = in_vehicle or show_reset
 	(_buttons["resume"] as Button).call_deferred("grab_focus")
 
 

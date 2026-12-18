@@ -9,7 +9,9 @@ var water_mesh_instance: MeshInstance3D
 
 func build() -> void:
 	var centre: Vector2 = WorldData.bounds.get_center()
-	var size: Vector2 = WorldData.bounds.size + Vector2(9000.0, 9000.0)
+	# Very large planes so the sea and land reach the horizon (the water
+	# shader only draws water where the shoreline mask says so).
+	var size: Vector2 = WorldData.bounds.size + Vector2(48000.0, 48000.0)
 
 	var ground_plane: PlaneMesh = PlaneMesh.new()
 	ground_plane.size = size
@@ -36,6 +38,13 @@ func build() -> void:
 	water_material.set_shader_parameter("sdf_origin", Vector2(float(origin[0]) * 0.1, float(origin[1]) * 0.1))
 	water_material.set_shader_parameter("sdf_size", Vector2(float(mask_size[0]) * cell, float(mask_size[1]) * cell))
 	water_material.set_shader_parameter("sdf_range", float(sdf.get("range", 2000.0)) * 0.1)
+	# Same shoreline data on the ground: it paints the sand beach band.
+	var ground_material: ShaderMaterial = WorldMaterials.ground()
+	if ResourceLoader.exists(texture_path):
+		ground_material.set_shader_parameter("shoreline_sdf", load(texture_path) as Texture2D)
+	ground_material.set_shader_parameter("sdf_origin", Vector2(float(origin[0]) * 0.1, float(origin[1]) * 0.1))
+	ground_material.set_shader_parameter("sdf_size", Vector2(float(mask_size[0]) * cell, float(mask_size[1]) * cell))
+	ground_material.set_shader_parameter("sdf_range", float(sdf.get("range", 2000.0)) * 0.1)
 
 	var water_plane: PlaneMesh = PlaneMesh.new()
 	water_plane.size = size

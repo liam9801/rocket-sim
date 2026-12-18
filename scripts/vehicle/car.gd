@@ -104,6 +104,7 @@ var surface_label: String = "asphalt"
 var headlights_on: bool = false
 var driver_inside: bool = true
 var water_time: float = 0.0
+var flooded: bool = false
 var road_wetness: float = 0.0
 var damage: float = 0.0
 
@@ -134,6 +135,11 @@ var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
 var _audio: CarAudio = null
+var _door_pivot: Node3D = null
+var _door_cavity: MeshInstance3D = null
+var _door_open: float = 0.0
+var _door_target: float = 0.0
+var _door_hold: float = 0.0
 
 
 func _ready() -> void:
@@ -174,6 +180,7 @@ func _ready() -> void:
 	body_instance.mesh = CarMesh.build_body(paint_color)
 	body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(body_instance)
+	_build_door()
 
 	_brake_material = CarMesh.lamp_material(Color(0.35, 0.02, 0.02), Color(1.0, 0.06, 0.03))
 	var brake_instance: MeshInstance3D = MeshInstance3D.new()
@@ -234,6 +241,7 @@ func respawn() -> void:
 	rpm = IDLE_RPM
 	_steer_angle = 0.0
 	water_time = 0.0
+	flooded = false
 	_flipped_time = 0.0
 	_shift_timer = 0.0
 	_manual_timer = 0.0
@@ -244,6 +252,13 @@ func respawn() -> void:
 	abs_active = false
 	braking = false
 	damage = 0.0
+	_door_open = 0.0
+	_door_target = 0.0
+	_door_hold = 0.0
+	if _door_pivot != null:
+		_door_pivot.rotation.y = 0.0
+	if _door_cavity != null:
+		_door_cavity.visible = false
 	_prev_velocity = Vector3.ZERO
 	_crash_cd = 0.0
 	for i in range(4):
@@ -271,9 +286,18 @@ func _physics_process(delta: float) -> void:
 	var wet: bool = WorldData.is_water(Vector2(global_position.x, global_position.z))
 	if wet:
 		water_time += delta
-		if water_time > 0.9:
-			sank.emit()
+		# Water drags the car to a stop and then floods the engine. Liam has to
+		# get out; the car stays broken until it is towed (reset) or recovered.
+		var drag_k: float = clampf(1.0 - 2.4 * delta, 0.0, 1.0)
+		linear_velocity = Vector3(linear_velocity.x * drag_k, linear_velocity.y, linear_velocity.z * drag_k)
+		angular_velocity = angular_velocity * clampf(1.0 - 3.2 * delta, 0.0, 1.0)
+		if water_time > 0.55 and not flooded:
+			flooded = true
 			water_time = 0.0
+			gear = 1
+			if headlights_on:
+				set_headlights(false)
+			sank.emit()
 	else:
 		water_time = 0.0
 
@@ -290,6 +314,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_flipped_time = 0.0
 
+	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
 	if _audio != null:
@@ -318,7 +343,90 @@ func _update_crash(delta: float) -> void:
 
 
 func power_factor() -> float:
+	if flooded:
+		return 0.0
 	return clampf(1.0 - damage * 0.0035, 0.62, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Driver door (right-hand drive, so the door is on the +X side) and repaint
+# ---------------------------------------------------------------------------
+
+func _build_door() -> void:
+	if _door_pivot != null and is_instance_valid(_door_pivot):
+		_door_pivot.queue_free()
+	if _door_cavity != null and is_instance_valid(_door_cavity):
+		_door_cavity.queue_free()
+	_door_pivot = Node3D.new()
+	_door_pivot.name = "DriverDoor"
+	_door_pivot.position = Vector3(0.965, 0.0, -0.80)
+	add_child(_door_pivot)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(0.05, 0.78, 0.92), Vector3(0.0, 0.58, 0.46), paint_color)
+	kit.box(Vector3(0.035, 0.36, 0.78), Vector3(0.012, 1.13, 0.45), Color(0.10, 0.14, 0.19))
+	kit.box(Vector3(0.06, 0.05, 0.20), Vector3(0.033, 0.80, 0.74), Color(0.75, 0.76, 0.78))
+	kit.commit(_door_pivot, 0.35, 0.25, true, "DoorMesh")
+	var cavity_kit: MeshKit = MeshKit.new()
+	cavity_kit.box(Vector3(0.02, 0.62, 0.80), Vector3(0.0, 0.58, 0.46), Color(0.02, 0.02, 0.025))
+	_door_cavity = cavity_kit.commit(self, 0.9, 0.0, false, "DoorCavity")
+	_door_cavity.position = Vector3(0.965, 0.0, -0.80)
+	_door_cavity.visible = _door_open > 0.06
+	_door_pivot.rotation.y = _door_open * 1.0
+
+
+## Swing the driver door open and keep it open for `hold` seconds, then close.
+func open_door(hold: float = 1.4) -> void:
+	_door_hold = hold
+	_door_target = 1.0
+
+
+func close_door() -> void:
+	_door_hold = 0.0
+	_door_target = 0.0
+
+
+func door_open_amount() -> float:
+	return _door_open
+
+
+func _update_door(delta: float) -> void:
+	if _door_hold > 0.0:
+		_door_hold = maxf(0.0, _door_hold - delta)
+		if _door_hold <= 0.0:
+			_door_target = 0.0
+	_door_open = move_toward(_door_open, _door_target, delta / 0.28)
+	if _door_pivot != null:
+		_door_pivot.rotation.y = _door_open * 1.0
+	if _door_cavity != null:
+		_door_cavity.visible = _door_open > 0.06
+
+
+func set_paint(color: Color) -> void:
+	paint_color = color
+	var body: MeshInstance3D = get_node_or_null("Body") as MeshInstance3D
+	if body != null:
+		body.mesh = CarMesh.build_body(paint_color)
+	_build_door()
+
+
+## Take over a stolen traffic / police car: same physics car, new paint and spot.
+func adopt_stolen(spawn_t: Transform3D, new_paint: Color) -> void:
+	paint_color = new_paint
+	var body: MeshInstance3D = get_node_or_null("Body") as MeshInstance3D
+	if body != null:
+		body.mesh = CarMesh.build_body(paint_color)
+	_spawn = spawn_t
+	respawn()
+	global_transform = spawn_t
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+
+
+## True when the car is broken in the water and needs to be towed back.
+func needs_tow() -> bool:
+	if flooded:
+		return true
+	return WorldData.is_water(Vector2(global_position.x, global_position.z))
 
 
 func set_driver_inside(inside: bool) -> void:
@@ -343,6 +451,20 @@ func _read_input(delta: float) -> void:
 		handbrake = true
 		_steer_angle = move_toward(_steer_angle, 0.0, 4.0 * delta)
 		return
+	if flooded:
+		# Flooded engine: pedals still steer and brake, but there is no power.
+		throttle = 0.0
+		brake_input = maxf(Input.get_action_strength("brake"), touch_brake)
+		steer_input = clampf(
+			Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
+			+ touch_steer_left - touch_steer_right, -1.0, 1.0)
+		handbrake = true
+		var v_fwd: float = linear_velocity.dot(-global_transform.basis.z)
+		var v_max: float = clampf(
+			atan(WHEELBASE * STEER_LATERAL_REF / maxf(absf(v_fwd) * absf(v_fwd), 9.0)),
+			0.06, MAX_STEER)
+		_steer_angle = move_toward(_steer_angle, v_max * steer_input, 3.0 * delta)
+		return
 	throttle = maxf(Input.get_action_strength("accelerate"), touch_throttle)
 	brake_input = maxf(Input.get_action_strength("brake"), touch_brake)
 	steer_input = clampf(
@@ -364,6 +486,16 @@ func _read_input(delta: float) -> void:
 func _update_drivetrain(delta: float) -> void:
 	_shift_timer = maxf(0.0, _shift_timer - delta)
 	_manual_timer = maxf(0.0, _manual_timer - delta)
+	if flooded:
+		gear = 1
+		rpm = lerpf(rpm, 0.0, 1.0 - exp(-delta * 3.0))
+		_axle_torque = 0.0
+		braking = false
+		if _brake_material != null:
+			_brake_material.emission_energy_multiplier = 0.0
+		if _reverse_material != null:
+			_reverse_material.emission_energy_multiplier = 0.0
+		return
 
 	var forward: Vector3 = -global_transform.basis.z
 	var forward_speed: float = linear_velocity.dot(forward)

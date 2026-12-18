@@ -37,6 +37,7 @@ const CAM_AIM_SHOULDER: float = 0.58
 const CAM_HEIGHT: float = 1.52
 const CAM_COVER_HEIGHT: float = 1.02
 const INTERACT_RANGE: float = 2.4
+const EXIT_ANIM_TIME: float = 0.55
 const MELEE_RANGE: float = 2.3
 ## GTA-style wheel: 8 fixed slots, clockwise from the top.
 const WHEEL_SLOTS: Array = ["unarmed", "melee", "pistol", "smg", "shotgun", "rifle", "heavy", "thrown"]
@@ -71,6 +72,7 @@ var zombiks: int = 0
 var energy_boost: float = 0.0
 var dying: bool = false
 var dying_time: float = 0.0
+var exit_anim: float = 0.0
 
 # touch input written by TouchControls
 var touch_fwd: bool = false
@@ -218,6 +220,7 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	grounded = true
 	_water_time = 0.0
+	exit_anim = 0.0
 	look_yaw = yaw
 	facing_yaw = yaw
 	look_pitch = -0.18
@@ -239,6 +242,11 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	_chord_down = false
 	_set_stance_shapes()
 	_set_active(true)
+
+
+## Step-out animation: he ducks out of the car and straightens up.
+func play_exit_anim() -> void:
+	exit_anim = EXIT_ANIM_TIME
 
 
 func leave_foot() -> void:
@@ -442,6 +450,10 @@ func _process(delta: float) -> void:
 			return
 		var w: WeaponDef = active_weapon()
 		mesh_rig.show_weapon(w.id if w != null else "")
+		if exit_anim > 0.0:
+			exit_anim = maxf(0.0, exit_anim - delta)
+			mesh_rig.animate_exit(exit_anim / EXIT_ANIM_TIME)
+			return
 		var speed_h: float = Vector2(velocity.x, velocity.z).length()
 		mesh_rig.animate(
 			delta, speed_h, grounded, aiming or _shot_pose_timer > 0.0,

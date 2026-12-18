@@ -447,6 +447,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cycle_weather()
 		elif event.is_action_pressed("toggle_headlights"):
 			_toggle_headlights()
+	elif car != null and car.needs_tow() and event.is_action_pressed("reset_car"):
+		_reset_car()
 	if event.is_action_pressed("toggle_help"):
 		_toggle_help()
 
@@ -488,26 +490,41 @@ func _interact_pressed() -> void:
 		if cand >= 0:
 			_start_talk(cand)
 			return
+	# steal any traffic car (or a police car) you are standing next to
+	if traffic != null:
+		var t_idx: int = traffic.steal_candidate(player.global_position)
+		if t_idx >= 0:
+			_steal_traffic_car(t_idx)
+			return
+	if police != null:
+		var p_idx: int = police.steal_candidate(player.global_position)
+		if p_idx >= 0 and _steal_police_car(p_idx):
+			return
 	player.try_interact()
 
 
 func _try_exit_vehicle() -> void:
 	if not in_vehicle:
 		return
-	if car.speed_kmh > 12.0:
+	if car.speed_kmh > 12.0 and not car.flooded:
 		hud.show_toast("Slow down to get out")
 		return
 	var yaw: float = _car_forward_yaw()
 	var exit_pos: Vector3 = _find_exit_position()
+	var was_flooded: bool = car.flooded or car.needs_tow()
+	car.open_door(1.5)
 	in_vehicle = false
 	car.set_driver_inside(false)
 	player.enter_foot(car, exit_pos, yaw)
+	player.play_exit_anim()
 	camera_rig.set_active(false)
 	player.set_foot_camera_current(true)
 	_update_mode_targets()
 	touch_controls.set_mode(false)
 	phone_ui.visible = false
 	_set_mouse_captured(true)
+	if was_flooded:
+		hud.show_toast("Car flooded - get clear, then press R (Pause > RESET TO ROAD) to tow it back", 4.2)
 
 
 func _try_enter_vehicle() -> void:
@@ -516,6 +533,7 @@ func _try_enter_vehicle() -> void:
 	if player.distance_to_car() > Player.INTERACT_RANGE:
 		return
 	_end_talk()
+	car.close_door()
 	in_vehicle = true
 	player.leave_foot()
 	car.set_driver_inside(true)
@@ -617,7 +635,7 @@ func _open_pause() -> void:
 	touch_controls.reset_inputs()
 	player.close_wheel(false)
 	phone_ui.visible = false
-	pause_menu.open(in_vehicle)
+	pause_menu.open(in_vehicle, in_vehicle or (car != null and car.needs_tow()))
 	_set_mouse_visible()
 	get_tree().paused = true
 
@@ -790,6 +808,11 @@ func _update_external_hints() -> void:
 			hint = shops.hint_at(player.global_position)
 		if hint.is_empty() and home != null:
 			hint = home.hint_at(player.global_position)
+		if hint.is_empty():
+			if traffic != null:
+				hint = traffic.steal_hint_at(player.global_position)
+			if hint.is_empty() and police != null and police.steal_candidate(player.global_position) >= 0:
+				hint = "Y  Steal police car"
 		if hint.is_empty() and robberies != null:
 			hint = robberies.hint_at(player.global_position)
 		if hint.is_empty() and people != null and (Input.is_action_pressed("aim") or player.touch_aim):
@@ -1126,10 +1149,12 @@ func _cycle_camera() -> void:
 
 
 func _reset_car() -> void:
-	if not in_vehicle:
-		return
-	car.reset_to_road()
-	hud.show_toast("Reset to the nearest road")
+	if in_vehicle:
+		car.reset_to_road()
+		hud.show_toast("Reset to the nearest road")
+	elif car != null and car.needs_tow():
+		car.reset_to_road()
+		hud.show_toast("Car towed back to the nearest road")
 
 
 func _cycle_time() -> void:
@@ -1158,12 +1183,46 @@ func _on_joy_connection_changed(_device: int, connected: bool) -> void:
 		hud.show_toast("Controller connected" if connected else "Controller disconnected")
 
 
+## Steal a traffic car: the driveable car takes its place, paint and heading.
+func _steal_traffic_car(index: int) -> void:
+	if in_vehicle or _dying_active or traffic == null or player == null or car == null:
+		return
+	var info: Dictionary = traffic.steal_car(index)
+	if info.is_empty():
+		return
+	_end_talk()
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	_add_heat(10.0, "Stolen car")
+	_try_enter_vehicle()
+	if hud != null and in_vehicle:
+		hud.show_toast("Car stolen · it is yours now")
+
+
+## Steal a police car (when one is stopped beside Liam on foot).
+func _steal_police_car(index: int) -> bool:
+	if in_vehicle or _dying_active or police == null or player == null or car == null:
+		return false
+	var info: Dictionary = police.steal_car(index)
+	if info.is_empty():
+		return false
+	_end_talk()
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	_add_heat(12.0, "Stolen police car")
+	_try_enter_vehicle()
+	if hud != null and in_vehicle:
+		hud.show_toast("Police car stolen!")
+	return true
+
+
 func _on_car_sank() -> void:
+	if hud == null:
+		return
 	if in_vehicle:
-		hud.show_toast("Salt water in the intake - back to the road")
+		hud.show_toast("ENGINE FLOODED! Press Y to get out", 3.8)
+		if touch_controls != null:
+			touch_controls.reset_inputs()
 	else:
-		hud.show_toast("The car is in the water - back to the road")
-	car.reset_to_road()
+		hud.show_toast("The car is flooded in the water - press R or Pause > RESET TO ROAD to tow it back", 3.8)
 
 
 # ---------------------------------------------------------------------------
@@ -1345,7 +1404,9 @@ func _selftest_tick(delta: float) -> void:
 				_apply_quality(false)
 				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not hud.fps_text().is_empty()
 				var quality_ok: bool = low_ok and high_ok
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok and quality_ok
+				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
+				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok and quality_ok and door_ok and steal_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),

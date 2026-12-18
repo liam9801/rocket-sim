@@ -233,6 +233,22 @@ func animate(
 	_arm_r.rotation.x = lerp_angle(_arm_r.rotation.x, arm_r_target, arm_blend)
 
 
+## Getting out of a car: t = 1 just stepped out (ducked, arms forward),
+## t = 0 standing upright. Feet stay on the ground.
+func animate_exit(t: float) -> void:
+	if _root == null:
+		return
+	var k: float = clampf(t, 0.0, 1.0)
+	_root.position.y = -0.28 * k
+	_root.rotation.x = -0.36 * k
+	_root.rotation.z = 0.12 * k
+	_leg_l.rotation.x = 0.60 * k
+	_leg_r.rotation.x = -0.30 * k
+	_arm_l.rotation.x = 0.85 * k
+	_arm_r.rotation.x = 0.55 * k
+	_move_blend = 0.0
+
+
 func animate_death(delta: float, t: float) -> void:
 	if _root == null:
 		return

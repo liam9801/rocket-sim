@@ -459,6 +459,39 @@ func _build_police_car() -> Dictionary:
 	return {"root": root, "red": red, "blue": blue_light}
 
 
+## Index of a police car Liam is standing next to, or -1.
+func steal_candidate(pos: Vector3) -> int:
+	var best: int = -1
+	var best_score: float = 999.0
+	for i in range(_cars.size()):
+		var entry: Dictionary = _cars[i]
+		var node: Node3D = entry["node"] as Node3D
+		if not is_instance_valid(node):
+			continue
+		var local: Vector3 = node.global_transform.affine_inverse() * pos
+		if absf(local.x) <= 1.95 and absf(local.z) <= 3.6:
+			var score: float = Vector2(maxf(absf(local.x) - 0.95, 0.0), maxf(absf(local.z) - 2.1, 0.0)).length()
+			if score < best_score:
+				best_score = score
+				best = i
+	return best
+
+
+func steal_car(index: int) -> Dictionary:
+	if index < 0 or index >= _cars.size():
+		return {}
+	var entry: Dictionary = _cars[index]
+	var node: Node3D = entry["node"] as Node3D
+	if not is_instance_valid(node):
+		_cars.remove_at(index)
+		return {}
+	var tf: Transform3D = node.global_transform
+	tf.origin.y += 0.10
+	_cars.remove_at(index)
+	node.queue_free()
+	return {"transform": tf, "paint": Color(0.93, 0.94, 0.96)}
+
+
 func active_count() -> int:
 	return _cars.size()
 
