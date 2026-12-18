@@ -70,12 +70,14 @@ var sky: SkyController
 var player: Player
 var map_screen: MapScreen
 var wanted_stars: int = 0
+var quality_label: String = "HIGH"
 
 var _speedo: Speedometer
 var _map: Minimap
 var _status: PlayerStatus
 var _wanted: WantedStars
 var _waypoint_label: Label
+var _fps_label: Label
 var _crosshair: Crosshair
 var _street: Label
 var _suburb: Label
@@ -94,6 +96,7 @@ var _dialogue_text: Label
 var _location_timer: float = 0.0
 var _toast_timer: float = 0.0
 var _help_timer: float = 0.0
+var _fps_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -160,6 +163,10 @@ func _build() -> void:
 	_waypoint_label = _make_label(root, 13, Color(1.0, 0.9, 0.7, 0.95))
 	_waypoint_label.position = Vector2(28.0, 141.0)
 	_waypoint_label.text = ""
+
+	_fps_label = _make_label(root, 13, Color(0.72, 0.95, 0.78, 0.92))
+	_fps_label.position = Vector2(28.0, 164.0)
+	_fps_label.text = "FPS -- · HIGH"
 
 	_wanted = WantedStars.new()
 	_wanted.name = "WantedStars"
@@ -392,6 +399,19 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		_toast.modulate.a = clampf(_toast_timer * 1.6, 0.0, 1.0)
 
+	# On-screen FPS counter, refreshed 4 times a second.
+	_fps_timer -= delta
+	if _fps_timer <= 0.0:
+		_fps_timer = 0.25
+		var fps_now: int = int(round(Engine.get_frames_per_second()))
+		_fps_label.text = "FPS %d · %s" % [fps_now, quality_label]
+		var fps_col: Color = Color(0.72, 0.95, 0.78, 0.92)
+		if fps_now < 28:
+			fps_col = Color(1.0, 0.42, 0.34, 0.96)
+		elif fps_now < 50:
+			fps_col = Color(1.0, 0.82, 0.45, 0.95)
+		_fps_label.add_theme_color_override("font_color", fps_col)
+
 
 func show_toast(text: String, duration: float = 2.6) -> void:
 	_toast.text = text
@@ -406,6 +426,10 @@ func toggle_help() -> void:
 
 func is_help_visible() -> bool:
 	return _help.visible
+
+
+func fps_text() -> String:
+	return _fps_label.text if _fps_label != null else ""
 
 
 func set_world_markers(home_ref: HomeManager, shops_ref: ShopManager) -> void:

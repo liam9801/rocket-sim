@@ -32,6 +32,7 @@ const PAINTS: Array[Color] = [
 
 var target: Node3D
 var player_car: Car
+var max_cars: int = MAX_CARS
 
 var _cars: Array[Dictionary] = []
 var _spawn_timer: float = 0.0
@@ -43,7 +44,7 @@ func _process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = 0.4
-		if _cars.size() < MAX_CARS:
+		if _cars.size() < max_cars:
 			_spawn_car()
 
 	var origin: Vector2 = Vector2(target.global_position.x, target.global_position.z)

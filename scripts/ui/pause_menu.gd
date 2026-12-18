@@ -9,6 +9,7 @@ signal map_requested
 signal camera_requested
 signal time_requested
 signal weather_requested
+signal quality_requested
 signal reset_car_requested
 signal quit_requested
 
@@ -91,6 +92,7 @@ func _build() -> void:
 	_add_button(box, "camera", "CAMERA", func() -> void: camera_requested.emit())
 	_add_button(box, "time", "TIME OF DAY", func() -> void: time_requested.emit())
 	_add_button(box, "weather", "WEATHER", func() -> void: weather_requested.emit())
+	_add_button(box, "quality", "QUALITY: HIGH", func() -> void: quality_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
@@ -171,6 +173,11 @@ func _add_button(parent: Node, key: String, text: String, callback: Callable) ->
 func _apply_page() -> void:
 	_main_panel.visible = not _help_open
 	_help_panel.visible = _help_open
+
+
+func set_quality_text(low: bool) -> void:
+	if _buttons.has("quality"):
+		(_buttons["quality"] as Button).text = "QUALITY: LOW" if low else "QUALITY: HIGH"
 
 
 func show_help() -> void:

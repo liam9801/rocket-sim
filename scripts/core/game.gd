@@ -27,6 +27,8 @@ var sun: DirectionalLight3D
 var world_environment: WorldEnvironment
 var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
+var _post_rect: ColorRect
+var _quality_low: bool = false
 var surface: WorldSurface
 var weather_effects: WeatherEffects
 var home: HomeManager
@@ -91,6 +93,9 @@ func _ready() -> void:
 	_build_ui()
 	_build_look_pass()
 	_build_weather()
+	if not _selftest:
+		_quality_low = _load_quality()
+	_apply_quality(_quality_low)
 	var spawn_t: Transform3D = WorldData.spawn_transform()
 	player.setup_pickups(spawn_t)
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
@@ -287,6 +292,7 @@ func _build_ui() -> void:
 	touch_controls.map_requested.connect(_open_map)
 	touch_controls.pause_requested.connect(_open_pause)
 	touch_controls.interact_requested.connect(_interact_pressed)
+	touch_controls.quality_requested.connect(_toggle_quality)
 
 	var weapon_layer: CanvasLayer = CanvasLayer.new()
 	weapon_layer.name = "WeaponLayer"
@@ -314,6 +320,7 @@ func _build_ui() -> void:
 	pause_menu.camera_requested.connect(_pause_camera)
 	pause_menu.time_requested.connect(_pause_time)
 	pause_menu.weather_requested.connect(_pause_weather)
+	pause_menu.quality_requested.connect(_pause_quality)
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -372,6 +379,7 @@ func _build_look_pass() -> void:
 	post_material.shader = load(POST_SHADER_PATH) as Shader
 	rect.material = post_material
 	canvas.add_child(rect)
+	_post_rect = rect
 
 
 func _build_weather() -> void:
@@ -636,6 +644,67 @@ func _pause_time() -> void:
 func _pause_weather() -> void:
 	_resume_game()
 	_cycle_weather()
+
+
+func _pause_quality() -> void:
+	_toggle_quality()
+
+
+# ---------------------------------------------------------------------------
+# Graphics quality (Low / High) and FPS counter
+# ---------------------------------------------------------------------------
+
+func _quality_path() -> String:
+	return "user://port_melbourne.cfg"
+
+
+func _load_quality() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return false
+	return bool(cfg.get_value("video", "low_quality", false))
+
+
+func _save_quality() -> void:
+	if _selftest:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("video", "low_quality", _quality_low)
+	cfg.save(_quality_path())
+
+
+func _toggle_quality() -> void:
+	_quality_low = not _quality_low
+	_apply_quality(_quality_low)
+	_save_quality()
+	if hud != null:
+		hud.show_toast("GRAPHICS: %s" % ("LOW · shadows and glow off, shorter view, 8 cars" if _quality_low else "HIGH · full shadows, glow, view, 14 cars"))
+
+
+func _apply_quality(low: bool) -> void:
+	_quality_low = low
+	if world_environment != null and world_environment.environment != null:
+		world_environment.environment.glow_enabled = not low
+	if sun != null:
+		sun.shadow_enabled = not low
+		sun.directional_shadow_max_distance = 300.0 if low else 420.0
+	if get_viewport() != null:
+		get_viewport().scaling_3d_scale = 0.82 if low else 1.0
+	if _post_rect != null:
+		_post_rect.visible = not low
+	if chunk_manager != null:
+		chunk_manager.set_quality_low(low)
+	if traffic != null:
+		traffic.max_cars = 8 if low else TrafficManager.MAX_CARS
+	if weather_effects != null:
+		weather_effects.set_quality_low(low)
+	if hud != null:
+		hud.quality_label = "LOW" if low else "HIGH"
+	if pause_menu != null:
+		pause_menu.set_quality_text(low)
+	if touch_controls != null:
+		touch_controls.set_quality_text(low)
 
 
 func _pause_reset() -> void:
@@ -1271,16 +1340,21 @@ func _selftest_tick(delta: float) -> void:
 				var shops_n: int = shops.shop_count() if shops != null else 0
 				var shops_ok: bool = shops != null and shops.supermarket_count() >= 1 and shops.gun_shop_count() >= 1
 				var heat_ok: bool = _stars_for_heat(10.0) == 0 and _stars_for_heat(22.0) == 1 and _stars_for_heat(104.0) == 5
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok
+				_apply_quality(true)
+				var low_ok: bool = not sun.shadow_enabled and not world_environment.environment.glow_enabled and not _post_rect.visible and chunk_manager.build_radius < 1000.0 and traffic.max_cars == 8 and get_viewport().scaling_3d_scale < 0.9 and hud.quality_label == "LOW" and weather_effects.quality_low()
+				_apply_quality(false)
+				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not hud.fps_text().is_empty()
+				var quality_ok: bool = low_ok and high_ok
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok and quality_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
 					robberies.spot_count(), str(rob_ok)
 				])
-				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s heat_ok=%s new_ok=%s extra_ok=%s" % [
+				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s heat_ok=%s quality_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
-					str(help_hidden_ok), str(map_close_ok), str(heat_ok), str(new_ok), str(extra_ok)
+					str(help_hidden_ok), str(map_close_ok), str(heat_ok), str(quality_ok), hud.fps_text(), str(new_ok), str(extra_ok)
 				])
 				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and extra_ok)
 

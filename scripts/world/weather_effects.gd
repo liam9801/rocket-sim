@@ -12,6 +12,7 @@ var camera: Camera3D
 var car: Car
 
 var _rain: GPUParticles3D
+var _quality_low: bool = false
 
 
 func _ready() -> void:
@@ -63,6 +64,16 @@ func _build_rain() -> void:
 	streak.material = streak_material
 	_rain.draw_pass_1 = streak
 	add_child(_rain)
+
+
+func quality_low() -> bool:
+	return _quality_low
+
+
+func set_quality_low(low: bool) -> void:
+	_quality_low = low
+	if _rain != null:
+		_rain.amount = 550 if low else RAIN_AMOUNT
 
 
 func _process(_delta: float) -> void:

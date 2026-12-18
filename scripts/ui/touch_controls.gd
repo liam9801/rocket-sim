@@ -16,11 +16,13 @@ signal help_requested
 signal map_requested
 signal pause_requested
 signal interact_requested
+signal quality_requested
 
 var car: Car
 var player: Player
 var _drive_root: Control
 var _walk_root: Control
+var _gfx_buttons: Array[Button] = []
 
 
 func _ready() -> void:
@@ -104,7 +106,7 @@ func _add_tap(
 	button.pressed.connect(callback)
 
 
-func _add_top_button(parent: Control, text: String, left: float, right: float, callback: Callable) -> void:
+func _add_top_button(parent: Control, text: String, left: float, right: float, callback: Callable) -> Button:
 	var button: Button = _make_button(parent, text, 12)
 	button.anchor_left = 0.5
 	button.anchor_right = 0.5
@@ -122,6 +124,19 @@ func _add_top_button(parent: Control, text: String, left: float, right: float, c
 	if pressed_style != null:
 		pressed_style.set_corner_radius_all(12)
 	button.pressed.connect(callback)
+	return button
+
+
+func _add_gfx_button(parent: Control, left: float, right: float) -> void:
+	var button: Button = _add_top_button(parent, "GFX HIGH", left, right, func() -> void: quality_requested.emit())
+	button.add_theme_font_size_override("font_size", 11)
+	_gfx_buttons.append(button)
+
+
+func set_quality_text(low: bool) -> void:
+	for button: Button in _gfx_buttons:
+		if button != null and is_instance_valid(button):
+			button.text = "GFX LOW" if low else "GFX HIGH"
 
 
 func _build_drive() -> void:
@@ -166,6 +181,7 @@ func _build_drive() -> void:
 	_add_top_button(root, "RAIN", 2.0, 78.0, func() -> void: weather_requested.emit())
 	_add_top_button(root, "RESET", 86.0, 162.0, func() -> void: reset_requested.emit())
 	_add_top_button(root, "LIGHTS", 170.0, 246.0, func() -> void: headlights_requested.emit())
+	_add_gfx_button(root, 254.0, 330.0)
 
 
 func _build_walk() -> void:
@@ -226,6 +242,7 @@ func _build_walk() -> void:
 	_add_top_button(root, "MENU", -126.0, -50.0, func() -> void: pause_requested.emit())
 	_add_top_button(root, "MAP", -42.0, 34.0, func() -> void: map_requested.emit())
 	_add_top_button(root, "HELP", 42.0, 118.0, func() -> void: help_requested.emit())
+	_add_gfx_button(root, 126.0, 202.0)
 
 
 func _gui_input(event: InputEvent) -> void:

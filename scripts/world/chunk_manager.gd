@@ -12,6 +12,11 @@ var target: Node3D
 
 var built_triangles: int = 0
 
+var build_radius: float = BUILD_RADIUS
+var unload_radius: float = UNLOAD_RADIUS
+var collider_radius: float = COLLIDER_RADIUS
+var max_builds_per_frame: int = MAX_BUILDS_PER_FRAME
+
 var _chunks: Dictionary = {}
 var _queue: Array[Vector2i] = []
 var _center: Vector2i = Vector2i(999999, 999999)
@@ -19,6 +24,15 @@ var _center: Vector2i = Vector2i(999999, 999999)
 
 func _ready() -> void:
 	process_priority = 10
+
+
+## Low quality shortens how far the city streams in and keeps fewer colliders.
+func set_quality_low(low: bool) -> void:
+	build_radius = 880.0 if low else BUILD_RADIUS
+	unload_radius = 1260.0 if low else UNLOAD_RADIUS
+	collider_radius = 380.0 if low else COLLIDER_RADIUS
+	max_builds_per_frame = 1
+	_center = Vector2i(999999, 999999)
 
 
 func _process(_delta: float) -> void:
@@ -37,19 +51,19 @@ func _refresh(p: Vector2) -> void:
 	# unload far chunks
 	for key_v: Variant in _chunks.keys():
 		var key: Vector2i = key_v
-		if WorldData.chunk_rect(key).get_center().distance_to(p) > UNLOAD_RADIUS:
+		if WorldData.chunk_rect(key).get_center().distance_to(p) > unload_radius:
 			var entry: Dictionary = _chunks[key]
 			(entry["node"] as Node3D).queue_free()
 			_chunks.erase(key)
 
 	_queue.clear()
-	var reach: int = int(ceilf(BUILD_RADIUS / WorldData.CHUNK_SIZE))
+	var reach: int = int(ceilf(build_radius / WorldData.CHUNK_SIZE))
 	for cx in range(_center.x - reach, _center.x + reach + 1):
 		for cz in range(_center.y - reach, _center.y + reach + 1):
 			var key: Vector2i = Vector2i(cx, cz)
 			if _chunks.has(key) or not WorldData.chunks.has(key):
 				continue
-			if WorldData.chunk_rect(key).get_center().distance_to(p) > BUILD_RADIUS:
+			if WorldData.chunk_rect(key).get_center().distance_to(p) > build_radius:
 				continue
 			_queue.append(key)
 	var origin: Vector2 = p
@@ -60,7 +74,7 @@ func _refresh(p: Vector2) -> void:
 
 func _build_step() -> void:
 	var built: int = 0
-	while built < MAX_BUILDS_PER_FRAME and not _queue.is_empty():
+	while built < max_builds_per_frame and not _queue.is_empty():
 		var key: Vector2i = _queue.pop_front()
 		if _chunks.has(key):
 			continue
@@ -99,9 +113,9 @@ func _update_colliders(p: Vector2) -> void:
 		var entry: Dictionary = _chunks[key]
 		var distance: float = WorldData.chunk_rect(key).get_center().distance_to(p)
 		var body: Variant = entry["body"]
-		if distance < COLLIDER_RADIUS and body == null:
+		if distance < collider_radius and body == null:
 			entry["body"] = _make_body(entry)
-		elif distance > COLLIDER_RADIUS + 140.0 and body != null:
+		elif distance > collider_radius + 140.0 and body != null:
 			(body as StaticBody3D).queue_free()
 			entry["body"] = null
 
