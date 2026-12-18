@@ -4,14 +4,16 @@ extends Control
 ## steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), WHEEL (LB), FIRE (RB),
 ## RELOAD (X) and EXIT (Y). The walking layout has a move pad, AIM (LT),
 ## FIRE (RT), JUMP (A), SPRINT (L3), COVER (R3), WHEEL (RB), RELOAD (B),
-## COMBAT (X), USE (Y), PHONE (D-pad up) and a drag-anywhere area to look.
-## Top row: MENU, HELP, plus CAM / RAIN / RESET / LIGHTS while driving.
+## COMBAT (X), USE (Y), PHONE (D-pad up), FOCUS (hold, slow motion) and a
+## drag-anywhere area to look. Top row: MENU, MAP (View), plus CAM / RAIN /
+## RESET / LIGHTS while driving, and HELP while walking.
 
 signal camera_requested
 signal weather_requested
 signal reset_requested
 signal headlights_requested
 signal help_requested
+signal map_requested
 signal pause_requested
 signal interact_requested
 
@@ -131,10 +133,13 @@ func _build_drive() -> void:
 	_add_hold(root, "▶", 0.0, 1.0, 150.0, -158.0, 268.0, -58.0, func(pressed: bool) -> void:
 		if car != null:
 			car.touch_steer_right = 1.0 if pressed else 0.0, 28)
-	# handbrake
-	_add_hold(root, "HANDBRAKE\nA", 0.5, 1.0, -68.0, -108.0, 68.0, -38.0, func(pressed: bool) -> void:
+	# handbrake and focus (hold to slow time)
+	_add_hold(root, "HANDBRAKE\nA", 0.5, 1.0, -84.0, -108.0, 46.0, -38.0, func(pressed: bool) -> void:
 		if car != null:
 			car.touch_handbrake = pressed, 13)
+	_add_hold(root, "FOCUS\nHOLD", 0.5, 1.0, 54.0, -108.0, 176.0, -38.0, func(pressed: bool) -> void:
+		if player != null:
+			player.set_touch_focus(pressed), 12)
 	# pedals
 	_add_hold(root, "GAS\nRT", 1.0, 1.0, -126.0, -158.0, -26.0, -58.0, func(pressed: bool) -> void:
 		if car != null:
@@ -156,7 +161,7 @@ func _build_drive() -> void:
 			player.request_reload(), 13)
 	# top row
 	_add_top_button(root, "MENU", -250.0, -174.0, func() -> void: pause_requested.emit())
-	_add_top_button(root, "HELP", -166.0, -90.0, func() -> void: help_requested.emit())
+	_add_top_button(root, "MAP", -166.0, -90.0, func() -> void: map_requested.emit())
 	_add_top_button(root, "CAM\nB", -82.0, -6.0, func() -> void: camera_requested.emit())
 	_add_top_button(root, "RAIN", 2.0, 78.0, func() -> void: weather_requested.emit())
 	_add_top_button(root, "RESET", 86.0, 162.0, func() -> void: reset_requested.emit())
@@ -178,6 +183,10 @@ func _build_walk() -> void:
 	_add_hold(root, "▼", 0.0, 1.0, 78.0, -112.0, 148.0, -42.0, func(pressed: bool) -> void:
 		if player != null:
 			player.touch_back = pressed, 24)
+	# focus (hold to slow time)
+	_add_hold(root, "FOCUS\nHOLD", 1.0, 1.0, -344.0, -370.0, -268.0, -314.0, func(pressed: bool) -> void:
+		if player != null:
+			player.set_touch_focus(pressed), 11)
 	# action row 1
 	_add_tap(root, "PHONE\nUP", 1.0, 1.0, -344.0, -250.0, -268.0, -196.0, func() -> void:
 		if player != null:
@@ -211,8 +220,9 @@ func _build_walk() -> void:
 		if player != null:
 			player.set_touch_fire(pressed), 18)
 	# top row
-	_add_top_button(root, "MENU", -84.0, -8.0, func() -> void: pause_requested.emit())
-	_add_top_button(root, "HELP", 0.0, 76.0, func() -> void: help_requested.emit())
+	_add_top_button(root, "MENU", -126.0, -50.0, func() -> void: pause_requested.emit())
+	_add_top_button(root, "MAP", -42.0, 34.0, func() -> void: map_requested.emit())
+	_add_top_button(root, "HELP", 42.0, 118.0, func() -> void: help_requested.emit())
 
 
 func _gui_input(event: InputEvent) -> void:

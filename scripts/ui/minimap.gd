@@ -1,12 +1,14 @@
 class_name Minimap
 extends Control
-## North-up minimap drawn from the real street graph: water, roads, the player.
+## North-up minimap drawn from the real street graph: water, roads, Liam and
+## his waypoint (set on the full map opened with View).
 
 const RADIUS_METRES: float = 340.0
 const REFRESH: float = 0.08
 
 var car: Car
 var player: Player
+var map_screen: MapScreen
 
 var _timer: float = 0.0
 var _cached_roads: Array[int] = []
@@ -87,13 +89,37 @@ func _draw() -> void:
 		if pts.size() >= 2:
 			draw_polyline(pts, color, width, true)
 
+	# waypoint from the full map (pin, dotted line, edge marker when far away)
+	if map_screen != null and map_screen.has_waypoint():
+		var wp: Vector2 = map_screen.waypoint_world()
+		var rel: Vector2 = (wp - _cached_origin) * scale
+		var max_r: float = rect_size * 0.5 - 15.0
+		var dist_px: float = rel.length()
+		var far_away: bool = dist_px > max_r
+		var shown_rel: Vector2 = rel.normalized() * max_r if far_away else rel
+		var pin: Vector2 = origin_offset + shown_rel
+		if not far_away:
+			var dots: float = dist_px
+			var step: float = 13.0
+			var walked: float = step
+			while walked < dots - 8.0:
+				draw_circle(origin_offset + rel.normalized() * walked, 1.8, Color(1.0, 0.92, 0.7, 0.85))
+				walked += step
+		draw_line(pin + Vector2(0.0, 1.0), pin + Vector2(-5.5, -9.0), Color(0.05, 0.04, 0.04, 0.85), 5.5, true)
+		var head_pos: Vector2 = pin + Vector2(0.0, -11.0)
+		draw_circle(head_pos, 8.5, Color(0.05, 0.04, 0.04, 0.85))
+		draw_circle(head_pos, 6.5, Color(0.95, 0.27, 0.20))
+		draw_circle(head_pos, 2.4, Color(1.0, 1.0, 1.0))
+
 	# player arrow
-	var yaw: float = -player.look_yaw if on_foot else car.global_rotation.y
-	var head: Vector2 = origin_offset + Vector2(sin(yaw), -cos(yaw)) * 11.0
-	var left: Vector2 = origin_offset + Vector2(sin(yaw - 2.5), -cos(yaw - 2.5)) * 8.0
-	var right_pt: Vector2 = origin_offset + Vector2(sin(yaw + 2.5), -cos(yaw + 2.5)) * 8.0
-	draw_colored_polygon(PackedVector2Array([head, left, right_pt]), Color(1.0, 0.42, 0.22))
-	draw_polyline(PackedVector2Array([head, left, right_pt, head]), Color(1.0, 0.85, 0.7), 1.0, true)
+	var rot_y: float = -player.look_yaw if on_foot else car.global_rotation.y
+	var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
+	var head: Vector2 = origin_offset + fwd * 11.0
+	var left: Vector2 = origin_offset + fwd.rotated(-2.5) * 8.0
+	var right_pt: Vector2 = origin_offset + fwd.rotated(2.5) * 8.0
+	draw_colored_polygon(PackedVector2Array([head, left, right_pt]), Color(0.3, 0.58, 1.0))
+	draw_polyline(PackedVector2Array([head, left, right_pt, head]), Color(0.86, 0.93, 1.0), 1.2, true)
+	draw_circle(origin_offset, 2.2, Color(1.0, 1.0, 1.0, 0.95))
 
 	# north marker
 	draw_string(font, Vector2(size.x * 0.5 - 8.0, 18.0), "N", HORIZONTAL_ALIGNMENT_CENTER, 16.0, 12, Color(1.0, 1.0, 1.0, 0.6))

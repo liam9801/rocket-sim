@@ -8,7 +8,12 @@ signal notice(text: String)
 signal phone_toggle_requested
 signal enter_vehicle_requested
 signal water_reset_requested
+signal knocked_out
 
+const MAX_HEALTH: float = 100.0
+const REGEN_DELAY: float = 5.0
+const REGEN_RATE: float = 2.2
+const FOCUS_FACTOR: float = 0.55
 const WALK_SPEED: float = 2.5
 const SPRINT_SPEED: float = 6.2
 const AIM_SPEED: float = 1.6
@@ -39,6 +44,10 @@ var in_vehicle: bool = true
 var active_on_foot: bool = false
 var camera: Camera3D
 var mesh_rig: PlayerMesh
+var people: PedestrianManager
+var health: float = MAX_HEALTH
+var focus_active: bool = false
+var external_hint: String = ""
 
 var look_yaw: float = 0.0
 var look_pitch: float = -0.18
@@ -64,7 +73,13 @@ var touch_right: bool = false
 var touch_fire: bool = false
 var touch_aim: bool = false
 var touch_wheel: bool = false
+var touch_focus: bool = false
 
+var _l3_timer: float = -1.0
+var _r3_timer: float = -1.0
+var _chord_down: bool = false
+var _hurt_timer: float = 0.0
+var _regen_delay: float = 0.0
 var _collision: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _fire_held: bool = false
@@ -211,6 +226,9 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	_shot_pose_timer = 0.0
 	_wheel_held_prev = false
 	_cam_ready = false
+	_l3_timer = -1.0
+	_r3_timer = -1.0
+	_chord_down = false
 	_set_stance_shapes()
 	_set_active(true)
 
@@ -226,6 +244,10 @@ func leave_foot() -> void:
 	sprinting = false
 	in_cover = false
 	_fire_held = false
+	_l3_timer = -1.0
+	_r3_timer = -1.0
+	_chord_down = false
+	focus_active = false
 	reset_touch_inputs()
 
 
@@ -253,10 +275,31 @@ func reset_touch_inputs() -> void:
 	touch_fire = false
 	touch_aim = false
 	touch_wheel = false
+	touch_focus = false
 	_wheel_held_prev = false
 	_touch_jump_queued = false
 	_touch_combat_queued = false
 	_touch_reload_queued = false
+
+
+func set_touch_focus(pressed: bool) -> void:
+	touch_focus = pressed
+
+
+func take_damage(amount: float, _from_pos: Vector3) -> void:
+	if health <= 0.0:
+		return
+	health = maxf(0.0, health - amount)
+	_hurt_timer = 0.4
+	_regen_delay = REGEN_DELAY
+	if health <= 0.0:
+		knocked_out.emit()
+
+
+func restore_health() -> void:
+	health = MAX_HEALTH
+	_hurt_timer = 0.0
+	_regen_delay = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -360,12 +403,18 @@ func _physics_process(delta: float) -> void:
 	_update_phone_input()
 	_update_pickup_bob()
 	if not wheel_open:
-		_update_stance_input()
+		_update_stance_input(delta)
 	_update_movement(delta)
 	_update_foot_weapons()
 
 
 func _update_timers(delta: float) -> void:
+	_hurt_timer = maxf(0.0, _hurt_timer - delta)
+	if health > 0.0 and health < MAX_HEALTH:
+		if _regen_delay > 0.0:
+			_regen_delay = maxf(0.0, _regen_delay - delta)
+		else:
+			health = minf(MAX_HEALTH, health + REGEN_RATE * delta)
 	_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
 	_punch_cooldown = maxf(0.0, _punch_cooldown - delta)
 	_punch_timer = maxf(0.0, _punch_timer - delta)
@@ -410,11 +459,12 @@ func _update_phone_input() -> void:
 		phone_toggle_requested.emit()
 
 
-func _update_stance_input() -> void:
+func _update_stance_input(delta: float) -> void:
 	if Input.is_action_just_pressed("sprint") and not aiming and not reloading:
 		toggle_sprint()
 	if Input.is_action_just_pressed("cover"):
 		toggle_cover()
+	_update_stick_chord(delta)
 	var want_jump: bool = Input.is_action_just_pressed("jump") or _touch_jump_queued
 	_touch_jump_queued = false
 	if want_jump and grounded:
@@ -423,6 +473,36 @@ func _update_stance_input() -> void:
 			_set_stance_shapes()
 		grounded = false
 		velocity.y = JUMP_SPEED
+
+
+## L3 sprint, R3 cover, and pressing both within a short grace window is FOCUS
+## (slow motion) instead of triggering sprint or cover.
+func _update_stick_chord(delta: float) -> void:
+	var l3_held: bool = Input.is_action_pressed("stick_left_click")
+	var r3_held: bool = Input.is_action_pressed("stick_right_click")
+	if Input.is_action_just_pressed("stick_left_click"):
+		_l3_timer = 0.14
+	if Input.is_action_just_pressed("stick_right_click"):
+		_r3_timer = 0.14
+	if not _chord_down and ((_l3_timer > 0.0 and r3_held) or (_r3_timer > 0.0 and l3_held)):
+		_l3_timer = -1.0
+		_r3_timer = -1.0
+		_chord_down = true
+	if not l3_held and not r3_held:
+		_chord_down = false
+	if _l3_timer > 0.0:
+		_l3_timer -= delta
+		if _l3_timer <= 0.0:
+			_l3_timer = -1.0
+			if not _chord_down and not (l3_held and r3_held):
+				if not aiming and not reloading:
+					toggle_sprint()
+	if _r3_timer > 0.0:
+		_r3_timer -= delta
+		if _r3_timer <= 0.0:
+			_r3_timer = -1.0
+			if not _chord_down and not (l3_held and r3_held):
+				toggle_cover()
 
 
 func _update_movement(delta: float) -> void:
@@ -447,6 +527,8 @@ func _update_movement(delta: float) -> void:
 		speed = AIM_SPEED
 	elif sprinting and move_in.y > 0.1:
 		speed = SPRINT_SPEED
+	if focus_active:
+		speed *= FOCUS_FACTOR
 	if move_in.length() < 0.05:
 		speed = 0.0
 	var target_h: Vector3 = wish_dir.normalized() * speed if speed > 0.0 else Vector3.ZERO
@@ -690,6 +772,13 @@ func _do_melee() -> void:
 	var origin: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
 	var dir: Vector3 = Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 	var exclude: Array[RID] = [get_rid()]
+	if people != null:
+		var ped_hit: Dictionary = people.raycast_hit(origin, dir, MELEE_RANGE)
+		if not ped_hit.is_empty():
+			people.apply_melee(int(ped_hit["index"]), origin, 32.0)
+			_spawn_impact(ped_hit["point"] as Vector3, -dir)
+			_play_gunshot(false, 0.55, -14.0)
+			return
 	var hit: Dictionary = _raycast(origin, origin + dir * MELEE_RANGE, exclude)
 	if not hit.is_empty():
 		_spawn_impact(hit["position"] as Vector3, hit["normal"] as Vector3)
@@ -727,12 +816,24 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 	dir = _apply_spread(dir, spread)
 	var end_point: Vector3 = muzzle + dir * 140.0
 	var hit: Dictionary = _raycast(muzzle, end_point, exclude)
+	var phys_dist: float = muzzle.distance_to(end_point)
 	if not hit.is_empty():
+		phys_dist = muzzle.distance_to(hit["position"] as Vector3)
+	var ped_hit: Dictionary = {}
+	if people != null:
+		ped_hit = people.raycast_hit(muzzle, dir, phys_dist)
+	if not ped_hit.is_empty():
+		end_point = ped_hit["point"] as Vector3
+		people.apply_shot(int(ped_hit["index"]), muzzle, 16.0 if w.automatic else 34.0)
+		_spawn_impact(end_point, -dir)
+	elif not hit.is_empty():
 		end_point = hit["position"] as Vector3
 		_spawn_impact(end_point, hit["normal"] as Vector3)
 	_spawn_tracer(muzzle, end_point)
 	_spawn_flash(muzzle)
 	_play_gunshot(w.automatic, randf_range(0.94, 1.06), -9.0)
+	if people != null:
+		people.alert_gunfire(muzzle, 27.0, ped_hit.is_empty())
 
 
 func _raycast(from: Vector3, to: Vector3, exclude: Array[RID]) -> Dictionary:
@@ -866,6 +967,8 @@ func _update_camera(delta: float) -> void:
 	if _cam_pos.distance_squared_to(_cam_look) > 0.01:
 		camera.look_at(_cam_look, Vector3.UP)
 	var target_fov: float = 56.0 if aiming else (74.0 if sprinting else 70.0)
+	if focus_active:
+		target_fov -= 6.0
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 
 
@@ -1005,6 +1108,8 @@ func is_showing_crosshair() -> bool:
 func interaction_hint() -> String:
 	if not active_on_foot or wheel_open:
 		return ""
+	if not external_hint.is_empty():
+		return external_hint
 	var pickup_index: int = _nearest_pickup_index()
 	if pickup_index >= 0:
 		return "Y  Take " + String(_pickups[pickup_index]["name"])

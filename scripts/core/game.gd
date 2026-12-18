@@ -1,8 +1,8 @@
 extends Node3D
 ## Port Melbourne: Drive - entry point. Builds the environment, the streamed
-## city, the player car, the on-foot player, traffic, HUD, touch controls and
-## the look pass, then hands over. Also owns switching between driving and
-## walking, the pause menu, phone and the headless self-test.
+## city, the player car, Liam (on foot), traffic, people, police, boats,
+## robberies, HUD, touch controls, the map, the pause menu and the look pass.
+## Also owns driving/walking, wanted stars, focus mode, pause, map and selftest.
 
 const SKY_SHADER_PATH: String = "res://shaders/sky.gdshader"
 const POST_SHADER_PATH: String = "res://shaders/post_process.gdshader"
@@ -14,6 +14,11 @@ var traffic: TrafficManager
 var hud: GameHud
 var touch_controls: TouchControls
 var player: Player
+var people: PedestrianManager
+var police: PoliceManager
+var boats: BoatManager
+var robberies: RobberyManager
+var map_screen: MapScreen
 var weapon_wheel: WeaponWheel
 var phone_ui: PhoneUI
 var pause_menu: PauseMenu
@@ -27,6 +32,10 @@ var weather_effects: WeatherEffects
 
 var in_vehicle: bool = true
 var _paused: bool = false
+var _map_open: bool = false
+var wanted_stars: int = 0
+var _evade_timer: float = 0.0
+var _focus_now: bool = false
 
 var _selftest: bool = false
 var _soak: bool = false
@@ -46,6 +55,9 @@ var _selftest_foot_ammo_before: int = 0
 var _selftest_foot_ammo_after: int = 0
 var _selftest_foot_reloaded: bool = false
 var _selftest_foot_entered: bool = false
+var _selftest_focus_on: bool = false
+var _selftest_focus_off: bool = false
+var _selftest_final_foot_ok: bool = false
 
 
 func _ready() -> void:
@@ -56,11 +68,14 @@ func _ready() -> void:
 	_build_environment()
 	_build_surface()
 	_build_player()
+	_build_world_life()
 	_build_traffic()
 	_build_ui()
 	_build_look_pass()
 	_build_weather()
-	player.setup_pickups(WorldData.spawn_transform())
+	var spawn_t: Transform3D = WorldData.spawn_transform()
+	player.setup_pickups(spawn_t)
+	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	if not Input.get_connected_joypads().is_empty():
 		hud.show_toast("Controller connected")
@@ -177,11 +192,41 @@ func _build_player() -> void:
 	chunk_manager.target = car
 
 
+func _build_world_life() -> void:
+	people = PedestrianManager.new()
+	people.name = "People"
+	add_child(people)
+	people.player = player
+	people.car = car
+	people.crime.connect(_on_crime)
+	player.people = people
+	player.knocked_out.connect(_on_player_knocked_out)
+
+	police = PoliceManager.new()
+	police.name = "Police"
+	add_child(police)
+	police.car = car
+	police.player = player
+	police.people = people
+	police.busted.connect(_on_busted)
+
+	boats = BoatManager.new()
+	boats.name = "Boats"
+	add_child(boats)
+
+	robberies = RobberyManager.new()
+	robberies.name = "Robberies"
+	add_child(robberies)
+	robberies.setup(WorldData.spawn_transform().origin)
+	robberies.robbed.connect(_on_robbed)
+
+
 func _build_traffic() -> void:
 	traffic = TrafficManager.new()
 	traffic.name = "Traffic"
 	add_child(traffic)
 	traffic.target = car
+	traffic.player_car = car
 
 
 func _build_ui() -> void:
@@ -207,6 +252,7 @@ func _build_ui() -> void:
 	touch_controls.reset_requested.connect(_reset_car)
 	touch_controls.headlights_requested.connect(_toggle_headlights)
 	touch_controls.help_requested.connect(_toggle_help)
+	touch_controls.map_requested.connect(_open_map)
 	touch_controls.pause_requested.connect(_open_pause)
 	touch_controls.interact_requested.connect(_interact_pressed)
 
@@ -237,8 +283,22 @@ func _build_ui() -> void:
 	pause_menu.time_requested.connect(_pause_time)
 	pause_menu.weather_requested.connect(_pause_weather)
 	pause_menu.reset_car_requested.connect(_pause_reset)
-	pause_menu.help_requested.connect(_pause_help)
+	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
+
+	var map_layer: CanvasLayer = CanvasLayer.new()
+	map_layer.name = "MapLayer"
+	map_layer.layer = 7
+	add_child(map_layer)
+	map_screen = MapScreen.new()
+	map_screen.name = "MapScreen"
+	map_screen.player = player
+	map_screen.car = car
+	map_screen.police = police
+	map_screen.robberies = robberies
+	map_layer.add_child(map_screen)
+	map_screen.close_requested.connect(_close_map)
+	hud.map_screen = map_screen
 
 
 func _build_look_pass() -> void:
@@ -270,6 +330,10 @@ func _process(delta: float) -> void:
 	if post_material != null and car != null:
 		var speed_value: float = clampf(car.speed_kmh / 235.0, 0.0, 1.0) if in_vehicle else 0.0
 		post_material.set_shader_parameter("speed", speed_value)
+	_update_wanted(delta)
+	if hud != null:
+		hud.wanted_stars = wanted_stars
+	_update_robbery_hint()
 	if _selftest:
 		if car != null and car.abs_active:
 			_selftest_abs_seen = true
@@ -279,11 +343,16 @@ func _process(delta: float) -> void:
 func _physics_process(_delta: float) -> void:
 	if Input.is_action_just_pressed("interact"):
 		_interact_pressed()
+	_update_focus_state()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_game"):
 		_open_pause()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("open_map"):
+		_open_map()
 		get_viewport().set_input_as_handled()
 		return
 	if in_vehicle:
@@ -306,13 +375,18 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _interact_pressed() -> void:
-	if _paused or player == null:
+	if _paused or _map_open or player == null:
 		return
 	if in_vehicle:
 		if player.wheel_open:
 			return
 		_try_exit_vehicle()
 	else:
+		if player.wheel_open:
+			return
+		if robberies != null and not player.external_hint.is_empty():
+			if robberies.try_interact(player.global_position):
+				return
 		player.try_interact()
 
 
@@ -344,6 +418,8 @@ func _try_enter_vehicle() -> void:
 	player.leave_foot()
 	car.set_driver_inside(true)
 	camera_rig.set_active(true)
+	if people != null:
+		people.clear_cops()
 	_update_mode_targets()
 	touch_controls.set_mode(true)
 	phone_ui.visible = false
@@ -395,6 +471,8 @@ func _update_mode_targets() -> void:
 	var node: Node3D = car if in_vehicle else player
 	chunk_manager.target = node
 	traffic.target = node
+	if police != null:
+		police.in_vehicle = in_vehicle
 	if weather_effects != null and player != null:
 		weather_effects.camera = camera_rig.camera if in_vehicle else player.camera
 
@@ -423,9 +501,13 @@ func _on_player_notice(text: String) -> void:
 
 
 func _open_pause() -> void:
-	if _paused:
+	if _paused or _map_open:
 		return
 	_paused = true
+	_focus_now = false
+	Engine.time_scale = 1.0
+	if player != null:
+		player.focus_active = false
 	touch_controls.reset_inputs()
 	player.close_wheel(false)
 	phone_ui.visible = false
@@ -463,14 +545,150 @@ func _pause_reset() -> void:
 	_reset_car()
 
 
-func _pause_help() -> void:
+func _pause_map() -> void:
 	_resume_game()
-	_toggle_help()
+	_open_map()
 
 
 func _quit_game() -> void:
+	Engine.time_scale = 1.0
 	get_tree().paused = false
 	get_tree().quit()
+
+
+# ---------------------------------------------------------------------------
+# Liam's map, focus mode, wanted stars, robberies and police
+# ---------------------------------------------------------------------------
+
+func _open_map() -> void:
+	if _paused or _map_open or map_screen == null:
+		return
+	_map_open = true
+	_focus_now = false
+	Engine.time_scale = 1.0
+	player.focus_active = false
+	player.external_hint = ""
+	touch_controls.reset_inputs()
+	player.close_wheel(false)
+	phone_ui.visible = false
+	map_screen.open()
+	_set_mouse_visible()
+	get_tree().paused = true
+
+
+func _close_map() -> void:
+	if not _map_open:
+		return
+	_map_open = false
+	get_tree().paused = false
+	map_screen.close()
+	_set_mouse_captured(not in_vehicle)
+
+
+func _update_focus_state() -> void:
+	var want: bool = false
+	if not _paused and not _map_open and player != null:
+		var both: bool = Input.is_action_pressed("stick_left_click") and Input.is_action_pressed("stick_right_click")
+		want = both or player.touch_focus
+	_focus_now = want
+	if player != null:
+		player.focus_active = want
+	var target_scale: float = Player.FOCUS_FACTOR if want else 1.0
+	if not is_equal_approx(Engine.time_scale, target_scale):
+		Engine.time_scale = target_scale
+
+
+func _update_robbery_hint() -> void:
+	if player == null or robberies == null:
+		return
+	if not in_vehicle and player.active_on_foot and not player.wheel_open and not _paused and not _map_open:
+		player.external_hint = robberies.hint_at(player.global_position)
+	else:
+		player.external_hint = ""
+
+
+func _on_crime(stars: int, reason: String) -> void:
+	if stars <= 0:
+		return
+	var before: int = wanted_stars
+	wanted_stars = clampi(wanted_stars + stars, 0, 5)
+	_evade_timer = 0.0
+	if wanted_stars != before:
+		if police != null:
+			police.set_wanted(wanted_stars)
+		if hud != null:
+			hud.wanted_stars = wanted_stars
+			hud.show_toast("WANTED %d  ·  %s" % [wanted_stars, reason])
+
+
+func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
+	if player == null:
+		return
+	player.cash += amount
+	if people != null:
+		people.alert_robbery(pos, 30.0)
+	_on_crime(2, "Robbery")
+	if hud != null:
+		hud.show_toast("Robbed $%d from %s - police alerted" % [amount, spot_name])
+
+
+func _clear_wanted_state() -> void:
+	wanted_stars = 0
+	_evade_timer = 0.0
+	if police != null:
+		police.set_wanted(0)
+	if people != null:
+		people.clear_cops()
+		people.calm_all()
+	if hud != null:
+		hud.wanted_stars = 0
+
+
+func _update_wanted(delta: float) -> void:
+	if wanted_stars <= 0 or police == null:
+		return
+	police.in_vehicle = in_vehicle
+	var here: Vector3 = car.global_position if in_vehicle else player.global_position
+	if police.active_count() > 0 and police.nearest_distance(here) > 85.0:
+		_evade_timer += delta
+		if _evade_timer >= 18.0:
+			wanted_stars = maxi(0, wanted_stars - 1)
+			if wanted_stars == 0:
+				_clear_wanted_state()
+				if hud != null:
+					hud.show_toast("You lost the police")
+			else:
+				_evade_timer = 11.0
+				police.set_wanted(wanted_stars)
+				if hud != null:
+					hud.show_toast("Wanted level down: %d" % wanted_stars)
+	else:
+		_evade_timer = 0.0
+
+
+func _on_busted() -> void:
+	if wanted_stars <= 0:
+		return
+	var fine: int = mini(player.cash, 150)
+	player.cash = maxi(0, player.cash - fine)
+	_clear_wanted_state()
+	if in_vehicle:
+		car.reset_to_road()
+	if hud != null:
+		hud.show_toast("BUSTED! Fine $%d" % fine)
+
+
+func _on_player_knocked_out() -> void:
+	var bill: int = mini(player.cash, 100)
+	player.cash = maxi(0, player.cash - bill)
+	_clear_wanted_state()
+	player.restore_health()
+	if in_vehicle:
+		car.reset_to_road()
+	else:
+		_reset_player_on_foot()
+	if hud != null:
+		hud.show_toast("Liam was knocked out - medical bill $%d" % bill)
 
 
 func _is_headless() -> bool:
@@ -658,7 +876,49 @@ func _selftest_tick(delta: float) -> void:
 					_selftest_foot_moved, _selftest_foot_jump, _selftest_foot_ammo_before, _selftest_foot_ammo_after,
 					str(_selftest_foot_reloaded), str(_selftest_foot_entered), str(foot_ok)
 				])
-				_selftest_finish(travelled, _selftest_brake_ok, foot_ok)
+				if _soak:
+					_selftest_finish(travelled, _selftest_brake_ok, foot_ok)
+				else:
+					_selftest_final_foot_ok = foot_ok
+					Input.action_press("stick_left_click")
+					Input.action_press("stick_right_click")
+					_next_selftest_stage(11)
+		11:
+			if _selftest_stage_time > 0.18:
+				_selftest_focus_on = Engine.time_scale < 0.9 and player.focus_active
+				Input.action_release("stick_left_click")
+				Input.action_release("stick_right_click")
+				_next_selftest_stage(12)
+		12:
+			if _selftest_stage_time > 0.25:
+				_selftest_focus_off = Engine.time_scale > 0.99 and not player.focus_active
+				_open_map()
+				var opened: bool = _map_open and get_tree().paused and map_screen.visible
+				var wp: Vector2 = Vector2(car.global_position.x + 120.0, car.global_position.z + 80.0)
+				map_screen.set_waypoint_at(wp)
+				_close_map()
+				var map_ok: bool = opened and not get_tree().paused and not _map_open \
+					and not map_screen.visible and map_screen.has_waypoint() \
+					and map_screen.waypoint_world().distance_to(wp) < 0.01
+				_open_pause()
+				pause_menu.show_help()
+				var help_ok: bool = get_tree().paused and pause_menu.shows_help() and pause_menu.is_open()
+				pause_menu.show_main()
+				if pause_menu.shows_help():
+					help_ok = false
+				_resume_game()
+				if get_tree().paused or pause_menu.is_open():
+					help_ok = false
+				var peds_ok: bool = people.ped_count() > 0 and people.all_walkers_on_footpath()
+				var boats_ok: bool = boats.boat_count() > 0 and boats.all_in_water()
+				var rob_ok: bool = robberies.spot_count() >= 3 and robberies.all_spots_clear_of_road_centre()
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s extra_ok=%s" % [
+					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
+					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
+					robberies.spot_count(), str(rob_ok), str(extra_ok)
+				])
+				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and extra_ok)
 
 
 func _selftest_finish(travelled: float, brake_ok: bool, foot_ok: bool = true) -> void:
@@ -701,13 +961,13 @@ func _controller_ok() -> bool:
 		return false
 	if not _action_has_button(&"interact", 3) or not _action_has_button(&"pause_game", 6):
 		return false
-	if not _action_has_button(&"camera_mode", 1) or not _action_has_button(&"reset_car", 8):
+	if not _action_has_button(&"camera_mode", 1) or not _action_has_button(&"open_map", 4):
+		return false
+	if not _action_has_button(&"stick_left_click", 7) or not _action_has_button(&"stick_right_click", 8):
 		return false
 	if not _action_has_button(&"shift_down", 13) or not _action_has_button(&"shift_up", 14):
 		return false
 	if not _action_has_button(&"cycle_time", 11) or not _action_has_button(&"toggle_headlights", 12):
-		return false
-	if not _action_has_button(&"toggle_help", 4):
 		return false
 	# Walking: left stick move, L3 sprint, A jump, R3 cover, LT aim, RT shoot,
 	# RB weapon wheel, X combat, Y interact, D-pad up phone, B reload, right stick look.
@@ -718,8 +978,6 @@ func _controller_ok() -> bool:
 	if not _action_has_axis(&"look_left", 2, -1.0) or not _action_has_axis(&"look_right", 2, 1.0):
 		return false
 	if not _action_has_axis(&"look_up", 3, -1.0) or not _action_has_axis(&"look_down", 3, 1.0):
-		return false
-	if not _action_has_button(&"sprint", 7) or not _action_has_button(&"cover", 8):
 		return false
 	if not _action_has_button(&"jump", 0) or not _action_has_button(&"phone", 11):
 		return false

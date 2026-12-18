@@ -3,40 +3,62 @@ extends CanvasLayer
 ## Game HUD: dials, minimap, street name, clock, weapon and ammo, prompts,
 ## crosshair, help card and toasts.
 
-const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · LB wheel · RB shoot · X reload · B camera · MENU pause"
-const WALK_HINT: String = "Left stick move · L3 sprint · A jump · R3 cover · LT aim · RT shoot · RB wheel · X combat · Y use · D-pad up phone · MENU pause"
+const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
+const WALK_HINT: String = "Stick move · L3 sprint · R3 cover · LT aim · RT shoot · Y use · View MAP · Hold L3+R3 FOCUS · MENU pause"
 
 const HELP_TEXT: String = "DRIVING - CONTROLLER
-LT brake   RT accelerator   Left stick steer   A handbrake
-Y exit vehicle   B camera   LB weapon wheel (hold)   RB shoot   X reload
-D-pad left / right  shift down / up   D-pad up  time   D-pad down  headlights
-R3 reset to road   View help   Menu pause
+LT brake · RT go · Stick steer · A handbrake · Y exit · X reload
+LB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights
+View MAP · Hold L3 + R3 FOCUS (slow motion) · Menu pause
+R3 reset to road is in the pause menu (or R on keyboard).
 
 DRIVING - KEYBOARD
-W / S or Up / Down  throttle and brake   A / D or Left / Right  steer
-Space  handbrake   Q / E  shift   F  exit vehicle   Tab  weapon wheel (hold)
-Left mouse  shoot   V  reload   C  camera   R  reset   T  time   Y  weather
-L  headlights   H  hide this panel   P / Esc  pause
+W/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit
+Tab wheel · Mouse shoot · V reload · C camera · R reset
+T time · Y weather · L lights · N map · H help · P/Esc pause
 
-WALKING - CONTROLLER
-Left stick move   L3 sprint   A jump   R3 cover   Right stick look
-LT aim   RT shoot   RB weapon wheel (hold)   B reload   X combat
-Y get in vehicle / take   D-pad up phone   D-pad left / right  change weapon
-View help   Menu pause
+ON FOOT - CONTROLLER
+Stick move · L3 sprint · R3 cover · A jump · Right stick look
+LT aim · RT shoot · RB wheel (hold) · B reload · X combat · Y use/rob
+D-pad up phone · D-pad left/right weapon · View MAP
+Hold L3 + R3 FOCUS (slow motion) · Menu pause
 
-WALKING - KEYBOARD / MOUSE
-WASD move   Shift sprint   Space jump   C cover   Mouse look
-Right mouse aim   Left mouse shoot   Tab weapon wheel (hold)   V reload
-X combat   F interact / get in vehicle   Z / B change weapon   M phone
-P / Esc pause"
+ON FOOT - KEYBOARD / MOUSE
+WASD move · Shift sprint · Space jump · C cover · Mouse look
+Right mouse aim · Left mouse shoot · Tab wheel · V reload
+X combat · F use / get in / rob · Z/B weapon · M phone · N map
+P/Esc pause
+
+MAP (View or N)
+Tap / click: set waypoint · Drag: pan · Wheel or LB/RB: zoom
+A: set at cursor · X: clear · Y: centre on Liam · View/B: close
+Your waypoint shows on the minimap and its distance shows on the HUD.
+
+FOCUS MODE
+Hold both sticks down (L3 + R3) or the FOCUS touch button.
+Time and movement slow down while held. Let go to go back to normal.
+
+PEOPLE, POLICE, ROBBERIES
+People stay on footpaths and dodge your car. Shot people may fight back.
+Robbery shops are marked with $ signs. Crimes give wanted stars 1-5.
+Police chase by car, shoot on foot and bust you if you stop beside them.
+Stars fade when you get away. Boats cruise on the bay.
+
+LIAM
+You play as Liam. Your health is top left and slowly recovers."
 
 var car: Car
 var camera_rig: CarCamera
 var sky: SkyController
 var player: Player
+var map_screen: MapScreen
+var wanted_stars: int = 0
 
 var _speedo: Speedometer
 var _map: Minimap
+var _status: PlayerStatus
+var _wanted: WantedStars
+var _waypoint_label: Label
 var _crosshair: Crosshair
 var _street: Label
 var _suburb: Label
@@ -101,7 +123,35 @@ func _build() -> void:
 
 	_suburb = _make_label(root, 12, Color(0.95, 0.79, 0.38, 0.92))
 	_suburb.position = Vector2(28.0, 50.0)
-	_suburb.text = "PORT MELBOURNE · VICTORIA"
+	_suburb.text = "PORT MELBOURNE · VICTORIA · LIAM"
+
+	_status = PlayerStatus.new()
+	_status.name = "PlayerStatus"
+	_status.anchor_left = 0.0
+	_status.anchor_top = 0.0
+	_status.anchor_right = 0.0
+	_status.anchor_bottom = 0.0
+	_status.offset_left = 24.0
+	_status.offset_top = 78.0
+	_status.offset_right = 292.0
+	_status.offset_bottom = 134.0
+	root.add_child(_status)
+
+	_waypoint_label = _make_label(root, 13, Color(1.0, 0.9, 0.7, 0.95))
+	_waypoint_label.position = Vector2(28.0, 141.0)
+	_waypoint_label.text = ""
+
+	_wanted = WantedStars.new()
+	_wanted.name = "WantedStars"
+	_wanted.anchor_left = 1.0
+	_wanted.anchor_top = 0.0
+	_wanted.anchor_right = 1.0
+	_wanted.anchor_bottom = 0.0
+	_wanted.offset_left = -362.0
+	_wanted.offset_top = 372.0
+	_wanted.offset_right = -24.0
+	_wanted.offset_bottom = 408.0
+	root.add_child(_wanted)
 
 	_clock = _make_label(root, 15, Color(0.92, 0.94, 0.98, 0.85))
 	_clock.anchor_left = 1.0
@@ -200,8 +250,8 @@ func _build() -> void:
 	help_box.add_theme_constant_override("separation", 6)
 	_help.add_child(help_box)
 	var help_title: Label = _make_label(help_box, 20, Color(0.98, 0.82, 0.4))
-	help_title.text = "PORT MELBOURNE: DRIVE - CONTROLS"
-	var help_body: Label = _make_label(help_box, 12, Color(0.88, 0.91, 0.96, 0.9))
+	help_title.text = "LIAM · PORT MELBOURNE - HELP"
+	var help_body: Label = _make_label(help_box, 11, Color(0.88, 0.91, 0.96, 0.9))
 	help_body.text = HELP_TEXT
 	help_body.modulate = Color(1.0, 1.0, 1.0, 0.92)
 
@@ -225,7 +275,18 @@ func _process(delta: float) -> void:
 	_speedo.visible = not on_foot
 	_map.car = car
 	_map.player = player
+	_map.map_screen = map_screen
 	_crosshair.player = player
+	_status.player = player
+	_wanted.stars = wanted_stars
+	if map_screen != null and map_screen.has_waypoint():
+		var here: Vector3 = player.global_position if on_foot else car.global_position
+		var wp: Vector2 = map_screen.waypoint_world()
+		var wp_dist: float = Vector2(here.x, here.z).distance_to(wp)
+		var dist_txt: String = ("%.1f km" % (wp_dist / 1000.0)) if wp_dist >= 1000.0 else ("%d m" % int(round(wp_dist)))
+		_waypoint_label.text = "◆ WAYPOINT  %s  ·  %s" % [map_screen.waypoint_street(), dist_txt]
+	else:
+		_waypoint_label.text = ""
 
 	if camera_rig != null:
 		_camera_label.text = "ON FOOT" if on_foot else camera_rig.mode_name() + " CAMERA"
@@ -240,6 +301,8 @@ func _process(delta: float) -> void:
 			var reload_txt: String = "  RELOADING" if player.reloading else ""
 			_weapon.text = "%s  %d / %d%s" % [w.display_name, w.mag, w.reserve, reload_txt]
 		var status: Array[String] = []
+		if player.focus_active:
+			status.append("FOCUS")
 		if on_foot:
 			if player.sprinting:
 				status.append("SPRINT")

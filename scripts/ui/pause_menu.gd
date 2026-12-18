@@ -2,17 +2,22 @@ class_name PauseMenu
 extends CanvasLayer
 ## Pause menu opened with the Menu / Start button, Esc or P. Runs while the
 ## tree is paused and is navigable with the controller, keyboard, mouse or touch.
+## It has two pages: the main button list and an internal HELP page.
 
 signal resume_requested
+signal map_requested
 signal camera_requested
 signal time_requested
 signal weather_requested
 signal reset_car_requested
-signal help_requested
 signal quit_requested
 
 var _buttons: Dictionary = {}
 var _is_open: bool = false
+var _help_open: bool = false
+var _main_panel: PanelContainer
+var _help_panel: PanelContainer
+var _help_scroll: ScrollContainer
 
 
 func _ready() -> void:
@@ -45,21 +50,23 @@ func _build() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(dim)
 
-	var panel: PanelContainer = PanelContainer.new()
-	panel.anchor_left = 0.5
-	panel.anchor_right = 0.5
-	panel.anchor_top = 0.5
-	panel.anchor_bottom = 0.5
-	panel.offset_left = -230.0
-	panel.offset_right = 230.0
-	panel.offset_top = -300.0
-	panel.offset_bottom = 300.0
-	panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.042, 0.062, 0.96), Color(1.0, 1.0, 1.0, 0.14), 1))
-	root.add_child(panel)
+	# main page
+	_main_panel = PanelContainer.new()
+	_main_panel.name = "MainPanel"
+	_main_panel.anchor_left = 0.5
+	_main_panel.anchor_right = 0.5
+	_main_panel.anchor_top = 0.5
+	_main_panel.anchor_bottom = 0.5
+	_main_panel.offset_left = -230.0
+	_main_panel.offset_right = 230.0
+	_main_panel.offset_top = -332.0
+	_main_panel.offset_bottom = 332.0
+	_main_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.042, 0.062, 0.96), Color(1.0, 1.0, 1.0, 0.14), 1))
+	root.add_child(_main_panel)
 
 	var box: VBoxContainer = VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	panel.add_child(box)
+	box.add_theme_constant_override("separation", 8)
+	_main_panel.add_child(box)
 
 	var title: Label = Label.new()
 	title.text = "PAUSED"
@@ -69,7 +76,7 @@ func _build() -> void:
 	box.add_child(title)
 
 	var subtitle: Label = Label.new()
-	subtitle.text = "PORT MELBOURNE: DRIVE"
+	subtitle.text = "LIAM · PORT MELBOURNE"
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.add_theme_font_size_override("font_size", 12)
 	subtitle.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92, 0.75))
@@ -80,19 +87,71 @@ func _build() -> void:
 	box.add_child(spacer)
 
 	_add_button(box, "resume", "RESUME", func() -> void: resume_requested.emit())
+	_add_button(box, "map", "MAP", func() -> void: map_requested.emit())
 	_add_button(box, "camera", "CAMERA", func() -> void: camera_requested.emit())
 	_add_button(box, "time", "TIME OF DAY", func() -> void: time_requested.emit())
 	_add_button(box, "weather", "WEATHER", func() -> void: weather_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
-	_add_button(box, "help", "CONTROLS", func() -> void: help_requested.emit())
+	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
+
+	# help page
+	_help_panel = PanelContainer.new()
+	_help_panel.name = "HelpPanel"
+	_help_panel.anchor_left = 0.5
+	_help_panel.anchor_right = 0.5
+	_help_panel.anchor_top = 0.5
+	_help_panel.anchor_bottom = 0.5
+	_help_panel.offset_left = -330.0
+	_help_panel.offset_right = 330.0
+	_help_panel.offset_top = -336.0
+	_help_panel.offset_bottom = 336.0
+	_help_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.042, 0.062, 0.97), Color(1.0, 1.0, 1.0, 0.14), 1))
+	_help_panel.visible = false
+	root.add_child(_help_panel)
+
+	var help_box: VBoxContainer = VBoxContainer.new()
+	help_box.add_theme_constant_override("separation", 8)
+	_help_panel.add_child(help_box)
+
+	var help_title: Label = Label.new()
+	help_title.text = "HELP · CONTROLS"
+	help_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help_title.add_theme_font_size_override("font_size", 26)
+	help_title.add_theme_color_override("font_color", Color(0.98, 0.82, 0.4))
+	help_box.add_child(help_title)
+
+	var help_sub: Label = Label.new()
+	help_sub.text = "LIAM · PORT MELBOURNE · CONTROLLER, KEYBOARD, MAP, FOCUS, POLICE"
+	help_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help_sub.add_theme_font_size_override("font_size", 10)
+	help_sub.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92, 0.75))
+	help_box.add_child(help_sub)
+
+	_help_scroll = ScrollContainer.new()
+	_help_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_help_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_help_scroll.focus_mode = Control.FOCUS_ALL
+	help_box.add_child(_help_scroll)
+	var help_body: Label = Label.new()
+	help_body.name = "HelpText"
+	help_body.text = GameHud.HELP_TEXT
+	help_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help_body.custom_minimum_size = Vector2(600.0, 0.0)
+	help_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	help_body.add_theme_font_size_override("font_size", 11)
+	help_body.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96, 0.94))
+	help_body.add_theme_constant_override("line_spacing", 2)
+	_help_scroll.add_child(help_body)
+
+	_add_button(help_box, "back", "BACK", func() -> void: show_main())
 
 
 func _add_button(parent: Node, key: String, text: String, callback: Callable) -> void:
 	var button: Button = Button.new()
 	button.text = text
 	button.focus_mode = Control.FOCUS_ALL
-	button.custom_minimum_size = Vector2(0.0, 46.0)
+	button.custom_minimum_size = Vector2(0.0, 44.0)
 	button.add_theme_font_size_override("font_size", 17)
 	button.add_theme_color_override("font_color", Color(0.92, 0.94, 0.97))
 	button.add_theme_color_override("font_focus_color", Color(1.0, 0.97, 0.9))
@@ -109,8 +168,33 @@ func _add_button(parent: Node, key: String, text: String, callback: Callable) ->
 	_buttons[key] = button
 
 
+func _apply_page() -> void:
+	_main_panel.visible = not _help_open
+	_help_panel.visible = _help_open
+
+
+func show_help() -> void:
+	_help_open = true
+	_apply_page()
+	if _help_scroll != null:
+		_help_scroll.scroll_vertical = 0
+	(_buttons["back"] as Button).call_deferred("grab_focus")
+
+
+func show_main() -> void:
+	_help_open = false
+	_apply_page()
+	(_buttons["resume"] as Button).call_deferred("grab_focus")
+
+
+func shows_help() -> bool:
+	return _is_open and _help_open
+
+
 func open(in_vehicle: bool) -> void:
 	_is_open = true
+	_help_open = false
+	_apply_page()
 	visible = true
 	(_buttons["camera"] as Button).visible = in_vehicle
 	(_buttons["reset"] as Button).visible = in_vehicle
@@ -119,6 +203,7 @@ func open(in_vehicle: bool) -> void:
 
 func close() -> void:
 	_is_open = false
+	_help_open = false
 	visible = false
 
 
@@ -129,6 +214,13 @@ func is_open() -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_open:
 		return
-	if event.is_action_pressed("pause_game") or event.is_action_pressed("ui_cancel"):
+	if event.is_action_pressed("pause_game"):
 		get_viewport().set_input_as_handled()
 		resume_requested.emit()
+		return
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		if _help_open:
+			show_main()
+		else:
+			resume_requested.emit()

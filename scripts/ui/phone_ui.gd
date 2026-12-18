@@ -1,7 +1,7 @@
 class_name PhoneUI
 extends Control
-## In-game phone shown with D-pad up (or M). Shows the time, weather, the
-## street you are on and your cash.
+## Liam's in-game phone shown with D-pad up (or M). Shows the time, weather,
+## the street you are on, his cash and short messages.
 
 var player: Player
 var sky: SkyController
@@ -65,7 +65,7 @@ func _draw() -> void:
 		minutes = int(floor((sky.time_of_day - float(hours)) * 60.0))
 		weather = sky.weather_name()
 		night = sky.is_night()
-	draw_string(font, Vector2(sx + 22.0, sy + 34.0), "PORT MELBOURNE", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.98, 0.82, 0.4, 0.95))
+	draw_string(font, Vector2(sx + 22.0, sy + 34.0), "LIAM'S PHONE · PORT MELBOURNE", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.98, 0.82, 0.4, 0.95))
 	draw_string(font, Vector2(sx + sw - 92.0, sy + 34.0), "LTE  ▮▮▮", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.8, 0.88, 0.95, 0.7))
 
 	# clock
@@ -89,8 +89,9 @@ func _draw() -> void:
 	card_y += 92.0
 	draw_style_box(_style(Color(0.09, 0.13, 0.18, 0.95), Color(1.0, 1.0, 1.0, 0.08), 14, 1), Rect2(card_x, card_y, card_w, 156.0))
 	draw_string(font, Vector2(card_x + 16.0, card_y + 28.0), "MESSAGES", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.72, 0.85, 0.8))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 62.0), "No new messages.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 17, Color(0.93, 0.95, 0.97))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 90.0), "Drive, walk the streets,", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 110.0), "and collect what you find.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
+	draw_string(font, Vector2(card_x + 16.0, card_y + 60.0), "Liam, you are in Port Melbourne.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 14, Color(0.93, 0.95, 0.97))
+	draw_string(font, Vector2(card_x + 16.0, card_y + 88.0), "Rob the $ shops for quick cash.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
+	draw_string(font, Vector2(card_x + 16.0, card_y + 108.0), "Lose the cops to clear stars.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
+	draw_string(font, Vector2(card_x + 16.0, card_y + 130.0), "View opens the map on your minimap.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color(0.7, 0.76, 0.84, 0.7))
 
 	draw_string(font, Vector2(sx, sy + sh - 26.0), "D-pad up or M to close", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.75, 0.82, 0.9, 0.55))

@@ -1,11 +1,21 @@
 class_name TrafficManager
 extends Node3D
 ## Ambient traffic: cars cruise the real street graph near the player, turning at
-## junctions and obeying one-way tags, and despawn when they wander off.
+## junctions. Each car has a visible driver (and often a passenger), and traffic
+## brakes and swerves to dodge Liam's car when he drives at it.
 
 const MAX_CARS: int = 14
 const CULL_DISTANCE: float = 900.0
 const SPAWN_RADIUS: float = 420.0
+
+const SHIRTS: Array[Color] = [
+	Color(0.16, 0.20, 0.28), Color(0.38, 0.12, 0.12), Color(0.14, 0.28, 0.20),
+	Color(0.48, 0.44, 0.36), Color(0.20, 0.20, 0.22), Color(0.56, 0.34, 0.12),
+]
+const SKIN_TONES: Array[Color] = [
+	Color(0.78, 0.58, 0.46), Color(0.66, 0.46, 0.34), Color(0.88, 0.69, 0.56),
+	Color(0.52, 0.35, 0.25),
+]
 
 const PAINTS: Array[Color] = [
 	Color(0.82, 0.82, 0.84),
@@ -18,6 +28,7 @@ const PAINTS: Array[Color] = [
 ]
 
 var target: Node3D
+var player_car: Car
 
 var _cars: Array[Dictionary] = []
 var _spawn_timer: float = 0.0
@@ -89,6 +100,9 @@ func _spawn_car() -> void:
 		"dir": direction,
 		"speed": maxf(speed, 5.5),
 		"yaw": 0.0,
+		"lateral": 0.0,
+		"lateral_target": 0.0,
+		"evade_hold": 0.0,
 	}
 	_cars.append(entry)
 	_place(entry)
@@ -99,6 +113,50 @@ func _drive(entry: Dictionary, delta: float) -> void:
 	var offset: float = float(entry["offset"])
 	var direction: float = float(entry["dir"])
 	var speed: float = float(entry["speed"])
+	var lateral: float = float(entry["lateral"])
+
+	# brake and swerve to dodge Liam's car when he is about to hit this car
+	var evade_active: bool = false
+	if player_car != null and is_instance_valid(player_car) and player_car.driver_inside:
+		var base_point: Vector2 = road.point_at_offset(clampf(offset, 0.0, road.length))
+		var dir_now: Vector2 = road.direction_at_offset(clampf(offset, 0.0, road.length)) * signf(direction)
+		var right_now: Vector2 = Vector2(-dir_now.y, dir_now.x)
+		var my_pos: Vector2 = base_point + right_now * lateral
+		var pcar: Vector2 = Vector2(player_car.global_position.x, player_car.global_position.z)
+		var pvel: Vector2 = Vector2(player_car.linear_velocity.x, player_car.linear_velocity.z)
+		var rel: Vector2 = my_pos - pcar
+		var rel_dist: float = rel.length()
+		var p_speed: float = pvel.length()
+		if rel_dist < 42.0 and p_speed > 2.0:
+			var speed_sq: float = maxf(pvel.length_squared(), 1.0)
+			var t: float = clampf(rel.dot(pvel) / speed_sq, 0.0, 2.2)
+			var miss: Vector2 = my_pos - (pcar + pvel * t)
+			var closing: float = pvel.dot(rel)
+			var lane_limit: float = maxf(road.width * 0.5 - 1.35, 0.6)
+			if t > 0.05 and closing > 0.5 and miss.length() < 4.2:
+				var player_lat: float = (pcar - base_point).dot(right_now)
+				var away: float = -1.0 if player_lat > 0.0 else 1.0
+				entry["lateral_target"] = away * lane_limit
+				entry["evade_hold"] = 1.15
+				evade_active = true
+				speed *= 0.55
+			# stopped or crawling in front of Liam's car: brake and pull aside
+			var ahead: float = (pcar - my_pos).dot(dir_now)
+			var side: float = absf((pcar - my_pos).dot(right_now))
+			if ahead > 2.0 and ahead < 16.0 and side < 2.1:
+				speed = minf(speed, maxf(2.0, float(entry["speed"]) * 0.25))
+				evade_active = true
+				entry["evade_hold"] = maxf(float(entry["evade_hold"]), 0.7)
+				if absf(float(entry["lateral_target"])) < 0.1:
+					var plat: float = (pcar - base_point).dot(right_now)
+					entry["lateral_target"] = (-1.0 if plat > 0.0 else 1.0) * lane_limit
+	if not evade_active:
+		entry["evade_hold"] = maxf(0.0, float(entry["evade_hold"]) - delta)
+		if float(entry["evade_hold"]) <= 0.0:
+			entry["lateral_target"] = 0.0
+	var target_lat: float = clampf(float(entry["lateral_target"]), -maxf(road.width * 0.5 - 1.35, 0.6), maxf(road.width * 0.5 - 1.35, 0.6))
+	lateral = move_toward(lateral, target_lat, 5.5 * delta)
+	entry["lateral"] = lateral
 	offset += direction * speed * delta
 
 	if offset > road.length + 0.5 or offset < -0.5:
@@ -123,6 +181,9 @@ func _drive(entry: Dictionary, delta: float) -> void:
 				entry["dir"] = 1.0 if next_road.node_start == junction else -1.0
 			offset = 0.0 if forward_through else next_road.length
 			entry["offset"] = offset
+			entry["lateral"] = 0.0
+			entry["lateral_target"] = 0.0
+			entry["evade_hold"] = 0.0
 			_place(entry)
 			return
 
@@ -133,9 +194,11 @@ func _drive(entry: Dictionary, delta: float) -> void:
 func _place(entry: Dictionary) -> void:
 	var road: RoadData = entry["road"] as RoadData
 	var offset: float = clampf(float(entry["offset"]), 0.0, road.length)
-	var point: Vector2 = road.point_at_offset(offset)
 	var direction: float = float(entry["dir"])
 	var dir: Vector2 = road.direction_at_offset(offset) * signf(direction)
+	var lateral: float = float(entry["lateral"])
+	var base: Vector2 = road.point_at_offset(offset)
+	var point: Vector2 = base + Vector2(-dir.y, dir.x) * lateral
 	var y: float = WorldData.driving_surface_height(point)
 	var target_yaw: float = atan2(-dir.x, -dir.y)
 	var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
@@ -174,11 +237,17 @@ func _build_car(paint: Color) -> AnimatableBody3D:
 	cabin.mesh = cabin_mesh
 	cabin.position = Vector3(0.0, 1.28, 0.1)
 	var glass: StandardMaterial3D = StandardMaterial3D.new()
-	glass.albedo_color = Color(0.06, 0.08, 0.11)
-	glass.metallic = 0.5
-	glass.roughness = 0.08
+	glass.albedo_color = Color(0.10, 0.14, 0.19, 0.62)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic = 0.35
+	glass.roughness = 0.10
 	cabin.material_override = glass
 	body.add_child(cabin)
+
+	# driver (right-hand drive) and an occasional passenger
+	_add_occupant(body, 0.36, true)
+	if randf() < 0.55:
+		_add_occupant(body, -0.36, false)
 
 	var wheel_material: StandardMaterial3D = StandardMaterial3D.new()
 	wheel_material.albedo_color = Color(0.05, 0.05, 0.055)
@@ -224,3 +293,62 @@ func _build_car(paint: Color) -> AnimatableBody3D:
 		body.add_child(tail)
 
 	return body
+
+
+func _add_occupant(body: AnimatableBody3D, x: float, is_driver: bool) -> void:
+	var shirt_mat: StandardMaterial3D = StandardMaterial3D.new()
+	shirt_mat.albedo_color = SHIRTS[randi() % SHIRTS.size()]
+	shirt_mat.roughness = 0.85
+	var skin_mat: StandardMaterial3D = StandardMaterial3D.new()
+	skin_mat.albedo_color = SKIN_TONES[randi() % SKIN_TONES.size()]
+	skin_mat.roughness = 0.75
+	var hair_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hair_mat.albedo_color = Color(0.08, 0.07, 0.06) if randf() < 0.7 else Color(0.42, 0.30, 0.16)
+	hair_mat.roughness = 0.92
+	# torso
+	var torso: MeshInstance3D = MeshInstance3D.new()
+	var torso_mesh: BoxMesh = BoxMesh.new()
+	torso_mesh.size = Vector3(0.34, 0.36, 0.20)
+	torso.mesh = torso_mesh
+	torso.position = Vector3(x, 1.20, 0.15 if is_driver else 0.25)
+	torso.material_override = shirt_mat
+	body.add_child(torso)
+	# head
+	var head: MeshInstance3D = MeshInstance3D.new()
+	var head_mesh: SphereMesh = SphereMesh.new()
+	head_mesh.radius = 0.105
+	head_mesh.height = 0.21
+	head_mesh.radial_segments = 10
+	head_mesh.rings = 5
+	head.mesh = head_mesh
+	head.position = Vector3(x, 1.46, 0.15 if is_driver else 0.25)
+	head.material_override = skin_mat
+	body.add_child(head)
+	# hair cap
+	var hair: MeshInstance3D = MeshInstance3D.new()
+	var hair_mesh: BoxMesh = BoxMesh.new()
+	hair_mesh.size = Vector3(0.22, 0.08, 0.22)
+	hair.mesh = hair_mesh
+	hair.position = Vector3(x, 1.55, 0.15 if is_driver else 0.25)
+	hair.material_override = hair_mat
+	body.add_child(hair)
+	if is_driver:
+		# steering wheel
+		var wheel: MeshInstance3D = MeshInstance3D.new()
+		var wheel_mesh: TorusMesh = TorusMesh.new()
+		wheel_mesh.inner_radius = 0.12
+		wheel_mesh.outer_radius = 0.17
+		wheel_mesh.rings = 12
+		wheel_mesh.ring_segments = 8
+		wheel.mesh = wheel_mesh
+		wheel.position = Vector3(x, 1.17, -0.22)
+		wheel.rotation = Vector3(0.35, 0.0, 0.0)
+		wheel.material_override = wheel_material_placeholder()
+		body.add_child(wheel)
+
+
+func wheel_material_placeholder() -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.04, 0.04, 0.045)
+	mat.roughness = 0.8
+	return mat
