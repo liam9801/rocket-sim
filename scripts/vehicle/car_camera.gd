@@ -52,8 +52,8 @@ func _process(delta: float) -> void:
 
 	match mode:
 		Mode.HOOD:
-			var hood_position: Vector3 = car_position + car_transform.basis.y * 1.12 - forward * 0.55
-			var hood_look: Vector3 = car_position + forward * 30.0 + car_transform.basis.y * 1.0
+			var hood_position: Vector3 = car_position + car_transform.basis.y * 1.04 - forward * 1.05
+			var hood_look: Vector3 = car_position + forward * 30.0 + car_transform.basis.y * 0.85
 			_apply_smooth(hood_position, hood_look, delta, 26.0)
 			camera.fov = lerpf(70.0, 88.0, speed_ratio)
 		Mode.CINEMATIC:
@@ -64,7 +64,7 @@ func _process(delta: float) -> void:
 			camera.fov = lerpf(38.0, 48.0, speed_ratio)
 		_:
 			var distance: float = 6.3 + speed_ratio * 2.6
-			var height: float = 2.25 + speed_ratio * 0.35
+			var height: float = 2.35 + speed_ratio * 0.35
 			var desired: Vector3 = car_position + back * distance + car_transform.basis.y * height
 			var look_at: Vector3 = car_position + forward * (8.0 + speed_ratio * 22.0) + car_transform.basis.y * 1.0
 			desired.y = maxf(desired.y, WorldData.driving_surface_height(Vector2(desired.x, desired.z)) + 0.85)

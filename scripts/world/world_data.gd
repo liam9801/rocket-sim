@@ -442,4 +442,4 @@ func spawn_transform() -> Transform3D:
 	# the car's forward axis is -Z, so face it along the road direction
 	var basis_yaw: float = atan2(-dir.x, -dir.y)
 	var y: float = ROAD_SURFACE_Y + road.height_at_offset(offset)
-	return Transform3D(Basis(Vector3.UP, basis_yaw), Vector3(point.x, y + 0.7, point.y))
+	return Transform3D(Basis(Vector3.UP, basis_yaw), Vector3(point.x, y + 0.10, point.y))

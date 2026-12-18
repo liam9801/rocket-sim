@@ -25,6 +25,9 @@ var _selftest_time: float = 0.0
 var _selftest_stage: int = 0
 var _selftest_start: Vector3 = Vector3.ZERO
 var _selftest_rain_wetness: float = 0.0
+var _selftest_accel_speed: float = 0.0
+var _selftest_brake_pos: Vector3 = Vector3.ZERO
+var _selftest_abs_seen: bool = false
 
 
 func _ready() -> void:
@@ -204,6 +207,8 @@ func _process(delta: float) -> void:
 	if post_material != null and car != null:
 		post_material.set_shader_parameter("speed", clampf(car.speed_kmh / 235.0, 0.0, 1.0))
 	if _selftest:
+		if car != null and car.abs_active:
+			_selftest_abs_seen = true
 		_selftest_tick(delta)
 
 
@@ -297,17 +302,39 @@ func _selftest_tick(delta: float) -> void:
 		_selftest_stage = 3
 		Input.action_release("accelerate")
 		var travelled: float = car.global_position.distance_to(_selftest_start)
-		var weather_ok: bool = _selftest_rain_wetness > 0.8 and sky_controller.wetness < 0.6 and sky_controller.weather_name() == "CLEAR"
-		var controller_ok: bool = _controller_ok()
-		var ok: bool = travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0 and weather_ok and controller_ok
 		print("SELFTEST drove=%.1fm speed=%.1fkm/h gear=%d rpm=%.0f travelled_ok=%s" % [
 			travelled, car.speed_kmh, car.gear, car.rpm, str(travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0)
 		])
-		print("SELFTEST weather_ok=%s wetness=%.2f rain=%.2f controller_ok=%s" % [
-			str(weather_ok), sky_controller.wetness, sky_controller.rain_amount, str(controller_ok)
+		_selftest_accel_speed = car.speed_kmh
+		_selftest_brake_pos = car.global_position
+		if _soak:
+			_selftest_finish(travelled, true)
+		else:
+			Input.action_press("brake")
+	elif _selftest_stage == 3 and _selftest_time > 7.2:
+		_selftest_stage = 4
+		Input.action_release("brake")
+		var travelled: float = car.global_position.distance_to(_selftest_start)
+		var brake_distance: float = car.global_position.distance_to(_selftest_brake_pos)
+		var speed_after: float = car.speed_kmh
+		# 1.2 s of full braking must scrub at least 15 km/h inside 30 m without reversing.
+		var brake_ok: bool = _selftest_accel_speed > 25.0 and speed_after < _selftest_accel_speed - 15.0 \
+			and brake_distance < 30.0 and car.speed_mps > -0.5
+		print("SELFTEST braking from=%.1f to=%.1fkm/h distance=%.1fm abs=%s brake_ok=%s" % [
+			_selftest_accel_speed, speed_after, brake_distance, str(_selftest_abs_seen), str(brake_ok)
 		])
-		print("SELFTEST %s" % ("PASS" if ok else "FAIL"))
-		get_tree().quit(0 if ok else 1)
+		_selftest_finish(travelled, brake_ok)
+
+
+func _selftest_finish(travelled: float, brake_ok: bool) -> void:
+	var weather_ok: bool = _selftest_rain_wetness > 0.8 and sky_controller.wetness < 0.6 and sky_controller.weather_name() == "CLEAR"
+	var controller_ok: bool = _controller_ok()
+	var ok: bool = travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0 and weather_ok and controller_ok and brake_ok
+	print("SELFTEST weather_ok=%s wetness=%.2f rain=%.2f controller_ok=%s" % [
+		str(weather_ok), sky_controller.wetness, sky_controller.rain_amount, str(controller_ok)
+	])
+	print("SELFTEST %s" % ("PASS" if ok else "FAIL"))
+	get_tree().quit(0 if ok else 1)
 
 
 func _has_joypad_event(action: StringName) -> bool:

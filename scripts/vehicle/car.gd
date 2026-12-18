@@ -1,36 +1,79 @@
 class_name Car
 extends RigidBody3D
-## Raycast-free arcade-sim car: four analytic suspension struts sample the city
-## surface, a torque-curve engine drives the rear wheels through a six speed
-## gearbox, and tyre forces work inside a friction circle. Handles bridges,
-## grass, gravel and water.
+## Rigid-body road car: four struts with progressive springs, bump stops,
+## dampers and anti-roll bars; slip-angle and slip-ratio tyres with load
+## sensitivity, a combined grip circle and ABS; a torque-curve engine, six-speed
+## automatic with manual override (Q/E, LB/RB), engine braking and torque
+## converter creep. Handles bridges, grass, gravel, wet roads and water.
 
 signal sank
 
+# ---- chassis ----
+const BODY_MASS: float = 1420.0
 const WHEEL_RADIUS: float = 0.35
 const WHEEL_WIDTH: float = 0.26
+const WHEELBASE: float = 2.62
+const TRACK_FRONT: float = 1.68
+const WHEEL_MOUNT_Y: float = 0.58
+const CENTER_OF_MASS: Vector3 = Vector3(0.0, 0.44, 0.06)
+
+# ---- suspension ----
 const REST_LENGTH: float = 0.30
-const TRAVEL: float = 0.22
-const SPRING: float = 48000.0
-const DAMPER: float = 4600.0
-const BODY_MASS: float = 1380.0
-const PEAK_TORQUE: float = 470.0
+const TRAVEL: float = 0.20
+const SPRING: float = 42000.0
+const DAMPER_BUMP: float = 3600.0
+const DAMPER_REBOUND: float = 5200.0
+const BUMP_STOP_START: float = 0.12
+const BUMP_STOP_RATE: float = 180000.0
+const ANTI_ROLL_FRONT: float = 18000.0
+const ANTI_ROLL_REAR: float = 12000.0
+
+# ---- engine and drivetrain ----
+const PEAK_TORQUE: float = 450.0
 const IDLE_RPM: float = 850.0
 const REDLINE_RPM: float = 7200.0
 const FINAL_DRIVE: float = 3.75
 const GEAR_RATIOS: Array[float] = [3.55, 2.42, 1.86, 1.48, 1.22, 1.02]
 const REVERSE_RATIO: float = 3.10
-const MAX_STEER: float = 0.58
-const BRAKE_FORCE: float = 24000.0
-const DRAG_COEFF: float = 0.62
-const ROLLING_RESISTANCE: float = 24.0
-const DOWNFORCE: float = 3.4
+const DRIVETRAIN_EFFICIENCY: float = 0.9
+const ENGINE_BRAKE_TORQUE: float = 36.0
+const CREEP_TORQUE: float = 42.0
+const CONVERTER_STALL: float = 1500.0
+const SHIFT_UP_TIME: float = 0.26
+const SHIFT_DOWN_TIME: float = 0.22
+
+# ---- brakes and steering ----
+const MAX_STEER: float = 0.55
+const STEER_LATERAL_REF: float = 8.5
+const FRONT_BRAKE_TORQUE: float = 1750.0
+const REAR_BRAKE_TORQUE: float = 950.0
+const HANDBRAKE_TORQUE: float = 2600.0
+const BRAKE_BLEND: float = 0.35
+
+# ---- tyres ----
+const WHEEL_INERTIA: float = 1.5
+const ENGINE_INERTIA: float = 0.20
+const LOW_SPEED_REF: float = 2.0
+const LOAD_SENSITIVITY: float = 0.10
+const LAT_PEAK: float = 0.13
+const LONG_PEAK: float = 0.11
+const SLIDE_RATIO: float = 0.72
+const LOOSE_LAT_PEAK: float = 0.20
+const LOOSE_LONG_PEAK: float = 0.17
+const LOOSE_SLIDE_RATIO: float = 0.86
+const WET_LAT_PEAK: float = 0.15
+const WET_LONG_PEAK: float = 0.13
+const WET_SLIDE_RATIO: float = 0.66
+
+# ---- aerodynamics ----
+const DRAG_COEFF: float = 0.40
+const DOWNFORCE_COEFF: float = 0.22
 
 const WHEEL_LOCAL: Array[Vector3] = [
-	Vector3(-0.83, 0.0, -1.30),
-	Vector3(0.83, 0.0, -1.30),
-	Vector3(-0.85, 0.0, 1.32),
-	Vector3(0.85, 0.0, 1.32),
+	Vector3(-0.84, WHEEL_MOUNT_Y, -1.30),
+	Vector3(0.84, WHEEL_MOUNT_Y, -1.30),
+	Vector3(-0.85, WHEEL_MOUNT_Y, 1.32),
+	Vector3(0.85, WHEEL_MOUNT_Y, 1.32),
 ]
 
 var paint_color: Color = Color(0.62, 0.07, 0.08)
@@ -39,7 +82,9 @@ var throttle: float = 0.0
 var brake_input: float = 0.0
 var steer_input: float = 0.0
 var handbrake: bool = false
-var autopilot: bool = false
+var braking: bool = false
+var abs_active: bool = false
+var wheelspin: float = 0.0
 
 # touch input, written by the on-screen controls
 var touch_throttle: float = 0.0
@@ -60,12 +105,25 @@ var road_wetness: float = 0.0
 
 var _steer_angle: float = 0.0
 var _shift_timer: float = 0.0
+var _manual_timer: float = 0.0
+var _axle_torque: float = 0.0
+var _tcs_cut: float = 0.0
+var _nominal_load: float = BODY_MASS * 9.81 * 0.25
 var _compression: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _prev_compression: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _spring_force: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _arb_force: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _wheel_load: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _wheel_omega: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _wheel_spin: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _abs_level: PackedFloat32Array = PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
+var _touching: Array[bool] = [false, false, false, false]
+var _contact_offset: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var _wheel_pivots: Array[Node3D] = []
 var _wheel_spins: Array[Node3D] = []
 var _headlights: Array[SpotLight3D] = []
+var _brake_material: StandardMaterial3D = null
+var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
 var _audio: CarAudio = null
@@ -75,22 +133,32 @@ func _ready() -> void:
 	mass = BODY_MASS
 	gravity_scale = 1.0
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0.0, -0.16, 0.0)
-	linear_damp = 0.02
-	angular_damp = 0.6
+	center_of_mass = CENTER_OF_MASS
+	# Replace the project default damping; aero drag is modelled separately.
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	linear_damp = 0.0
+	angular_damp = 0.05
 	continuous_cd = true
 	can_sleep = false
 	contact_monitor = false
 
-	var shape: BoxShape3D = BoxShape3D.new()
-	shape.size = Vector3(1.86, 0.78, 4.24)
-	var collision: CollisionShape3D = CollisionShape3D.new()
-	collision.shape = shape
-	collision.position = Vector3(0.0, 0.16, 0.0)
-	add_child(collision)
+	var lower_shape: BoxShape3D = BoxShape3D.new()
+	lower_shape.size = Vector3(1.86, 0.58, 4.26)
+	var lower_collision: CollisionShape3D = CollisionShape3D.new()
+	lower_collision.shape = lower_shape
+	lower_collision.position = Vector3(0.0, 0.47, 0.0)
+	add_child(lower_collision)
+
+	var cabin_shape: BoxShape3D = BoxShape3D.new()
+	cabin_shape.size = Vector3(1.56, 0.50, 2.0)
+	var cabin_collision: CollisionShape3D = CollisionShape3D.new()
+	cabin_collision.shape = cabin_shape
+	cabin_collision.position = Vector3(0.0, 1.02, 0.06)
+	add_child(cabin_collision)
 
 	var physics_material: PhysicsMaterial = PhysicsMaterial.new()
-	physics_material.friction = 0.55
+	physics_material.friction = 0.45
 	physics_material.bounce = 0.05
 	physics_material_override = physics_material
 
@@ -100,6 +168,20 @@ func _ready() -> void:
 	body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(body_instance)
 
+	_brake_material = CarMesh.lamp_material(Color(0.35, 0.02, 0.02), Color(1.0, 0.06, 0.03))
+	var brake_instance: MeshInstance3D = MeshInstance3D.new()
+	brake_instance.name = "BrakeLights"
+	brake_instance.mesh = CarMesh.build_lamp_mesh(true)
+	brake_instance.material_override = _brake_material
+	add_child(brake_instance)
+
+	_reverse_material = CarMesh.lamp_material(Color(0.62, 0.64, 0.66), Color(0.95, 0.97, 1.0))
+	var reverse_instance: MeshInstance3D = MeshInstance3D.new()
+	reverse_instance.name = "ReverseLights"
+	reverse_instance.mesh = CarMesh.build_lamp_mesh(false)
+	reverse_instance.material_override = _reverse_material
+	add_child(reverse_instance)
+
 	for i in range(4):
 		var pivot: Node3D = CarMesh.create_wheel(self, WHEEL_RADIUS, WHEEL_WIDTH)
 		pivot.position = WHEEL_LOCAL[i] - Vector3(0.0, REST_LENGTH, 0.0)
@@ -108,7 +190,7 @@ func _ready() -> void:
 
 	for side: float in [-1.0, 1.0]:
 		var light: SpotLight3D = SpotLight3D.new()
-		light.position = Vector3(0.56 * side, 0.62, -2.05)
+		light.position = Vector3(0.52 * side, 0.60, -2.05)
 		light.rotation_degrees = Vector3(-6.0, 0.0, 0.0)
 		light.spot_range = 55.0
 		light.spot_angle = 32.0
@@ -140,15 +222,31 @@ func respawn() -> void:
 	_steer_angle = 0.0
 	water_time = 0.0
 	_flipped_time = 0.0
+	_shift_timer = 0.0
+	_manual_timer = 0.0
+	_axle_torque = 0.0
+	_tcs_cut = 0.0
+	slip_amount = 0.0
+	wheelspin = 0.0
+	abs_active = false
+	braking = false
 	for i in range(4):
 		_compression[i] = 0.0
 		_prev_compression[i] = 0.0
+		_spring_force[i] = 0.0
+		_arb_force[i] = 0.0
+		_wheel_load[i] = 0.0
+		_wheel_omega[i] = 0.0
+		_abs_level[i] = 1.0
+		_touching[i] = false
 
 
 func _physics_process(delta: float) -> void:
 	_read_input(delta)
 	_update_drivetrain(delta)
-	_apply_suspension(delta)
+	_update_suspension(delta)
+	_update_tyres(delta)
+	_update_aero()
 
 	speed_mps = linear_velocity.dot(-global_transform.basis.z)
 	speed_kmh = absf(speed_mps) * 3.6
@@ -165,25 +263,24 @@ func _physics_process(delta: float) -> void:
 
 	if global_position.y < -6.0:
 		respawn()
+		return
 
 	var up_dot: float = global_transform.basis.y.y
 	if up_dot < 0.25:
 		_flipped_time += delta
 		if _flipped_time > 6.0:
 			respawn()
+			return
 	else:
 		_flipped_time = 0.0
 
-	_update_wheel_visuals(delta)
+	_update_wheel_visuals()
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
 		_audio.set_rain(road_wetness)
 
 
 func _read_input(delta: float) -> void:
-	if autopilot:
-		_steer_angle = move_toward(_steer_angle, _steer_angle, delta)
-		return
 	throttle = maxf(Input.get_action_strength("accelerate"), touch_throttle)
 	brake_input = maxf(Input.get_action_strength("brake"), touch_brake)
 	steer_input = clampf(
@@ -191,84 +288,124 @@ func _read_input(delta: float) -> void:
 		+ touch_steer_left - touch_steer_right, -1.0, 1.0)
 	handbrake = Input.is_action_pressed("handbrake") or touch_handbrake
 
-	var max_steer: float = lerpf(MAX_STEER, 0.10, clampf(absf(speed_mps) / 46.0, 0.0, 1.0))
-	_steer_angle = move_toward(_steer_angle, max_steer * steer_input, delta * 4.5)
+	var forward_speed: float = linear_velocity.dot(-global_transform.basis.z)
+	var speed_abs: float = absf(forward_speed)
+	# Bicycle-model steering limit: full lock when parking, only a few degrees
+	# at highway speed so the tyres sit near their peak slip angle.
+	var max_steer: float = clampf(
+		atan(WHEELBASE * STEER_LATERAL_REF / maxf(speed_abs * speed_abs, 9.0)),
+		0.06, MAX_STEER)
+	var steer_rate: float = lerpf(5.5, 2.4, clampf(speed_abs / 38.0, 0.0, 1.0))
+	_steer_angle = move_toward(_steer_angle, max_steer * steer_input, steer_rate * delta)
 
 
 func _update_drivetrain(delta: float) -> void:
 	_shift_timer = maxf(0.0, _shift_timer - delta)
+	_manual_timer = maxf(0.0, _manual_timer - delta)
+
 	var forward: Vector3 = -global_transform.basis.z
 	var forward_speed: float = linear_velocity.dot(forward)
 
-	if throttle > 0.05 and brake_input > 0.05:
-		throttle *= 0.5
-
-	# reverse handling: holding brake at a standstill selects reverse
-	if brake_input > 0.5 and forward_speed < 0.9 and throttle < 0.1:
-		if gear > 0 and _shift_timer <= 0.0:
+	# Automatic reverse: brake pedal from a standstill selects R.
+	if gear >= 1:
+		if brake_input > 0.5 and throttle < 0.1 and forward_speed < 0.3 and _shift_timer <= 0.0:
 			gear = -1
-			_shift_timer = 0.25
-	elif gear == -1 and throttle > 0.2 and forward_speed > -0.2:
-		gear = 1
-		_shift_timer = 0.25
+			_shift_timer = 0.35
+			_manual_timer = 0.0
+	elif gear == -1:
+		if throttle > 0.2 and brake_input < 0.1 and forward_speed > -0.8 and _shift_timer <= 0.0:
+			gear = 1
+			_shift_timer = 0.30
+			_manual_timer = 0.0
 
-	var ratio: float = REVERSE_RATIO if gear == -1 else GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)]
-	var wheel_rpm: float = absf(forward_speed) / WHEEL_RADIUS * 60.0 / TAU
-	var target_rpm: float = wheel_rpm * ratio * FINAL_DRIVE
-	if gear == -1:
-		var reverse_speed: float = -forward_speed if forward_speed < -0.2 else 0.0
-		target_rpm = reverse_speed / WHEEL_RADIUS * 60.0 / TAU * REVERSE_RATIO * FINAL_DRIVE
-	var target: float = clampf(target_rpm, IDLE_RPM + throttle * 900.0, REDLINE_RPM)
-	rpm = lerpf(rpm, target, 1.0 - pow(0.0008, delta))
-
-	if gear > 0 and _shift_timer <= 0.0:
-		if rpm > 6900.0 and gear < GEAR_RATIOS.size():
-			gear += 1
-			_shift_timer = 0.42
-		elif rpm < 2450.0 and gear > 1:
+	# Manual override: Q/E or LB/RB. The automatic returns after a few seconds.
+	if gear >= 1 and _shift_timer <= 0.0:
+		if Input.is_action_just_pressed("shift_down") and gear > 1:
 			gear -= 1
-			_shift_timer = 0.5
+			_shift_timer = SHIFT_DOWN_TIME
+			_manual_timer = 3.0
+		elif Input.is_action_just_pressed("shift_up") and gear < GEAR_RATIOS.size():
+			gear += 1
+			_shift_timer = SHIFT_UP_TIME
+			_manual_timer = 3.0
 
-	# aerodynamic drag, rolling resistance
-	var speed_sq: float = linear_velocity.length_squared()
-	if speed_sq > 0.01:
-		apply_central_force(-linear_velocity.normalized() * speed_sq * DRAG_COEFF)
+	var ratio: float = _current_ratio()
+	var driven_omega: float = 0.5 * (absf(_wheel_omega[2]) + absf(_wheel_omega[3]))
+	var wheel_rpm: float = driven_omega * 60.0 / TAU
+	var road_wheel_rpm: float = absf(forward_speed) / WHEEL_RADIUS * 60.0 / TAU
+	var road_rpm: float = road_wheel_rpm * absf(ratio) * FINAL_DRIVE
 
-	# downforce
-	var speed_norm: float = clampf(absf(forward_speed) / 60.0, 0.0, 1.0)
-	apply_central_force(-global_transform.basis.y * speed_norm * speed_norm * DOWNFORCE * BODY_MASS * 0.02)
+	var pedal: float = brake_input if gear == -1 else throttle
+	var target_rpm: float = maxf(wheel_rpm * absf(ratio) * FINAL_DRIVE, IDLE_RPM + pedal * CONVERTER_STALL)
+	if _shift_timer > 0.0:
+		target_rpm = maxf(target_rpm, IDLE_RPM + 150.0)
+	target_rpm = clampf(target_rpm, IDLE_RPM, REDLINE_RPM + 120.0)
+	rpm = lerpf(rpm, target_rpm, 1.0 - exp(-delta * 16.0))
 
+	# Automatic shift schedule from road speed and pedal position.
+	if gear >= 1 and _manual_timer <= 0.0 and _shift_timer <= 0.0:
+		var pedal_t: float = clampf(throttle, 0.0, 1.0)
+		var up_rpm: float = lerpf(2700.0, 6750.0, pedal_t)
+		var down_rpm: float = lerpf(1400.0, 3000.0, pedal_t)
+		var next_road_rpm: float = 0.0
+		if gear < GEAR_RATIOS.size():
+			next_road_rpm = road_wheel_rpm * GEAR_RATIOS[gear] * FINAL_DRIVE
+		var want_up: bool = road_rpm > up_rpm or (rpm > REDLINE_RPM - 100.0 and road_rpm > up_rpm * 0.85)
+		if want_up and gear < GEAR_RATIOS.size() and next_road_rpm > 1500.0:
+			gear += 1
+			_shift_timer = SHIFT_UP_TIME
+		elif gear > 1 and road_rpm < down_rpm:
+			var lower_ratio: float = GEAR_RATIOS[gear - 2]
+			if road_wheel_rpm * lower_ratio * FINAL_DRIVE < REDLINE_RPM - 400.0:
+				gear -= 1
+				_shift_timer = SHIFT_DOWN_TIME
 
-func _engine_force() -> float:
-	var input: float = throttle
+	var limiter: float = clampf((REDLINE_RPM + 40.0 - rpm) / 160.0, 0.0, 1.0)
+	_axle_torque = 0.0
 	if gear == -1:
-		input = brake_input
-	if input <= 0.01:
-		return 0.0
-	var curve: float = _torque_curve(rpm)
-	var ratio: float = REVERSE_RATIO if gear == -1 else GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)]
-	var torque: float = PEAK_TORQUE * curve * input
-	var wheel_torque: float = torque * ratio * FINAL_DRIVE * 0.9
-	var force: float = wheel_torque / WHEEL_RADIUS
-	return force * (-1.0 if gear == -1 else 1.0)
+		if _shift_timer <= 0.0:
+			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter
+			_axle_torque = -reverse_torque * REVERSE_RATIO * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
+	else:
+		var engine_torque: float = PEAK_TORQUE * _torque_curve(rpm) * throttle * limiter
+		# Traction control trims engine torque when the rear tyres overspeed.
+		engine_torque *= 1.0 - clampf(_tcs_cut, 0.0, 0.95)
+		_axle_torque = engine_torque * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
+		if _shift_timer > 0.0:
+			_axle_torque = 0.0
+		elif throttle < 0.05 and forward_speed > 0.5:
+			# Engine braking on a trailing throttle.
+			var engine_brake: float = ENGINE_BRAKE_TORQUE * (0.35 + 0.65 * rpm / REDLINE_RPM)
+			_axle_torque -= engine_brake * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
+		# Torque-converter creep at idle in drive.
+		if throttle < 0.03 and brake_input < 0.03 and forward_speed >= -0.2:
+			var creep: float = clampf(1.0 - forward_speed / 1.0, 0.0, 1.0)
+			_axle_torque += CREEP_TORQUE * creep * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
+
+	braking = gear >= 1 and brake_input > 0.05
+	var brake_light: float = 4.5 if braking else 0.0
+	if _brake_material != null:
+		_brake_material.emission_energy_multiplier = brake_light
+	if _reverse_material != null:
+		_reverse_material.emission_energy_multiplier = 2.6 if gear == -1 else 0.0
+
+
+func _current_ratio() -> float:
+	if gear == -1:
+		return -REVERSE_RATIO
+	return GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)]
 
 
 func _torque_curve(rpm_value: float) -> float:
-	var x: float = clampf(rpm_value / REDLINE_RPM, 0.0, 1.12)
-	# broad plateau from 2500 to 6200 rpm
-	var base: float = 1.0 - pow(clampf((x - 0.58) / 0.55, 0.0, 1.0), 1.6) * 0.55
-	var low: float = smoothstep(0.05, 0.32, x) * 0.45 + 0.55
-	var limiter: float = 1.0 - smoothstep(0.94, 1.06, x) * 0.85
-	return clampf(base * low * limiter, 0.12, 1.0)
+	var x: float = clampf(rpm_value / REDLINE_RPM, 0.0, 1.1)
+	var rise: float = smoothstep(0.08, 0.45, x)
+	var torque: float = lerpf(0.58, 1.0, rise)
+	var fall: float = 1.0 - 0.16 * smoothstep(0.70, 1.0, x)
+	return clampf(torque * fall, 0.3, 1.0)
 
 
-func _apply_suspension(delta: float) -> void:
+func _update_suspension(delta: float) -> void:
 	var up: Vector3 = global_transform.basis.y
-	var right_axis: Vector3 = global_transform.basis.x
-	var forward_axis: Vector3 = -global_transform.basis.z
-	var total_drive: float = _engine_force()
-	var forward_speed: float = linear_velocity.dot(forward_axis)
-
 	for i in range(4):
 		_prev_compression[i] = _compression[i]
 		var hp: Vector3 = global_transform * WHEEL_LOCAL[i]
@@ -276,78 +413,235 @@ func _apply_suspension(delta: float) -> void:
 		var needed: float = (hp.y - ground_y - WHEEL_RADIUS) / maxf(up.y, 0.3)
 		var spring_len: float = clampf(needed, REST_LENGTH - TRAVEL, REST_LENGTH + TRAVEL)
 		var touching: bool = needed <= REST_LENGTH + TRAVEL
+		_touching[i] = touching
 		var compression: float = maxf(0.0, REST_LENGTH - spring_len)
 		_compression[i] = compression
-
-		if not touching:
-			continue
-		var compression_rate: float = (compression - _prev_compression[i]) / maxf(delta, 0.0001)
-		var spring_force: float = SPRING * compression + DAMPER * compression_rate
-		spring_force = clampf(spring_force, 0.0, SPRING * (TRAVEL + REST_LENGTH))
-		var load: float = maxf(spring_force, 0.0)
-
+		var rate: float = (compression - _prev_compression[i]) / maxf(delta, 0.0001)
+		var force: float = SPRING * compression
+		if compression > BUMP_STOP_START:
+			force += BUMP_STOP_RATE * (compression - BUMP_STOP_START)
+		if touching:
+			force += (DAMPER_BUMP if rate > 0.0 else DAMPER_REBOUND) * rate
+		_spring_force[i] = clampf(force, 0.0, 60000.0)
 		var contact: Vector3 = hp - up * (spring_len + WHEEL_RADIUS)
-		var offset: Vector3 = contact - global_position
-		apply_force(up * spring_force, offset)
+		_contact_offset[i] = contact - global_position
 
-		if load < 20.0:
+	# Anti-roll bars front and rear.
+	for axle in range(2):
+		var a: int = axle * 2
+		var b: int = a + 1
+		var stiffness: float = ANTI_ROLL_FRONT if axle == 0 else ANTI_ROLL_REAR
+		var arb: float = clampf((_compression[a] - _compression[b]) * stiffness, -14000.0, 14000.0)
+		_arb_force[a] = arb
+		_arb_force[b] = -arb
+
+	for i in range(4):
+		var offset: Vector3 = _contact_offset[i]
+		if _touching[i]:
+			apply_force(up * _spring_force[i], offset)
+			_wheel_load[i] = maxf(0.0, _spring_force[i] + _arb_force[i])
+		else:
+			_wheel_load[i] = 0.0
+		apply_force(up * _arb_force[i], offset)
+
+
+func _update_tyres(delta: float) -> void:
+	var up: Vector3 = global_transform.basis.y
+	var forward_axis: Vector3 = -global_transform.basis.z
+	var steer_fl: float = _steer_angle
+	var steer_fr: float = _steer_angle
+	if absf(_steer_angle) > 0.0005:
+		var radius: float = WHEELBASE / tan(minf(absf(_steer_angle), 1.2))
+		var inner: float = atan(WHEELBASE / maxf(radius - TRACK_FRONT * 0.5, 0.45))
+		var outer: float = atan(WHEELBASE / (radius + TRACK_FRONT * 0.5))
+		if _steer_angle > 0.0:
+			steer_fl = inner
+			steer_fr = outer
+		else:
+			steer_fl = -outer
+			steer_fr = -inner
+
+	var ratio: float = _current_ratio()
+	var reflected_inertia: float = ENGINE_INERTIA * ratio * ratio * FINAL_DRIVE * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY * 0.5
+	var wet: float = clampf(road_wetness, 0.0, 1.0)
+	var any_abs: bool = false
+	var max_slip: float = 0.0
+	var max_spin: float = 0.0
+	var rear_kappa: float = -2.0
+
+	for i in range(4):
+		var offset: Vector3 = _contact_offset[i]
+		var wheel_angle: float = steer_fl if i == 0 else (steer_fr if i == 1 else 0.0)
+		var wheel_forward: Vector3 = forward_axis.rotated(up, wheel_angle).normalized()
+		var wheel_right: Vector3 = wheel_forward.cross(up).normalized()
+		var velocity: Vector3 = linear_velocity + angular_velocity.cross(offset)
+		var v_long: float = velocity.dot(wheel_forward)
+		var v_lat: float = velocity.dot(wheel_right)
+		var load: float = _wheel_load[i]
+		var touching: bool = _touching[i] and load > 5.0
+		var t_drive: float = _axle_torque * 0.5 if i >= 2 else 0.0
+		var inertia: float = WHEEL_INERTIA + (reflected_inertia if i >= 2 else 0.0)
+		var omega_old: float = _wheel_omega[i]
+
+		var service_brake: float = 0.0
+		if gear >= 1 and brake_input > 0.01:
+			service_brake = (FRONT_BRAKE_TORQUE if i < 2 else REAR_BRAKE_TORQUE) * brake_input
+		var park_brake: float = HANDBRAKE_TORQUE if (handbrake and i >= 2) else 0.0
+
+		var contact_x: float = global_position.x + offset.x
+		var contact_z: float = global_position.z + offset.z
+		if not touching:
+			_wheel_omega[i] = move_toward(omega_old + (t_drive / inertia) * delta, 0.0, (park_brake / inertia) * delta)
+			_wheel_spin[i] += _wheel_omega[i] * delta
 			continue
 
-		var steer: float = _steer_angle if i < 2 else 0.0
-		var wheel_forward: Vector3 = forward_axis.rotated(up, steer)
-		var wheel_right: Vector3 = wheel_forward.cross(up).normalized()
+		var surface: Dictionary = WorldData.surface_at(Vector2(contact_x, contact_z))
+		var label: String = String(surface.get("label", "asphalt"))
+		var loose: bool = label == "grass" or label == "gravel"
+		var sealed: bool = not loose
+		var mu: float = float(surface.get("grip", 0.98))
+		var wet_grip: float = lerpf(1.0, 0.80, wet)
+		if sealed:
+			# Aquaplaning: standing water costs grip at high speed.
+			wet_grip *= 1.0 - 0.14 * wet * smoothstep(22.0, 46.0, absf(v_long))
+		mu *= wet_grip
+		mu *= clampf(1.0 - LOAD_SENSITIVITY * (load / _nominal_load - 1.0), 0.80, 1.12)
 
-		var velocity: Vector3 = linear_velocity + angular_velocity.cross(offset)
-		var lateral_speed: float = velocity.dot(wheel_right)
-		var longitudinal_speed: float = velocity.dot(wheel_forward)
+		var lat_peak: float = LAT_PEAK
+		var long_peak: float = LONG_PEAK
+		var slide: float = SLIDE_RATIO
+		var crr: float = 0.012
+		if label == "grass":
+			lat_peak = LOOSE_LAT_PEAK
+			long_peak = LOOSE_LONG_PEAK
+			slide = LOOSE_SLIDE_RATIO
+			crr = 0.055
+		elif label == "gravel":
+			lat_peak = LOOSE_LAT_PEAK
+			long_peak = LOOSE_LONG_PEAK
+			slide = LOOSE_SLIDE_RATIO
+			crr = 0.040
+		elif wet > 0.01:
+			lat_peak = lerpf(LAT_PEAK, WET_LAT_PEAK, wet)
+			long_peak = lerpf(LONG_PEAK, WET_LONG_PEAK, wet)
+			slide = lerpf(SLIDE_RATIO, WET_SLIDE_RATIO, wet)
 
-		var surface: Dictionary = WorldData.surface_at(Vector2(contact.x, contact.z))
-		var grip: float = float(surface.get("grip", 0.98))
-		grip *= lerpf(1.0, 0.78, clampf(road_wetness, 0.0, 1.0))
-		if handbrake and i >= 2:
-			grip *= 0.45
-		var max_grip: float = load * grip
+		var v_ref: float = maxf(absf(v_long), LOW_SPEED_REF)
+		var kappa_old: float = clampf((omega_old * WHEEL_RADIUS - v_long) / v_ref, -2.0, 2.0)
+		if service_brake > 0.01 and absf(v_long) > 3.0 and gear >= 1:
+			if kappa_old < -long_peak * 1.5:
+				_abs_level[i] = maxf(0.12, _abs_level[i] - delta * 9.0)
+				any_abs = true
+			elif kappa_old > -long_peak * 0.75:
+				_abs_level[i] = minf(1.0, _abs_level[i] + delta * 3.0)
+			else:
+				any_abs = true
+		else:
+			_abs_level[i] = minf(1.0, _abs_level[i] + delta * 6.0)
+		var t_brake: float = service_brake * _abs_level[i] + park_brake
 
-		var lateral_force: float = clampf(-lateral_speed * 5200.0, -max_grip, max_grip)
-		slip_amount = maxf(slip_amount * 0.9, clampf(absf(lateral_speed) / 14.0, 0.0, 1.0))
+		# Implicit Newton solve for wheel speed with the tyre reaction torque.
+		var omega_n: float = omega_old
+		for _iteration in range(3):
+			var kappa_iter: float = clampf((omega_n * WHEEL_RADIUS - v_long) / v_ref, -2.0, 2.0)
+			var curve_iter: float = _tyre_curve(kappa_iter, long_peak, slide)
+			var deriv_iter: float = _tyre_curve_derivative(kappa_iter, long_peak, slide)
+			var fx_iter: float = load * mu * curve_iter
+			var tanh_v: float = tanh(omega_n / BRAKE_BLEND)
+			var residual: float = inertia * (omega_n - omega_old) / delta + t_brake * tanh_v - t_drive + fx_iter * WHEEL_RADIUS
+			var denom: float = inertia / delta + t_brake * (1.0 - tanh_v * tanh_v) / BRAKE_BLEND \
+				+ WHEEL_RADIUS * WHEEL_RADIUS * load * mu * deriv_iter / v_ref
+			omega_n -= residual / maxf(denom, inertia / delta * 0.25)
+		omega_n = clampf(omega_n, -400.0, 400.0)
+		_wheel_omega[i] = omega_n
 
-		var drive: float = 0.0
+		var kappa: float = clampf((omega_n * WHEEL_RADIUS - v_long) / v_ref, -2.0, 2.0)
+		var fx_raw: float = load * mu * _tyre_curve(kappa, long_peak, slide)
+		var slip_angle: float = atan2(v_lat, v_ref)
+		var fy_raw: float = -load * mu * _tyre_curve(slip_angle, lat_peak, slide)
+		var raw_mag: float = sqrt(fx_raw * fx_raw + fy_raw * fy_raw)
+		var grip_limit: float = load * mu
+		if raw_mag > grip_limit and raw_mag > 0.0001:
+			var scale: float = grip_limit / raw_mag
+			fx_raw *= scale
+			fy_raw *= scale
+
+		var rolling: float = clampf(v_long / 0.6, -1.0, 1.0) * crr * load
+		apply_force(wheel_forward * fx_raw + wheel_right * fy_raw, offset)
+		apply_force(wheel_forward * (-rolling), offset)
+		_wheel_spin[i] += omega_n * delta
+
+		var lat_severity: float = clampf((absf(slip_angle) - lat_peak) / 0.22, 0.0, 1.0)
+		var long_severity: float = clampf((absf(kappa) - long_peak) / 0.55, 0.0, 1.0)
+		var severity: float = clampf(maxf(lat_severity, long_severity * 0.9), 0.0, 1.0) \
+			* clampf(absf(v_long) / 3.0, 0.0, 1.0)
+		max_slip = maxf(max_slip, severity)
 		if i >= 2:
-			drive = total_drive * 0.5
-		var braking: float = 0.0
-		if brake_input > 0.01:
-			braking = BRAKE_FORCE * brake_input * 0.25 * signf(longitudinal_speed)
-		if handbrake and i >= 2:
-			braking += 11000.0 * signf(longitudinal_speed)
-		if gear == -1:
-			braking = 0.0
+			rear_kappa = maxf(rear_kappa, kappa)
+			if kappa > 0.0:
+				max_spin = maxf(max_spin, clampf((kappa - long_peak) / 0.40, 0.0, 1.0))
 
-		var rolling: float = longitudinal_speed * ROLLING_RESISTANCE
-		var wanted_long: float = drive - braking - rolling
-		var available: float = sqrt(maxf(0.0, max_grip * max_grip - lateral_force * lateral_force))
-		var long_force: float = clampf(wanted_long, -available, available)
-
-		var tire_force: Vector3 = wheel_right * lateral_force + wheel_forward * long_force
-		apply_force(tire_force, offset)
-
-		# anti-roll assistance keeps the car planted without a full ARB model
-		if i < 2:
-			var other: int = 1 - i
-			var diff: float = _compression[i] - _compression[other]
-			apply_force(up * diff * SPRING * 0.18, offset)
-
-		_wheel_spin[i] += longitudinal_speed / WHEEL_RADIUS * delta
+	slip_amount = maxf(slip_amount * 0.88, max_slip)
+	wheelspin = maxf(wheelspin * 0.85, max_spin)
+	abs_active = any_abs
+	var tcs_target: float = 0.0
+	if gear >= 1 and throttle > 0.05 and rear_kappa > LONG_PEAK + 0.03:
+		tcs_target = clampf((rear_kappa - LONG_PEAK - 0.03) / 0.18, 0.0, 1.0)
+	if tcs_target > _tcs_cut:
+		_tcs_cut = move_toward(_tcs_cut, tcs_target, delta * 10.0)
+	else:
+		_tcs_cut = move_toward(_tcs_cut, tcs_target, delta * 4.0)
 
 
-func _update_wheel_visuals(delta: float) -> void:
+func _update_aero() -> void:
+	var speed_sq: float = linear_velocity.length_squared()
+	if speed_sq > 0.01:
+		apply_central_force(-linear_velocity.normalized() * speed_sq * DRAG_COEFF)
+	var forward_speed: float = linear_velocity.dot(-global_transform.basis.z)
+	var speed_norm: float = clampf(absf(forward_speed) / 60.0, 0.0, 1.0)
+	apply_central_force(-global_transform.basis.y * speed_norm * speed_norm * DOWNFORCE_COEFF * 3600.0)
+
+
+static func _tyre_curve(slip: float, peak: float, slide: float) -> float:
+	var x: float = absf(slip)
+	if x < 0.00001:
+		return 0.0
+	var shape: float = 0.0
+	if x <= peak:
+		shape = sin((x / peak) * PI * 0.5)
+	else:
+		var t: float = clampf((x - peak) / (peak * 4.0), 0.0, 1.0)
+		var smooth: float = t * t * (3.0 - 2.0 * t)
+		shape = lerpf(1.0, slide, smooth)
+	return signf(slip) * shape
+
+
+static func _tyre_curve_derivative(slip: float, peak: float, slide: float) -> float:
+	var x: float = absf(slip)
+	if x < 0.00001:
+		return (PI * 0.5) / peak
+	if x <= peak:
+		return cos((x / peak) * PI * 0.5) * (PI * 0.5) / peak
+	var t: float = clampf((x - peak) / (peak * 4.0), 0.0, 1.0)
+	var smooth_deriv: float = 6.0 * t * (1.0 - t)
+	return -(1.0 - slide) * smooth_deriv / (peak * 4.0)
+
+
+func _update_wheel_visuals() -> void:
 	for i in range(4):
 		var pivot: Node3D = _wheel_pivots[i]
 		var spring_len: float = clampf(REST_LENGTH - _compression[i], REST_LENGTH - TRAVEL, REST_LENGTH + TRAVEL)
 		pivot.position = WHEEL_LOCAL[i] - Vector3(0.0, spring_len, 0.0)
 		if i < 2:
-			pivot.rotation.y = _steer_angle
+			var wheel_angle: float = _steer_angle
+			if absf(_steer_angle) > 0.0005 and i == 0:
+				wheel_angle = _steer_angle * 1.12
+			elif absf(_steer_angle) > 0.0005 and i == 1:
+				wheel_angle = _steer_angle * 0.88
+			pivot.rotation.y = wheel_angle
 		var spin: Node3D = _wheel_spins[i]
-		spin.rotation.x = _wheel_spin[i]
+		# Positive wheel speed rolls the car toward -Z, which is a negative X rotation.
+		spin.rotation.x = -_wheel_spin[i]
 
 
 func set_headlights(enabled: bool) -> void:
@@ -371,7 +665,7 @@ func reset_to_road() -> void:
 	var dir: Vector2 = road.direction_at_offset(offset)
 	_spawn = Transform3D(
 		Basis(Vector3.UP, atan2(-dir.x, -dir.y)),
-		Vector3(point.x, WorldData.driving_surface_height(point) + 0.75, point.y)
+		Vector3(point.x, WorldData.driving_surface_height(point) + 0.12, point.y)
 	)
 	respawn()
 

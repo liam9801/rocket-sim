@@ -11,6 +11,8 @@ var _rain: AudioStreamPlayer
 
 var _engine_phase: float = 0.0
 var _harmonic_phase: float = 0.0
+var _third_phase: float = 0.0
+var _sub_phase: float = 0.0
 var _tyre_phase: float = 0.0
 var _rpm: float = 850.0
 var _throttle: float = 0.0
@@ -60,19 +62,23 @@ func _process(_delta: float) -> void:
 	var frames: int = mini(engine_playback.get_frames_available(), 1024)
 	if frames <= 0:
 		return
-	# firing frequency of a four cylinder engine
-	var frequency: float = maxf(_rpm / 60.0 * 2.0, 12.0)
+	# firing frequency of a four-stroke six cylinder engine
+	var frequency: float = maxf(_rpm / 60.0 * 3.0, 16.0)
 	var phase_step: float = frequency / MIX_RATE
-	var volume: float = (0.18 + 0.55 * _throttle) * (0.55 + 0.45 * clampf(_rpm / 7200.0, 0.0, 1.0))
+	var volume: float = (0.16 + 0.52 * _throttle) * (0.50 + 0.50 * clampf(_rpm / 7200.0, 0.0, 1.0))
 	var tyre_volume: float = clampf(_slip, 0.0, 1.0) * clampf(_speed / 22.0, 0.0, 1.0) * 0.35
 
 	for i in range(frames):
 		_engine_phase = fposmod(_engine_phase + phase_step, 1.0)
-		_harmonic_phase = fposmod(_harmonic_phase + phase_step * 2.02, 1.0)
-		var fundamental: float = sin(_engine_phase * TAU)
-		var second: float = sin(_harmonic_phase * TAU) * 0.45
-		var grit: float = (randf() * 2.0 - 1.0) * 0.10
-		var sample: float = (fundamental * 0.6 + second + grit) * volume * 0.5
+		_harmonic_phase = fposmod(_harmonic_phase + phase_step * 2.01, 1.0)
+		_third_phase = fposmod(_third_phase + phase_step * 3.0, 1.0)
+		_sub_phase = fposmod(_sub_phase + phase_step * 0.5, 1.0)
+		var fundamental: float = sin(_engine_phase * TAU) * 0.55
+		var second: float = sin(_harmonic_phase * TAU) * 0.30
+		var third: float = sin(_third_phase * TAU) * 0.14
+		var sub: float = sin(_sub_phase * TAU) * 0.22
+		var grit: float = (randf() * 2.0 - 1.0) * (0.05 + 0.10 * _throttle)
+		var sample: float = clampf((fundamental + second + third + sub + grit) * volume * 0.45, -1.0, 1.0)
 		if not _muted:
 			engine_playback.push_frame(Vector2(sample, sample))
 

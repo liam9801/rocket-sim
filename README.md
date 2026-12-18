@@ -91,9 +91,16 @@ so the game can find it.
   turns that distance field into a smooth coast with foam, animated ripples and
   depth-based colour.
 - **Car** - a procedurally modelled coupe (lofted body, glazed cabin, lights,
-  wing, spoked wheels) on a custom four-strut suspension with a torque-curve
-  engine, six-speed auto gearbox, friction-circle tyres, downforce and
-  handbrake drifts. Grass and gravel have less grip; the bay will swallow you.
+  wing, spoked wheels with brake discs and calipers, working brake and reverse
+  lamps) on a full custom vehicle simulation: four-strut suspension with
+  progressive springs, bump stops, bump/rebound dampers and anti-roll bars;
+  slip-angle / slip-ratio tyres with load sensitivity, weight transfer and a
+  combined grip circle; ABS and traction control; a torque-curve engine,
+  six-speed automatic with manual override (Q/E, LB/RB), engine braking,
+  torque-converter creep and auto reverse; speed-sensitive Ackermann steering,
+  downforce, drag, rolling resistance and handbrake drifts. Grass, gravel and
+  wet roads have less grip, standing water can aquaplane the tyres, and the bay
+  will swallow you.
 - **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
