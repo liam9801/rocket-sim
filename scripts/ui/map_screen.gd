@@ -2,8 +2,9 @@ class_name MapScreen
 extends Control
 ## Full-screen map opened with the View / Back button or N. Shows the street
 ## graph, water, parks, Liam, police and robbery spots. Tap or click anywhere
-## (or move the right-stick cursor and press A) to set a waypoint. Drag to pan,
-## mouse wheel or LB / RB to zoom. View / B / Esc closes it.
+## (or move the right-stick cursor and press A) to set a waypoint. Drag or push
+## the left stick to pan, move the right stick to steer the cursor (it scrolls
+## the map at the edges), mouse wheel or LB / RB to zoom. View / B / Esc closes.
 
 signal close_requested
 
@@ -11,6 +12,9 @@ const MIN_RADIUS: float = 110.0
 const MAX_RADIUS: float = 1600.0
 const DEFAULT_RADIUS: float = 520.0
 const ROAD_LIMIT: int = 2400
+const PAN_STICK_SPEED: float = 1.0
+const CURSOR_STICK_SPEED: float = 0.85
+const CURSOR_INSET: float = 26.0
 
 var player: Player
 var car: Car
@@ -145,6 +149,46 @@ func centre_on_player() -> void:
 	queue_redraw()
 
 
+func center_world() -> Vector2:
+	return _center
+
+
+func cursor_world() -> Vector2:
+	return _cursor
+
+
+func has_cursor() -> bool:
+	return _has_cursor
+
+
+## Move the map view by a world-space offset; the cursor stays put on screen.
+func pan_by_world(offset: Vector2) -> void:
+	if offset == Vector2.ZERO:
+		return
+	var before: Vector2 = _center
+	_center = _clamp_center(_center + offset)
+	var moved: Vector2 = _center - before
+	if _has_cursor:
+		_cursor += moved
+	if moved != Vector2.ZERO:
+		_dirty = true
+
+
+## Put a waypoint where the map cursor is (A on a controller).
+func confirm_cursor_waypoint() -> void:
+	if _has_cursor:
+		set_waypoint_at(_cursor)
+	else:
+		set_waypoint_at(_center)
+
+
+func _stick_vector(x: float, y: float) -> Vector2:
+	var v: Vector2 = Vector2(x, y)
+	if v.length() < 0.2:
+		return Vector2.ZERO
+	return v.limit_length(1.0)
+
+
 func _player_world() -> Vector2:
 	if player != null and player.active_on_foot:
 		return Vector2(player.global_position.x, player.global_position.z)
@@ -197,16 +241,33 @@ func _set_waypoint_from_screen(screen_pos: Vector2) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	var vx: float = Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
-	var vy: float = Input.get_action_strength("look_down") - Input.get_action_strength("look_up")
-	if absf(vx) > 0.18 or absf(vy) > 0.18:
-		var c: Vector2 = _cursor if _has_cursor else _center
-		c += Vector2(vx, vy) * _radius * 0.85 * delta
-		_cursor = _clamp_to_view(c, 24.0)
+	# Left stick (or WASD / arrow keys): pan the map freely.
+	var pan_in: Vector2 = _stick_vector(
+		Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
+		Input.get_action_strength("move_back") - Input.get_action_strength("move_forward"))
+	if pan_in != Vector2.ZERO:
+		pan_by_world(pan_in * _radius * PAN_STICK_SPEED * delta)
+	# Right stick: move the cursor; pushing the view edge scrolls the map too.
+	var cursor_in: Vector2 = _stick_vector(
+		Input.get_action_strength("look_right") - Input.get_action_strength("look_left"),
+		Input.get_action_strength("look_down") - Input.get_action_strength("look_up"))
+	if cursor_in != Vector2.ZERO:
+		if not _has_cursor:
+			_cursor = _to_world(_map_origin())
+			_has_cursor = true
+		var ppm: float = _px_per_m()
+		var want_screen: Vector2 = _to_screen(_cursor + cursor_in * _radius * CURSOR_STICK_SPEED * delta)
+		var clamped: Vector2 = Vector2(
+			clampf(want_screen.x, CURSOR_INSET, maxf(CURSOR_INSET, size.x - CURSOR_INSET)),
+			clampf(want_screen.y, 86.0 + CURSOR_INSET, maxf(86.0 + CURSOR_INSET, size.y - CURSOR_INSET)))
+		var overshoot: Vector2 = want_screen - clamped
+		if overshoot.length() > 0.001:
+			pan_by_world(overshoot / ppm)
+		_cursor = _to_world(clamped)
 		_has_cursor = true
 		_dirty = true
-	if Input.is_action_just_pressed("ui_accept"):
-		_set_waypoint_from_screen(_to_screen(_cursor if _has_cursor else _center))
+	if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("jump"):
+		confirm_cursor_waypoint()
 	if Input.is_action_just_pressed("combat"):
 		clear_waypoint()
 	if Input.is_action_just_pressed("interact") or Input.is_action_just_pressed("reset_car"):
@@ -257,6 +318,13 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _clamp_center(c: Vector2) -> Vector2:
+	# Let the view roam over the whole baked world (Port Melbourne to Albert
+	# Park), with a small margin past the outer roads.
+	var b: Rect2 = WorldData.bounds
+	if b.size.x > 100.0 and b.size.y > 100.0:
+		var lo: Vector2 = b.position - Vector2(150.0, 150.0)
+		var hi: Vector2 = b.end + Vector2(150.0, 150.0)
+		return Vector2(clampf(c.x, lo.x, hi.x), clampf(c.y, lo.y, hi.y))
 	var p: Vector2 = _player_world()
 	return Vector2(clampf(c.x, p.x - 2600.0, p.x + 2600.0), clampf(c.y, p.y - 2600.0, p.y + 2600.0))
 
@@ -466,7 +534,7 @@ func _draw() -> void:
 
 	# footer hint
 	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.9), Color(1.0, 1.0, 1.0, 0.1), 1, 12), Rect2(24.0, size.y - 46.0, size.x - 48.0, 32.0))
-	var hint: String = "Click / tap or A: waypoint   ·   Drag: pan   ·   Wheel / LB / RB: zoom   ·   X: clear   ·   Y: centre on Liam   ·   B / View: close"
+	var hint: String = "Left stick / drag: pan   ·   Right stick: cursor   ·   A / click / tap: waypoint   ·   LB / RB: zoom   ·   X: clear   ·   Y: centre   ·   B / View: close"
 	draw_string(font, Vector2(24.0, size.y - 25.0), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 48.0, 12, Color(0.82, 0.87, 0.94, 0.9))
 
 

@@ -37,8 +37,9 @@ pistol, SMG, shotgun, rifle, heavy, thrown. Pick UNARMED to carry no gun.
 The wheel shows Liam's health bar, cash and Zombik cans.
 
 MAP (View or N)
-Tap / click: set waypoint · Drag: pan · Wheel or LB/RB: zoom
-A: set at cursor · X: clear · Y: centre on Liam · B / View / Backspace: close
+Tap / click or A: set waypoint · Left stick or drag: pan
+Right stick: move cursor (scrolls the map at the edges) · Wheel / LB / RB: zoom
+X: clear · Y: centre on Liam · B / View / Backspace: close
 H = 139 Cruikshank St (home) · Z = supermarket · G = gun shop · $ = robbery
 
 SHOPS, TALKING, HOME

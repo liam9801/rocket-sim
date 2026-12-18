@@ -17,7 +17,7 @@ const WHEEL_WIDTH: float = 0.26
 const WHEELBASE: float = 2.62
 const TRACK_FRONT: float = 1.68
 const WHEEL_MOUNT_Y: float = 0.58
-const CENTER_OF_MASS: Vector3 = Vector3(0.0, 0.44, 0.06)
+const CENTER_OF_MASS: Vector3 = Vector3(0.0, 0.40, 0.06)
 
 # ---- suspension ----
 const REST_LENGTH: float = 0.30
@@ -27,11 +27,11 @@ const DAMPER_BUMP: float = 3600.0
 const DAMPER_REBOUND: float = 5200.0
 const BUMP_STOP_START: float = 0.12
 const BUMP_STOP_RATE: float = 180000.0
-const ANTI_ROLL_FRONT: float = 18000.0
-const ANTI_ROLL_REAR: float = 12000.0
+const ANTI_ROLL_FRONT: float = 22000.0
+const ANTI_ROLL_REAR: float = 15000.0
 
 # ---- engine and drivetrain ----
-const PEAK_TORQUE: float = 450.0
+const PEAK_TORQUE: float = 470.0
 const IDLE_RPM: float = 850.0
 const REDLINE_RPM: float = 7200.0
 const FINAL_DRIVE: float = 3.75
@@ -41,18 +41,22 @@ const DRIVETRAIN_EFFICIENCY: float = 0.9
 const ENGINE_BRAKE_TORQUE: float = 36.0
 const CREEP_TORQUE: float = 42.0
 const CONVERTER_STALL: float = 1500.0
-const SHIFT_UP_TIME: float = 0.26
-const SHIFT_DOWN_TIME: float = 0.22
+const SHIFT_UP_TIME: float = 0.17
+const SHIFT_DOWN_TIME: float = 0.14
 
 # ---- brakes and steering ----
 const MAX_STEER: float = 0.55
-const STEER_LATERAL_REF: float = 8.5
-const FRONT_BRAKE_TORQUE: float = 1750.0
-const REAR_BRAKE_TORQUE: float = 950.0
+const STEER_LATERAL_REF: float = 10.0
+const STEER_RATE_LOW: float = 14.0
+const STEER_RATE_HIGH: float = 9.0
+const STEER_CENTRE_BOOST: float = 1.6
+const FRONT_BRAKE_TORQUE: float = 2000.0
+const REAR_BRAKE_TORQUE: float = 1100.0
 const HANDBRAKE_TORQUE: float = 2600.0
 const BRAKE_BLEND: float = 0.35
 
 # ---- tyres ----
+const TYRE_GRIP: float = 1.06
 const WHEEL_INERTIA: float = 1.5
 const ENGINE_INERTIA: float = 0.20
 const LOW_SPEED_REF: float = 2.0
@@ -479,8 +483,12 @@ func _read_input(delta: float) -> void:
 	var max_steer: float = clampf(
 		atan(WHEELBASE * STEER_LATERAL_REF / maxf(speed_abs * speed_abs, 9.0)),
 		0.06, MAX_STEER)
-	var steer_rate: float = lerpf(5.5, 2.4, clampf(speed_abs / 38.0, 0.0, 1.0))
-	_steer_angle = move_toward(_steer_angle, max_steer * steer_input, steer_rate * delta)
+	# Ease the wheel toward the target instead of snapping to full lock, and
+	# let it self-centre a little faster when the stick is released.
+	var steer_rate: float = lerpf(STEER_RATE_LOW, STEER_RATE_HIGH, clampf(speed_abs / 38.0, 0.0, 1.0))
+	if absf(steer_input) < 0.08:
+		steer_rate *= STEER_CENTRE_BOOST
+	_steer_angle = lerpf(_steer_angle, max_steer * steer_input, 1.0 - exp(-steer_rate * delta))
 
 
 func _update_drivetrain(delta: float) -> void:
@@ -593,8 +601,8 @@ func _current_ratio() -> float:
 
 func _torque_curve(rpm_value: float) -> float:
 	var x: float = clampf(rpm_value / REDLINE_RPM, 0.0, 1.1)
-	var rise: float = smoothstep(0.08, 0.45, x)
-	var torque: float = lerpf(0.58, 1.0, rise)
+	var rise: float = smoothstep(0.08, 0.42, x)
+	var torque: float = lerpf(0.66, 1.0, rise)
 	var fall: float = 1.0 - 0.16 * smoothstep(0.70, 1.0, x)
 	return clampf(torque * fall, 0.3, 1.0)
 
@@ -694,7 +702,7 @@ func _update_tyres(delta: float) -> void:
 		var label: String = String(surface.get("label", "asphalt"))
 		var loose: bool = label == "grass" or label == "gravel"
 		var sealed: bool = not loose
-		var mu: float = float(surface.get("grip", 0.98))
+		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP
 		var wet_grip: float = lerpf(1.0, 0.80, wet)
 		if sealed:
 			# Aquaplaning: standing water costs grip at high speed.

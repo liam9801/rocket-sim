@@ -71,7 +71,8 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Time of day (dawn, noon, golden hour, night) | T | D-pad up |
 | Headlights | L | D-pad down |
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
-| Map (set a waypoint) | N | View / Back |
+| Map (move, set a waypoint) | N | View / Back |
+| In the map: pan / cursor / waypoint / zoom | Drag, click, wheel | Left stick pan, right stick cursor, A waypoint, LB / RB zoom |
 | Close map | N or Backspace | B |
 | Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
@@ -99,7 +100,8 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Drink a Zombik | G | touch: ZOMBIK |
 | Phone | M | D-pad up |
 | Change weapon | Z / B | D-pad left / right |
-| Map (set a waypoint) | N | View / Back |
+| Map (move, set a waypoint) | N | View / Back |
+| In the map: pan / cursor / waypoint / zoom | Drag, click, wheel | Left stick pan, right stick cursor, A waypoint, LB / RB zoom |
 | Close map | N or Backspace | B |
 | Steal a car / police car (stand beside it) | F | Y |
 | Tow a flooded car back to the road | R | Pause menu: RESET TO ROAD |
@@ -115,9 +117,12 @@ help page inside the pause menu (all controls, map, focus, police and Liam);
 press Back or B / Esc to go back to the main pause buttons.
 
 **Map (View / Back or N):** opens a full-screen street map. Click or tap
-anywhere to set a waypoint, drag to pan, mouse wheel or LB / RB to zoom. With a
-controller, move the right-stick cursor and press A to set the waypoint, X to
-clear it, Y to centre on Liam. The waypoint is a red pin on the map and on the
+anywhere to set a waypoint, drag to pan, mouse wheel to zoom. With a
+controller, push the **left stick** to move around the map, move the **right
+stick** to steer the cursor (it scrolls the map when it reaches the edge) and
+press **A** to set the waypoint there. **LB / RB** zoom, **X** clears the
+waypoint, **Y** centres on Liam and **B** closes the map. The view can pan
+across the whole map, from Port Melbourne to Albert Park Lake. The waypoint is a red pin on the map and on the
 minimap, with a dotted line and the distance on the HUD. The map also shows
 robbery shops (`$`), supermarkets (`Z`), gun shops (`G`), Liam's house (`H`)
 and flashing police cars. Press **B** (or **N** / **Backspace**) to close it.
@@ -170,10 +175,13 @@ button after the game opens so the game can find it.
   slip-angle / slip-ratio tyres with load sensitivity, weight transfer and a
   combined grip circle; ABS and traction control; a torque-curve engine,
   six-speed automatic with manual override (Q/E, D-pad left/right), engine
-  braking, torque-converter creep and auto reverse; speed-sensitive Ackermann steering,
-  downforce, drag, rolling resistance and handbrake drifts. Grass, gravel and
-  wet roads have less grip, standing water can aquaplane the tyres, and the bay
-  will swallow you.
+  braking, torque-converter creep and auto reverse; speed-sensitive Ackermann steering
+  with smoothed turn-in and quick self-centring, downforce, drag, rolling
+  resistance and handbrake drifts. The handling tune uses a low centre of
+  gravity, stiffer front and rear anti-roll bars for flatter cornering, a
+  little more tyre grip, stronger brakes, a fuller low-end torque curve and
+  quicker manual/automatic gear shifts. Grass, gravel and wet roads have less grip, standing water can
+  aquaplane the tyres, and the bay will swallow you.
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,

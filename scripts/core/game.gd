@@ -81,6 +81,7 @@ var _selftest_final_foot_ok: bool = false
 
 
 
+
 func _ready() -> void:
 	randomize()
 	_soak = _has_arg("--soak")
@@ -1365,6 +1366,26 @@ func _selftest_tick(delta: float) -> void:
 				_selftest_focus_off = Engine.time_scale > 0.99 and not player.focus_active
 				_open_map()
 				var opened: bool = _map_open and get_tree().paused and map_screen.visible
+				# Controller on the map: left stick pans, right stick moves the
+				# cursor, A sets the waypoint at the cursor.
+				var c_start: Vector2 = map_screen.center_world()
+				Input.action_press("move_right")
+				map_screen._process(0.25)
+				Input.action_release("move_right")
+				var panned_ok: bool = map_screen.center_world().x > c_start.x + 20.0
+				Input.action_press("look_right")
+				map_screen._process(0.35)
+				var cursor_before: Vector2 = map_screen.cursor_world()
+				var center_mid: Vector2 = map_screen.center_world()
+				map_screen._process(2.5)
+				Input.action_release("look_right")
+				var cursor_ok: bool = map_screen.has_cursor() and cursor_before.x > c_start.x + 0.5
+				var edge_ok: bool = map_screen.center_world().x > center_mid.x + 100.0
+				Input.action_press("ui_accept")
+				map_screen._process(0.016)
+				Input.action_release("ui_accept")
+				var map_ctrl_ok: bool = panned_ok and cursor_ok and edge_ok and map_screen.has_waypoint() \
+					and map_screen.waypoint_world().distance_to(map_screen.cursor_world()) < 0.5
 				var wp: Vector2 = Vector2(car.global_position.x + 120.0, car.global_position.z + 80.0)
 				map_screen.set_waypoint_at(wp)
 				_close_map()
@@ -1407,16 +1428,16 @@ func _selftest_tick(delta: float) -> void:
 				var quality_ok: bool = low_ok and high_ok
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and home_ok and shops_ok and heat_ok and quality_ok and door_ok and steal_ok
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and map_ctrl_ok and home_ok and shops_ok and heat_ok and quality_ok and door_ok and steal_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
 					robberies.spot_count(), str(rob_ok)
 				])
-				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s heat_ok=%s quality_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
+				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s heat_ok=%s quality_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
-					str(help_hidden_ok), str(map_close_ok), str(heat_ok), str(quality_ok), hud.fps_text(), str(new_ok), str(extra_ok)
+					str(help_hidden_ok), str(map_close_ok), str(map_ctrl_ok), str(heat_ok), str(quality_ok), hud.fps_text(), str(new_ok), str(extra_ok)
 				])
 				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and extra_ok)
 
