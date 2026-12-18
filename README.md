@@ -73,7 +73,7 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Map (set a waypoint) | N | View / Back |
 | Close map | N or Backspace | B |
-| Close map | N or Backspace | B |
+| Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
@@ -100,11 +100,17 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Phone | M | D-pad up |
 | Change weapon | Z / B | D-pad left / right |
 | Map (set a waypoint) | N | View / Back |
+| Close map | N or Backspace | B |
+| Steal a car / police car (stand beside it) | F | Y |
+| Tow a flooded car back to the road | R | Pause menu: RESET TO ROAD |
+| Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
 
-The pause menu has Resume, Map, Camera, Time of Day, Weather, Reset to Road,
-Help and Quit. Camera and Reset are only shown while driving. **Help** opens a
+The pause menu has Resume, Map, Camera, Time of Day, Weather, Quality
+(Low / High), Reset to Road, Help and Quit. Camera and Reset are only shown
+while driving; RESET TO ROAD also appears on foot when the car is flooded or
+in the water, to tow it back. **Help** opens a
 help page inside the pause menu (all controls, map, focus, police and Liam);
 press Back or B / Esc to go back to the main pause buttons.
 
@@ -132,7 +138,8 @@ has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), FOCUS (hold), WHEEL (LB),
 FIRE (RB), RELOAD (X), EXIT (Y) and a top row (MENU, MAP, CAM, RAIN, RESET,
 LIGHTS). The walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A),
 SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (RB), RELOAD (B), COMBAT (X),
-USE (Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP); drag on empty screen
+USE (Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP, GFX); the driving
+row also has GFX; drag on empty screen
 space to look around. Pair a Bluetooth controller in iPad Settings, then press a
 button after the game opens so the game can find it.
 
@@ -197,6 +204,18 @@ button after the game opens so the game can find it.
   because no public photos or plans of the real house were available.
 - **Talking (LT + Y)** - hold LT (or right mouse) near a pedestrian to see
   `Y Talk to <name>`, then press Y to chat. Y advances the dialogue and B ends it.
+- **Water and a flooded engine** - driving into the bay or Albert Park Lake
+  drags the car to a stop, then floods the engine: it loses power, the lights
+  go out and a toast says `ENGINE FLOODED! Press Y to get out`. Liam must get
+  out; the car stays in the water until he presses R (or Pause > RESET TO ROAD
+  on foot) to tow it back to the nearest road.
+- **Doors and getting out** - Liam's car has a working right-hand driver door.
+  It swings open when he gets out, he ducks out with a short step-out pose, and
+  the door shuts again after a moment.
+- **Stealing cars** - walk up to any traffic car on the road (or a police car
+  that has stopped beside you) on foot, see `Y Steal car`, and press Y. The
+  driveable car takes over its paint, heading and spot, and Liam drives away
+  in it. Stealing adds a little heat so police only react if it adds up.
 - **People** - 16 civilians walk the footpaths beside local streets (never in
   the middle of the road), follow the street graph, step aside for Liam on foot,
   dodge a car that is about to hit them, flee from gunfire and may fight back
@@ -223,12 +242,26 @@ button after the game opens so the game can find it.
   road to dodge Liam's car. Hit a car hard and it gets shoved and spun sideways,
   is stunned for a moment, then rejoins the nearest road. Hard crashes play a
   crunch sound, shake the camera, add damage to Liam's car and cut its engine
-  power until it is reset.
+  power until it is reset. Any of these cars can be stolen on foot.
 - **Boats** - nine boats (speedboats, yachts, sailboats, a ferry, a cargo ship
   and a tug) cruise and bob on the bay south of Port Melbourne, turn away from
   the shore and piers, stay on water and leave a wake.
 - **Map** - full-screen map with water, parks, piers, the real street network
   with road names, shops, police, Liam's marker, a free cursor and waypoints.
+  The world now reaches east past Albert Park: you can drive the streets
+  around Albert Park Lake (Lakeside Drive, Aughtie Drive, Albert Road, Queens
+  Road, Canterbury Road) and lap the Grand Prix circuit roads. The lake itself
+  is in the water mask, so you cannot drive on it.
+- **Beach and shoreline** - the ground shader paints a sandy beach band along
+  the baked shoreline (dry sand fading to wet sand at the water) and the water
+  shader blurs the shoreline distance so the waterline is soft instead of a
+  hard line. The sea now continues to the horizon.
+- **FPS counter and graphics quality** - top left under the street name and
+  waypoint shows `FPS 60 · HIGH` (green, amber under 50, red under 28). Pause
+  menu > QUALITY or the GFX touch button switches **Low** (shadows off, glow
+  off, 82 % 3D render scale, shorter view distance and fewer colliders, 8
+  traffic cars, lighter rain, speed post pass off) and **High** (full shadows,
+  glow, view, 14 cars). The setting is saved in `user://port_melbourne.cfg`.
 - **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
@@ -277,7 +310,8 @@ scripts/ui/wanted_stars.gd    wanted stars 1-5
 scripts/ui/                   HUD, speedometer, minimap, crosshair, touch maps,
                               weapon wheel, phone, pause menu, shop UI, death overlay
 shaders/                      sky, asphalt, building, ground, water, post
-world/port_melbourne.json     baked map (3 MB)   world/water_distance.png
+world/port_melbourne.json     baked map (7 MB: Port Melbourne + Albert Park)
+                              world/water_distance.png
 tools/convert_osm.py          OSM -> game world converter
 tools/fetch_world.sh          refetch the map from Overpass and rebuild
 ```
@@ -296,8 +330,12 @@ projection origin (`LAT0` / `LON0`) in `tools/convert_osm.py`.
 ## Performance notes
 
 Tuning lives at the top of `scripts/world/chunk_manager.gd`:
-`BUILD_RADIUS` (1280 m), `UNLOAD_RADIUS` (1700 m), `COLLIDER_RADIUS` (540 m)
-and `MAX_BUILDS_PER_FRAME` (1). The renderer is the Mobile one with MSAA off,
+`BUILD_RADIUS` (1280 m High / 880 m Low), `UNLOAD_RADIUS` (1700 m / 1260 m),
+`COLLIDER_RADIUS` (540 m / 380 m) and `MAX_BUILDS_PER_FRAME` (1).
+The in-game **QUALITY: HIGH / LOW** option (pause menu or GFX touch button)
+switches all of this at runtime, together with shadows, glow, 3D render scale
+(100 % / 82 %), rain particles and the traffic car count (14 / 8). Check the
+on-screen FPS counter to pick the level that suits the iPad. The renderer is the Mobile one with MSAA off,
 glow and depth fog on, and no volumetric effects. For speed: traffic cars,
 police cars, boats, Liam's house and shops are each merged into one
 vertex-coloured mesh per object (`MeshKit`); pedestrians use 5 merged parts

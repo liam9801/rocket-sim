@@ -59,10 +59,21 @@ crime rarely brings police straight away. Police arrive after a delay and
 only chase directly when they can see you. Break line of sight and wait to
 lose stars. Boats cruise on the bay.
 
-LIAM
+LIAM, CARS AND WATER
 You play as Liam. Your health is top left and slowly recovers, and it is
 also shown in the weapon wheel. If it reaches zero, Liam falls down, the
-screen shows WASTED, and he wakes up at 139 Cruikshank St."
+screen shows WASTED, and he wakes up at 139 Cruikshank St.
+Drive into the sea or the lake and water drags the car to a stop, then the
+engine floods and breaks. Press Y to get out (the driver door swings open).
+Once you are clear, press R or Pause > RESET TO ROAD to tow the car back.
+On foot, stand beside any traffic car or stopped police car and press Y to
+steal it. The driver door opens when you get out.
+
+GRAPHICS AND FPS
+The top left shows the frame rate and the quality level. Pause menu >
+QUALITY (or the GFX button on touch) switches HIGH and LOW. LOW turns
+shadows and glow off, shortens the view and uses 8 traffic cars instead
+of 14. The choice is saved for next time."
 
 var car: Car
 var camera_rig: CarCamera

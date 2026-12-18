@@ -408,6 +408,12 @@ def main():
                 flat = pack(pts, 1.2)
                 if len(flat) >= 8:
                     green.append({"p": flat, "k": codes[tags["landuse"]]})
+        elif "leisure" in tags and tags["leisure"] in (
+                "park", "garden", "golf_course", "pitch", "nature_reserve",
+                "recreation_ground", "playground"):
+            flat = pack(pts, 1.2)
+            if len(flat) >= 8:
+                green.append({"p": flat, "k": 7})
         elif "railway" in tags and tags["railway"] in ("rail", "light_rail", "tram", "preserved"):
             rails.append(pack(pts, 0.9))
 

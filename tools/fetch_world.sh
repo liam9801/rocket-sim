@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-BBOX="-37.8780,144.8900,-37.8050,144.9620"
+# Expanded east to take in Albert Park, Albert Park Lake and the Grand Prix circuit.
+BBOX="-37.8820,144.8850,-37.8000,144.9950"
 
 cat > "$TMP/map.overpass" <<EOF
 [out:json][timeout:180];
@@ -22,14 +23,19 @@ cat > "$TMP/map.overpass" <<EOF
   way["man_made"="pier"]($BBOX);
   way["railway"]($BBOX);
   way["landuse"~"industrial|commercial|retail|residential|port|railway|cemetery|grass|recreation_ground"]($BBOX);
+  way["leisure"~"park|garden|golf_course|pitch|nature_reserve|recreation_ground|playground"]($BBOX);
 );
 out geom;
 EOF
 
-# Port Phillip Bay, as a water relation (no bbox on out: we need the whole ring)
+# Port Phillip Bay (1221199) and Albert Park Lake (346429), as water relations
+# (no bbox on out: we need the whole rings).
 cat > "$TMP/bay.overpass" <<'EOF'
 [out:json][timeout:180];
-rel(1221199);
+(
+  rel(1221199);
+  rel(346429);
+);
 out geom;
 EOF
 

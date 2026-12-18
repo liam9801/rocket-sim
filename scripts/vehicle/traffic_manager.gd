@@ -41,12 +41,6 @@ var _spawn_timer: float = 0.0
 func _process(delta: float) -> void:
 	if target == null or not WorldData.loaded:
 		return
-	_spawn_timer -= delta
-	if _spawn_timer <= 0.0:
-		_spawn_timer = 0.4
-		if _cars.size() < max_cars:
-			_spawn_car()
-
 	var origin: Vector2 = Vector2(target.global_position.x, target.global_position.z)
 	var keep: Array[Dictionary] = []
 	for entry: Dictionary in _cars:
@@ -59,6 +53,14 @@ func _process(delta: float) -> void:
 		_drive(entry, delta)
 		keep.append(entry)
 	_cars = keep
+	# Spawn after the cull/drive pass: AnimatableBody3D with sync_to_physics only
+	# applies its new transform on the next physics step, so a car checked in the
+	# same frame would still sit at the origin and be culled at once.
+	_spawn_timer -= delta
+	if _spawn_timer <= 0.0:
+		_spawn_timer = 0.4
+		if _cars.size() < max_cars:
+			_spawn_car()
 
 
 func _spawn_car() -> void:
@@ -70,18 +72,24 @@ func _spawn_car() -> void:
 		return
 	var road_index: int = -1
 	var road: RoadData = null
-	for _attempt in range(24):
+	var base_offset: float = 0.0
+	for _attempt in range(48):
 		var pick: int = candidates[randi() % candidates.size()]
 		var candidate: RoadData = WorldData.roads[pick]
 		if not candidate.is_drivable() or candidate.is_bridge:
 			continue
 		if candidate.length < 24.0:
 			continue
-		var point: Vector2 = candidate.point_at_offset(candidate.length * 0.5)
-		if point.distance_to(origin) < 40.0:
+		# Use the part of the road nearest the player, not the road midpoint:
+		# long roads (like Lakeside Drive around Albert Park Lake) are still
+		# populated with traffic right beside Liam.
+		var near: Dictionary = candidate.closest_point(origin)
+		var near_dist: float = float(near["distance"])
+		if near_dist < 30.0 or near_dist > SPAWN_RADIUS:
 			continue
 		road_index = pick
 		road = candidate
+		base_offset = float(near["offset"])
 		break
 	if road == null:
 		return
@@ -91,7 +99,7 @@ func _spawn_car() -> void:
 		direction = 1.0
 	elif randf() < 0.5:
 		direction = -1.0
-	var offset: float = randf_range(4.0, maxf(5.0, road.length - 4.0))
+	var offset: float = clampf(base_offset + randf_range(-110.0, 110.0), 4.0, maxf(5.0, road.length - 4.0))
 	var speed: float = randf_range(8.5, 14.5) - minf(float(road.road_class), 4.0) * 0.4
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
 	var body: AnimatableBody3D = _build_car(paint)
