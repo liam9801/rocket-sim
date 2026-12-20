@@ -9,22 +9,141 @@ const GREEN_Y: float = 0.035
 const RAIL_Y: float = 0.07
 const PIER_Y: float = 0.18
 const PARAPET: float = 0.55
+const TREE_SPACING: float = 10.5
+const TREE_CHANCE: float = 0.58
+const TREE_EDGE: float = 1.6
+const MAX_TREES_PER_CHUNK: int = 28
+const SHOP_PITCH: float = 3.6
+const BALCONY_MIN_HEIGHT: float = 11.0
+const PATH_Y: float = 0.085
+const MAX_STREET_TREES: int = 5
+const GRASS_SPACING: float = 5.5
+const GRASS_CHANCE: float = 0.30
+const SHRUB_CHANCE: float = 0.008
+const MAX_GRASS_TUFTS: int = 36
+const MAX_SHRUBS: int = 3
+
+# Wall colour palettes give every building its own paint job instead of one
+# fixed colour per kind (GTA-style street variety, no texture files).
+const HOUSE_PALETTE: Array[Color] = [
+	Color(0.64, 0.38, 0.30),  # red brick
+	Color(0.84, 0.78, 0.67),  # cream render
+	Color(0.74, 0.76, 0.77),  # pale weatherboard
+	Color(0.78, 0.69, 0.55),  # warm tan
+	Color(0.89, 0.88, 0.84),  # white
+	Color(0.47, 0.32, 0.26),  # dark brick
+	Color(0.63, 0.69, 0.73),  # blue-grey
+	Color(0.52, 0.55, 0.44),  # sage
+]
+const APARTMENT_PALETTE: Array[Color] = [
+	Color(0.80, 0.72, 0.60),  # sandstone render
+	Color(0.72, 0.71, 0.68),  # concrete
+	Color(0.56, 0.35, 0.28),  # brick
+	Color(0.86, 0.85, 0.81),  # white render
+	Color(0.40, 0.45, 0.50),  # slate
+	Color(0.62, 0.60, 0.55),
+]
+const COMMERCIAL_PALETTE: Array[Color] = [
+	Color(0.71, 0.71, 0.69),  # concrete
+	Color(0.80, 0.75, 0.63),  # sandstone
+	Color(0.55, 0.35, 0.28),  # brick
+	Color(0.30, 0.33, 0.38),  # dark modern
+	Color(0.36, 0.46, 0.56),  # blue glass
+	Color(0.84, 0.84, 0.82),  # white cladding
+	Color(0.66, 0.62, 0.54),
+]
+const INDUSTRIAL_PALETTE: Array[Color] = [
+	Color(0.60, 0.62, 0.64),  # metal cladding
+	Color(0.72, 0.70, 0.64),  # cream
+	Color(0.48, 0.50, 0.52),  # dark grey
+	Color(0.66, 0.56, 0.46),  # tan
+	Color(0.42, 0.48, 0.52),  # blue steel
+]
+const AWNING_PALETTE: Array[Color] = [
+	Color(0.58, 0.12, 0.12),
+	Color(0.12, 0.34, 0.22),
+	Color(0.10, 0.20, 0.42),
+	Color(0.74, 0.56, 0.12),
+	Color(0.10, 0.42, 0.46),
+	Color(0.42, 0.10, 0.28),
+]
+const SIGN_PALETTE: Array[Color] = [
+	Color(0.06, 0.28, 0.17),
+	Color(0.48, 0.10, 0.08),
+	Color(0.08, 0.18, 0.38),
+	Color(0.64, 0.46, 0.10),
+	Color(0.86, 0.84, 0.78),
+	Color(0.10, 0.10, 0.11),
+]
+# Palettes picked by a real OSM building:material tag.
+const BRICK_PALETTE: Array[Color] = [
+	Color(0.64, 0.38, 0.30),
+	Color(0.47, 0.32, 0.26),
+	Color(0.56, 0.33, 0.24),
+	Color(0.70, 0.46, 0.34),
+	Color(0.76, 0.70, 0.62),
+]
+const RENDER_PALETTE: Array[Color] = [
+	Color(0.84, 0.80, 0.72),
+	Color(0.88, 0.87, 0.83),
+	Color(0.76, 0.75, 0.72),
+	Color(0.80, 0.72, 0.60),
+	Color(0.70, 0.71, 0.69),
+]
+const WEATHERBOARD_PALETTE: Array[Color] = [
+	Color(0.86, 0.85, 0.81),
+	Color(0.78, 0.69, 0.55),
+	Color(0.74, 0.76, 0.77),
+	Color(0.89, 0.88, 0.84),
+	Color(0.63, 0.69, 0.73),
+	Color(0.52, 0.55, 0.44),
+]
+const METAL_PALETTE: Array[Color] = [
+	Color(0.60, 0.62, 0.64),
+	Color(0.72, 0.70, 0.64),
+	Color(0.48, 0.50, 0.52),
+	Color(0.66, 0.56, 0.46),
+	Color(0.42, 0.48, 0.52),
+]
+const GLASS_PALETTE: Array[Color] = [
+	Color(0.36, 0.46, 0.56),
+	Color(0.30, 0.33, 0.38),
+	Color(0.43, 0.55, 0.65),
+	Color(0.25, 0.32, 0.40),
+]
+const STONE_PALETTE: Array[Color] = [
+	Color(0.80, 0.72, 0.60),
+	Color(0.78, 0.77, 0.72),
+	Color(0.72, 0.68, 0.60),
+	Color(0.84, 0.82, 0.76),
+]
+# Same values as roof_palette() in shaders/building.gdshader, used to pick the
+# closest roof finish when OSM has a real roof:colour tag.
+const ROOF_STYLE_COLORS: Array[Color] = [
+	Color(0.55, 0.27, 0.16),  # 0 terracotta tile
+	Color(0.33, 0.34, 0.36),  # 1 slate grey
+	Color(0.35, 0.26, 0.18),  # 2 brown tile
+	Color(0.17, 0.18, 0.19),  # 3 charcoal
+	Color(0.62, 0.64, 0.63),  # 4 pale metal
+	Color(0.44, 0.21, 0.13),  # 5 dark terracotta
+	Color(0.27, 0.27, 0.26),  # 6 flat membrane
+]
 
 var road_st: SurfaceTool = SurfaceTool.new()
-var walk_st: SurfaceTool = SurfaceTool.new()
+var flat_st: SurfaceTool = SurfaceTool.new()
 var building_st: SurfaceTool = SurfaceTool.new()
-var green_st: SurfaceTool = SurfaceTool.new()
-var rail_st: SurfaceTool = SurfaceTool.new()
-var pier_st: SurfaceTool = SurfaceTool.new()
 var colliders: Array[Dictionary] = []
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
+var _street_trees: int = 0
+var _grass_tufts: int = 0
+var _shrubs: int = 0
 
 
 func _init(world_ref: Node) -> void:
 	_world = world_ref
-	for st: SurfaceTool in [road_st, walk_st, building_st, green_st, rail_st, pier_st]:
+	for st: SurfaceTool in [road_st, flat_st, building_st]:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
@@ -35,15 +154,27 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		return {}
 	var padded: Rect2 = rect.grow(0.75)
 
+	_street_trees = 0
+	_grass_tufts = 0
+	_shrubs = 0
 	for idx: Variant in data["roads"] as Array:
-		_build_road(_world.roads[int(idx)] as RoadData, padded)
+		_build_road(_world.roads[int(idx)] as RoadData, padded, rect)
 	for idx: Variant in data["green"] as Array:
 		var entry: Dictionary = (_world.green[int(idx)] as Dictionary)
-		_build_green(entry["poly"] as PackedVector2Array, int(entry["kind"]), padded)
+		var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
+		var gkind: int = int(entry["kind"])
+		_build_green(gpoly, gkind, padded)
+		if gkind == 7 or gkind == 5:
+			_build_trees(gpoly, rect)
+			_build_grass_detail(gpoly, rect)
+	for idx: Variant in (data.get("paths", []) as Array):
+		_build_path(_world.paths[int(idx)] as Dictionary, padded)
 	for idx: Variant in data["piers"] as Array:
 		_build_pier(_world.piers[int(idx)] as PackedVector2Array, padded)
 	for idx: Variant in data["rails"] as Array:
 		_build_rail(_world.rails[int(idx)] as PackedVector2Array, padded)
+	for idx: Variant in (data.get("barriers", []) as Array):
+		_build_barrier(_world.barriers[int(idx)] as Dictionary, padded, rect)
 	for idx: Variant in data["buildings"] as Array:
 		if WorldData.excluded_buildings.has(int(idx)):
 			continue
@@ -57,7 +188,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 # Roads
 # ---------------------------------------------------------------------------
 
-func _build_road(road: RoadData, rect: Rect2) -> void:
+func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 	var pieces: Array = _clip_polyline(road.points, road.heights, rect)
 	if pieces.is_empty():
 		return
@@ -77,15 +208,17 @@ func _build_road(road: RoadData, rect: Rect2) -> void:
 		_ribbon(road_st, pts, ys, -half, half, ROAD_Y, surface_color)
 		if road.is_bridge:
 			# low concrete barriers along the deck
-			_wall(walk_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
-			_wall(walk_st, pts, ys, -half + 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), true)
+			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
+			_wall(flat_st, pts, ys, -half + 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), true)
 		elif road.road_class >= 2:
 			var walk: float = 2.4 if road.road_class >= 4 else 3.2
-			var walk_color: Color = Color(0.40, 0.40, 0.38)
-			_ribbon(walk_st, pts, ys, half, half + walk, WALK_Y, walk_color)
-			_ribbon(walk_st, pts, ys, -half - walk, -half, WALK_Y, walk_color)
-			_wall(walk_st, pts, ys, half, ROAD_Y, WALK_Y, Color(0.55, 0.55, 0.52), false)
-			_wall(walk_st, pts, ys, -half, ROAD_Y, WALK_Y, Color(0.55, 0.55, 0.52), true)
+			var walk_color: Color = Color(0.44, 0.43, 0.41)
+			_ribbon(flat_st, pts, ys, half, half + walk, WALK_Y, walk_color)
+			_ribbon(flat_st, pts, ys, -half - walk, -half, WALK_Y, walk_color)
+			_wall(flat_st, pts, ys, half, ROAD_Y, WALK_Y, Color(0.58, 0.57, 0.54), false)
+			_wall(flat_st, pts, ys, -half, ROAD_Y, WALK_Y, Color(0.58, 0.57, 0.54), true)
+	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
+		_build_street_trees(pieces, road, chunk_rect)
 
 
 func _ribbon(
@@ -195,53 +328,11 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		return
 	var poly: PackedVector2Array = _ensure_ccw(b.polygon)
 	var height: float = clampf(b.height, 2.5, 150.0)
-	var tint: Color = b.kind_tint()
-	var variation: float = _hash01(b.center) * 0.14 - 0.07
-	var color: Color = Color(
-		clampf(tint.r + variation, 0.0, 1.0),
-		clampf(tint.g + variation, 0.0, 1.0),
-		clampf(tint.b + variation, 0.0, 1.0),
-		clampf(float(b.kind) / 5.0, 0.0, 1.0)
-	)
+	# Tall residential blocks are flats: the shader adds balconies to them.
+	var apartment: bool = b.kind == 1 and height >= BALCONY_MIN_HEIGHT
+	var color: Color = _wall_color(b, height, apartment)
 
-	var perimeter: float = 0.0
-	for i in range(poly.size()):
-		var a: Vector2 = poly[i]
-		var bb: Vector2 = poly[(i + 1) % poly.size()]
-		var edge: Vector2 = bb - a
-		var edge_len: float = edge.length()
-		if edge_len < 0.3:
-			continue
-		var nrm: Vector2 = Vector2(-edge.y, edge.x).normalized()
-		var mid: Vector2 = (a + bb) * 0.5
-		if nrm.dot(mid - b.center) < 0.0:
-			nrm = -nrm
-		var n3: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
-		var u0: float = perimeter
-		var u1: float = perimeter + edge_len
-		_quad(building_st,
-			Vector3(a.x, 0.0, a.y), Vector3(bb.x, 0.0, bb.y),
-			Vector3(bb.x, height, bb.y), Vector3(a.x, height, a.y),
-			n3, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, height), Vector2(u0, height), color)
-		# parapet lip
-		_quad(building_st,
-			Vector3(a.x, height, a.y), Vector3(bb.x, height, bb.y),
-			Vector3(bb.x, height + PARAPET, bb.y), Vector3(a.x, height + PARAPET, a.y),
-			n3, Vector2(u0, height), Vector2(u1, height), Vector2(u1, height + PARAPET), Vector2(u0, height + PARAPET), color)
-		perimeter += edge_len
-
-	# roof
-	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
-	var roof_color: Color = Color(color.r, color.g, color.b, color.a)
-	for i in range(0, tris.size() - 2, 3):
-		var p0: Vector2 = poly[tris[i]]
-		var p1: Vector2 = poly[tris[i + 1]]
-		var p2: Vector2 = poly[tris[i + 2]]
-		_tri(building_st,
-			Vector3(p0.x, height, p0.y), Vector3(p1.x, height, p1.y), Vector3(p2.x, height, p2.y),
-			Vector3.UP, p0, p1, p2, roof_color)
-
-	# oriented collision box
+	# oriented footprint frame (longest edge = ridge direction)
 	var longest: float = 0.0
 	var dir_x: Vector2 = Vector2.RIGHT
 	for i in range(poly.size()):
@@ -265,12 +356,588 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		max_u = maxf(max_u, du)
 		min_v = minf(min_v, dv)
 		max_v = maxf(max_v, dv)
+	var span_u: float = max_u - min_u
+	var span_v: float = max_v - min_v
+	var roof_hash: float = _hash01(b.center + Vector2(17.3, 41.9))
+	var short_side: float = minf(span_u, span_v)
+	var long_side: float = maxf(span_u, span_v)
+	var area: float = absf(_signed_area(poly))
+	var fill: float = area / maxf(span_u * span_v, 0.01)
+	var envelope_ok: bool = short_side >= 3.6 and long_side <= short_side * 7.0 and fill >= 0.78 and poly.size() <= 10
+	var pitched_shape: bool = b.roof_shape >= 2 and b.roof_shape <= 5
+	# Flat, skillion and other non-pitched tags keep a flat roof even on houses.
+	var flat_shape: bool = b.roof_shape > 0 and not pitched_shape
+	var small_house: bool = (b.kind == 0 or b.kind == 1) and height >= 2.4 and height <= 10.5 \
+		and not flat_shape and envelope_ok and long_side <= 27.0
+	# Buildings tagged with a real pitched roof shape (churches, halls, some
+	# houses) keep that roof even when they are taller than a house.
+	var tagged_pitched: bool = pitched_shape and b.kind != 2 and b.kind != 5 \
+		and height <= 20.0 and envelope_ok and long_side <= 42.0
+	var pitched: bool = small_house or tagged_pitched
+	var gabled: bool = b.roof_shape == 2 or b.roof_shape == 5
+	var pyramidal: bool = b.roof_shape == 4
+	# Same seed as the building shader, so mesh signs and awnings line up with
+	# the shader's shopfronts.
+	var bseed: float = fposmod((color.r * 13.1 + color.g * 7.7 + color.b * 5.3) * 17.3, 1.0)
+	var wall_hash: float = _hash01(b.center + Vector2(9.1, 27.3))
+	var shop_building: bool = b.kind == 3 or b.kind == 4 or (b.kind == 0 and bseed > 0.25)
+	var parapet: bool = not pitched and b.kind != 5 and height >= 3.4 and poly.size() <= 24
+
+	# Walls, with parapets on flat roofs and awnings / hanging signs on shops.
+	var perimeter: float = 0.0
+	for i in range(poly.size()):
+		var a: Vector2 = poly[i]
+		var bb: Vector2 = poly[(i + 1) % poly.size()]
+		var edge: Vector2 = bb - a
+		var edge_len: float = edge.length()
+		if edge_len < 0.3:
+			continue
+		var nrm: Vector2 = Vector2(-edge.y, edge.x).normalized()
+		var mid: Vector2 = (a + bb) * 0.5
+		if nrm.dot(mid - b.center) < 0.0:
+			nrm = -nrm
+		var n3: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
+		var u0: float = perimeter
+		var u1: float = perimeter + edge_len
+		_quad(building_st,
+			Vector3(a.x, 0.0, a.y), Vector3(bb.x, 0.0, bb.y),
+			Vector3(bb.x, height, bb.y), Vector3(a.x, height, a.y),
+			n3, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, height), Vector2(u0, height), color)
+		if parapet and edge_len >= 1.2:
+			_parapet(a, bb, nrm, height, color)
+		if shop_building and height >= 4.4 and edge_len >= 3.0:
+			_build_shop_edge(a, bb, nrm, edge_len, u0, b, wall_hash)
+		perimeter += edge_len
+
+	# Roofs. Small low houses get a pitched hip roof over their footprint, and
+	# tagged pitched shapes override it; everything else keeps a flat roof. The
+	# finish style is packed into the roof UV for the building shader.
+	var roof_uv: Vector2
+	if pitched:
+		var style: float = 0.0
+		if roof_hash >= 0.93:
+			style = 5.0
+		elif roof_hash >= 0.84:
+			style = 4.0
+		elif roof_hash >= 0.68:
+			style = 3.0
+		elif roof_hash >= 0.52:
+			style = 2.0
+		elif roof_hash >= 0.30:
+			style = 1.0
+		if b.roof_color >= 0:
+			style = _roof_color_style(_int_color(b.roof_color), false)
+		roof_uv = Vector2(-(style + 1.0), 0.0)
+		_hip_roof(u, v, min_u, max_u, min_v, max_v, height, color, roof_uv, b.center, gabled, color, pyramidal)
+	else:
+		var fstyle: float = 6.0
+		if roof_hash < 0.30:
+			fstyle = 3.0
+		elif roof_hash < 0.55:
+			fstyle = 1.0
+		elif roof_hash < 0.75:
+			fstyle = 4.0
+		if b.roof_color >= 0:
+			fstyle = _roof_color_style(_int_color(b.roof_color), true)
+		roof_uv = Vector2(-(fstyle + 1.0), 0.0)
+		var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
+		for i in range(0, tris.size() - 2, 3):
+			var p0: Vector2 = poly[tris[i]]
+			var p1: Vector2 = poly[tris[i + 1]]
+			var p2: Vector2 = poly[tris[i + 2]]
+			_tri(building_st,
+				Vector3(p0.x, height, p0.y), Vector3(p1.x, height, p1.y), Vector3(p2.x, height, p2.y),
+				Vector3.UP, roof_uv, roof_uv, roof_uv, color)
+		_build_roof_clutter(b, poly, height, area, color, u, v, min_u, max_u, min_v, max_v, wall_hash)
+
+	# oriented collision box
 	var center_xz: Vector2 = u * ((min_u + max_u) * 0.5) + v * ((min_v + max_v) * 0.5)
 	colliders.append({
 		"center": Vector3(center_xz.x, height * 0.5, center_xz.y),
-		"size": Vector3(maxf(max_u - min_u, 0.6), height, maxf(max_v - min_v, 0.6)),
+		"size": Vector3(maxf(span_u, 0.6), height, maxf(span_v, 0.6)),
 		"yaw": yaw,
 	})
+
+
+## Pick a wall colour from the palette for this building type and height.
+## Alpha keeps the shader's kind code, plus 0.1 for apartment buildings.
+func _wall_color(b: BuildingData, height: float, apartment: bool) -> Color:
+	var kind_code: float = float(b.kind) + (0.1 if apartment else 0.0)
+	# Real OSM building:colour wins over every palette.
+	if b.wall_color >= 0:
+		var real_col: Color = _int_color(b.wall_color)
+		var real_var: float = _hash01(b.center + Vector2(31.7, 3.9)) * 0.04 - 0.02
+		return Color(
+			clampf(real_col.r + real_var, 0.0, 1.0),
+			clampf(real_col.g + real_var, 0.0, 1.0),
+			clampf(real_col.b + real_var, 0.0, 1.0),
+			clampf(kind_code / 5.0, 0.0, 1.0)
+		)
+	var pal: Array[Color] = HOUSE_PALETTE
+	if b.kind == 2 or b.kind == 5:
+		pal = INDUSTRIAL_PALETTE
+	elif apartment:
+		pal = APARTMENT_PALETTE
+	elif b.kind == 1:
+		pal = HOUSE_PALETTE
+	elif b.kind == 3 or b.kind == 4 or height >= 11.0:
+		pal = COMMERCIAL_PALETTE
+	else:
+		pal = HOUSE_PALETTE if height <= 10.5 else COMMERCIAL_PALETTE
+	# Real OSM building:material picks the matching palette.
+	if b.material == 1:
+		pal = BRICK_PALETTE
+	elif b.material == 2:
+		pal = RENDER_PALETTE
+	elif b.material == 3:
+		pal = WEATHERBOARD_PALETTE
+	elif b.material == 4:
+		pal = METAL_PALETTE
+	elif b.material == 5:
+		pal = GLASS_PALETTE
+	elif b.material == 6:
+		pal = STONE_PALETTE
+	var pick: float = _hash01(b.center + Vector2(5.3, 12.7))
+	var c: Color = pal[int(pick * float(pal.size())) % pal.size()]
+	var variation: float = _hash01(b.center + Vector2(31.7, 3.9)) * 0.10 - 0.05
+	return Color(
+		clampf(c.r + variation, 0.0, 1.0),
+		clampf(c.g + variation, 0.0, 1.0),
+		clampf(c.b + variation, 0.0, 1.0),
+		clampf(kind_code / 5.0, 0.0, 1.0)
+	)
+
+
+func _int_color(packed: int) -> Color:
+	return Color(
+		float((packed >> 16) & 255) / 255.0,
+		float((packed >> 8) & 255) / 255.0,
+		float(packed & 255) / 255.0
+	)
+
+
+## Closest roof palette index (same colours as roof_palette() in the building
+## shader) for a real roof:colour tag. Flat roofs skip the tile-only entries.
+func _roof_color_style(c: Color, flat_roof: bool) -> float:
+	var best_style: float = 6.0 if flat_roof else 0.0
+	var best_d: float = INF
+	for si in range(ROOF_STYLE_COLORS.size()):
+		if flat_roof and (si == 0 or si == 5):
+			continue
+		var sc: Color = ROOF_STYLE_COLORS[si]
+		var dr: float = c.r - sc.r
+		var dg: float = c.g - sc.g
+		var db: float = c.b - sc.b
+		var d: float = dr * dr + dg * dg + db * db
+		if d < best_d:
+			best_d = d
+			best_style = float(si)
+	return best_style
+
+
+## Point on a wall edge: s metres from edge start `a`, `off` metres outward
+## along the normal, at height y.
+func _edge_pt(a: Vector2, dir: Vector2, nrm: Vector2, s: float, off: float, y: float) -> Vector3:
+	return Vector3(a.x + dir.x * s + nrm.x * off, y, a.y + dir.y * s + nrm.y * off)
+
+
+## Low parapet wall (outer face + cap) along one roof edge.
+func _parapet(a: Vector2, bb: Vector2, nrm: Vector2, height: float, wall_col: Color) -> void:
+	const H: float = 0.50
+	const T: float = 0.24
+	var y0: float = height
+	var y1: float = height + H
+	var ai: Vector2 = a - nrm * T
+	var bi: Vector2 = bb - nrm * T
+	var face_col: Color = wall_col.darkened(0.08)
+	var cap_col: Color = Color(0.70, 0.69, 0.66)
+	var n_out: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
+	_flat_tri(Vector3(a.x, y0, a.y), Vector3(bb.x, y0, bb.y), Vector3(bb.x, y1, bb.y), face_col, n_out)
+	_flat_tri(Vector3(a.x, y0, a.y), Vector3(bb.x, y1, bb.y), Vector3(a.x, y1, a.y), face_col, n_out)
+	_flat_tri(Vector3(a.x, y1, a.y), Vector3(bb.x, y1, bb.y), Vector3(bi.x, y1, bi.y), cap_col, Vector3.UP)
+	_flat_tri(Vector3(a.x, y1, a.y), Vector3(bi.x, y1, bi.y), Vector3(ai.x, y1, ai.y), cap_col, Vector3.UP)
+
+
+## Striped awnings and hanging blade signs for one street-facing shop edge.
+## Bays line up with the shader's 3.6 m shopfront bays along the perimeter.
+func _build_shop_edge(
+	a: Vector2, bb: Vector2, nrm: Vector2, edge_len: float, u0: float,
+	b: BuildingData, wall_hash: float
+) -> void:
+	var mid: Vector2 = (a + bb) * 0.5
+	var hit: Dictionary = _world.nearest_road(mid, 18.0)
+	if hit.is_empty():
+		return
+	var road: RoadData = hit["road"] as RoadData
+	if float(hit["distance"]) > road.width * 0.5 + 12.0:
+		return
+	var dir: Vector2 = (bb - a) / edge_len
+	var u1: float = u0 + edge_len
+	var first: int = int(floor(u0 / SHOP_PITCH)) - 1
+	var last: int = int(floor(u1 / SHOP_PITCH)) + 1
+	var pal: int = int(_hash01(b.center + Vector2(8.8, 2.2)) * 6.0) % 6
+	var main_col: Color = AWNING_PALETTE[pal]
+	var light_col: Color = Color(0.90, 0.88, 0.82)
+	var sign_col: Color = SIGN_PALETTE[int(_hash01(b.center + Vector2(14.2, 6.4)) * 6.0) % 6]
+	for bay in range(first, last + 1):
+		var centre: float = (float(bay) + 0.5) * SHOP_PITCH
+		if centre - SHOP_PITCH * 0.44 < u0 + 0.05 or centre + SHOP_PITCH * 0.44 > u1 - 0.05:
+			continue
+		var hb: float = _hash01(Vector2(
+			b.center.x * 0.37 + float(bay) * 2.71 + wall_hash * 0.9,
+			b.center.y * 0.41 + float(bay) * 1.33 + u0 * 0.013
+		))
+		if hb < 0.58:
+			_awning(a, dir, nrm, centre - u0, main_col, light_col)
+		elif hb < 0.84:
+			_blade_sign(a, dir, nrm, centre - u0 + SHOP_PITCH * 0.44, sign_col)
+
+
+func _awning(a: Vector2, dir: Vector2, nrm: Vector2, s_c: float, main_col: Color, light_col: Color) -> void:
+	const HALF_W: float = 1.58
+	const ATTACH_Y: float = 3.06
+	const OUT_Y: float = 2.74
+	const DEPTH: float = 1.18
+	const VALANCE: float = 0.24
+	const STRIPES: int = 4
+	var s0: float = s_c - HALF_W
+	var s1: float = s_c + HALF_W
+	var n_out: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
+	for k in range(STRIPES):
+		var sa: float = lerpf(s0, s1, float(k) / float(STRIPES))
+		var sb: float = lerpf(s0, s1, float(k + 1) / float(STRIPES))
+		var col: Color = main_col if k % 2 == 0 else light_col
+		_flat_quad(
+			_edge_pt(a, dir, nrm, sa, 0.03, ATTACH_Y), _edge_pt(a, dir, nrm, sb, 0.03, ATTACH_Y),
+			_edge_pt(a, dir, nrm, sb, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, sa, DEPTH, OUT_Y),
+			col, Vector3.UP)
+		_flat_quad(
+			_edge_pt(a, dir, nrm, sa, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, sb, DEPTH, OUT_Y),
+			_edge_pt(a, dir, nrm, sb, DEPTH, OUT_Y - VALANCE), _edge_pt(a, dir, nrm, sa, DEPTH, OUT_Y - VALANCE),
+			col, n_out)
+	var side_col: Color = main_col.darkened(0.15)
+	var side_hint: Vector3 = Vector3(dir.x, 0.0, dir.y)
+	_flat_tri(_edge_pt(a, dir, nrm, s0, 0.03, ATTACH_Y), _edge_pt(a, dir, nrm, s0, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, s0, 0.03, OUT_Y), side_col, side_hint)
+	_flat_tri(_edge_pt(a, dir, nrm, s1, 0.03, ATTACH_Y), _edge_pt(a, dir, nrm, s1, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, s1, 0.03, OUT_Y), side_col, side_hint)
+
+
+## Small sign board sticking out over the footpath, with a pale or dark band.
+func _blade_sign(a: Vector2, dir: Vector2, nrm: Vector2, s: float, color: Color) -> void:
+	var hint: Vector3 = Vector3(dir.x, 0.0, dir.y)
+	var trim: Color = Color(0.92, 0.90, 0.84) if color.get_luminance() < 0.55 else Color(0.10, 0.10, 0.11)
+	_flat_quad(
+		_edge_pt(a, dir, nrm, s, 0.10, 3.32), _edge_pt(a, dir, nrm, s, 1.02, 3.32),
+		_edge_pt(a, dir, nrm, s, 1.02, 4.02), _edge_pt(a, dir, nrm, s, 0.10, 4.02),
+		color, hint)
+	for side in [-0.012, 0.012]:
+		var ss: float = s + float(side)
+		_flat_quad(
+			_edge_pt(a, dir, nrm, ss, 0.18, 3.52), _edge_pt(a, dir, nrm, ss, 0.94, 3.52),
+			_edge_pt(a, dir, nrm, ss, 0.94, 3.76), _edge_pt(a, dir, nrm, ss, 0.18, 3.76),
+			trim, hint)
+
+
+## Rooftop clutter on flat roofs: plant rooms, air-conditioning boxes, vent
+## stacks, water tanks, skylights and antenna masts on tall buildings.
+func _build_roof_clutter(
+	b: BuildingData, poly: PackedVector2Array, height: float, area: float, wall_col: Color,
+	u: Vector2, v: Vector2, min_u: float, max_u: float, min_v: float, max_v: float, wall_hash: float
+) -> void:
+	if area < 40.0:
+		return
+	var span_u: float = max_u - min_u
+	var span_v: float = max_v - min_v
+	var count: int = clampi(int(area / 130.0), 0, 4)
+	if area >= 190.0 and b.kind != 5 and wall_hash < 0.62:
+		var hb_u: float = 1.4 + _hash01(b.center + Vector2(1.7, 9.2)) * 0.8
+		var hb_v: float = 1.2 + _hash01(b.center + Vector2(4.1, 2.6)) * 0.8
+		var bh: float = 2.2 + _hash01(b.center + Vector2(6.3, 5.5)) * 0.7
+		var cu: float = lerpf(min_u, max_u, 0.30 + _hash01(b.center + Vector2(12.1, 3.4)) * 0.40)
+		var cv: float = lerpf(min_v, max_v, 0.30 + _hash01(b.center + Vector2(7.7, 8.8)) * 0.40)
+		if _roof_spot_ok(poly, u, v, cu, cv, hb_u, hb_v):
+			_roof_box(u, v, cu, cv, hb_u, hb_v, height, height + bh, wall_col.darkened(0.10), Color(0.66, 0.65, 0.62))
+	for ci in range(count):
+		var seed_v: Vector2 = Vector2(float(ci) * 7.31 + 2.4, float(ci) * 3.17 + 11.2)
+		if span_u < 4.0 or span_v < 4.0:
+			break
+		var hu: float = 0.75
+		var hv: float = 0.55
+		var top: float = 1.1
+		var t: float = _hash01(b.center + seed_v + Vector2(9.3, 4.4))
+		if t >= 0.62 and t < 0.80 and (b.kind == 0 or b.kind == 1 or b.kind == 3) and area >= 75.0:
+			# rooftop water tank
+			var r: float = 0.75 + _hash01(b.center + seed_v + Vector2(4.9, 2.2)) * 0.40
+			if span_u >= r * 2.0 + 1.6 and span_v >= r * 2.0 + 1.6:
+				var tcu: float = lerpf(min_u + r + 0.8, max_u - r - 0.8, _hash01(b.center + seed_v + Vector2(0.7, 3.3)))
+				var tcv: float = lerpf(min_v + r + 0.8, max_v - r - 0.8, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
+				if _roof_spot_circle_ok(poly, u, v, tcu, tcv, r + 0.1):
+					var rust: float = _hash01(b.center + seed_v + Vector2(6.6, 8.1))
+					var tank_col: Color = Color(0.58, 0.60, 0.61).lerp(Color(0.46, 0.31, 0.23), rust * 0.7)
+					var th: float = 1.5 + _hash01(b.center + seed_v + Vector2(3.9, 1.7)) * 0.5
+					_roof_cyl(u, v, tcu, tcv, r, height, height + th, 8, tank_col, tank_col.lightened(0.10))
+			continue
+		var s: float = _hash01(b.center + seed_v + Vector2(0.7, 3.3))
+		var cu2: float = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
+		var cv2: float = lerpf(min_v + hv + 0.6, max_v - hv - 0.6, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
+		var hull: Color
+		var cap: Color
+		if t < 0.46:
+			# air-conditioning / plant box
+			var sc: float = 1.0 + _hash01(b.center + seed_v + Vector2(2.2, 6.1)) * 0.55
+			if b.kind == 2 or b.kind == 5:
+				sc *= 1.35
+			hu = 0.75 * sc
+			hv = 0.55 * sc
+			top = (0.85 + _hash01(b.center + seed_v + Vector2(3.1, 0.4)) * 0.55) * sc
+			var g: float = 0.52 + _hash01(b.center + seed_v + Vector2(8.4, 5.7)) * 0.20
+			hull = Color(g, g + 0.02, g + 0.04)
+			cap = Color(g * 0.72, g * 0.74, g * 0.76)
+			cu2 = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
+			cv2 = lerpf(min_v + hv + 0.6, max_v - hv - 0.6, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
+		elif t < 0.62:
+			# vent stack
+			hu = 0.16
+			hv = 0.16
+			top = 0.9 + _hash01(b.center + seed_v + Vector2(1.1, 7.3)) * 0.8
+			hull = Color(0.50, 0.52, 0.53)
+			cap = Color(0.32, 0.33, 0.35)
+		elif t < 0.92:
+			# skylight / roof light
+			hu = 0.9 + _hash01(b.center + seed_v + Vector2(2.6, 4.8)) * 0.5
+			hv = 0.5 + _hash01(b.center + seed_v + Vector2(7.2, 9.9)) * 0.3
+			top = 0.24
+			hull = Color(0.46, 0.52, 0.56)
+			cap = Color(0.64, 0.74, 0.80)
+			cu2 = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
+			cv2 = lerpf(min_v + hv + 0.6, max_v - hv - 0.6, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
+		else:
+			# small roof hatch
+			hu = 0.60
+			hv = 0.60
+			top = 0.45
+			hull = Color(0.50, 0.50, 0.49)
+			cap = Color(0.58, 0.58, 0.56)
+		if cu2 - hu < min_u + 0.4 or cu2 + hu > max_u - 0.4 or cv2 - hv < min_v + 0.4 or cv2 + hv > max_v - 0.4:
+			continue
+		if not _roof_spot_ok(poly, u, v, cu2, cv2, hu, hv):
+			continue
+		_roof_box(u, v, cu2, cv2, hu, hv, height, height + top, hull, cap)
+	# Antenna mast on tall buildings.
+	if height >= 24.0 and _hash01(b.center + Vector2(3.3, 44.4)) < 0.5 and span_u > 4.0 and span_v > 4.0:
+		var cu3: float = lerpf(min_u + 1.2, max_u - 1.2, _hash01(b.center + Vector2(11.1, 21.3)))
+		var cv3: float = lerpf(min_v + 1.2, max_v - 1.2, _hash01(b.center + Vector2(17.5, 6.8)))
+		if _roof_spot_ok(poly, u, v, cu3, cv3, 0.12, 0.12):
+			var mast_h: float = 3.5 + _hash01(b.center + Vector2(8.8, 33.1)) * 3.5
+			_roof_box(u, v, cu3, cv3, 0.09, 0.09, height, height + mast_h, Color(0.24, 0.24, 0.26), Color(0.66, 0.14, 0.12))
+
+
+func _roof_spot_ok(poly: PackedVector2Array, u: Vector2, v: Vector2, cu: float, cv: float, hu: float, hv: float) -> bool:
+	return Geometry2D.is_point_in_polygon(u * (cu - hu) + v * (cv - hv), poly) \
+		and Geometry2D.is_point_in_polygon(u * (cu + hu) + v * (cv - hv), poly) \
+		and Geometry2D.is_point_in_polygon(u * (cu + hu) + v * (cv + hv), poly) \
+		and Geometry2D.is_point_in_polygon(u * (cu - hu) + v * (cv + hv), poly)
+
+
+func _roof_spot_circle_ok(poly: PackedVector2Array, u: Vector2, v: Vector2, cu: float, cv: float, r: float) -> bool:
+	for k in range(8):
+		var ang: float = TAU * float(k) / 8.0
+		var p: Vector2 = u * (cu + cos(ang) * r) + v * (cv + sin(ang) * r)
+		if not Geometry2D.is_point_in_polygon(p, poly):
+			return false
+	return true
+
+
+## Axis-aligned (in the footprint frame) box sitting on a roof: 4 sides + cap.
+func _roof_box(
+	u: Vector2, v: Vector2, cu: float, cv: float, hu: float, hv: float,
+	y0: float, y1: float, color: Color, top_col: Color
+) -> void:
+	var p00: Vector2 = u * (cu - hu) + v * (cv - hv)
+	var p10: Vector2 = u * (cu + hu) + v * (cv - hv)
+	var p11: Vector2 = u * (cu + hu) + v * (cv + hv)
+	var p01: Vector2 = u * (cu - hu) + v * (cv + hv)
+	var c00: Vector3 = Vector3(p00.x, y0, p00.y)
+	var c10: Vector3 = Vector3(p10.x, y0, p10.y)
+	var c11: Vector3 = Vector3(p11.x, y0, p11.y)
+	var c01: Vector3 = Vector3(p01.x, y0, p01.y)
+	var t00: Vector3 = Vector3(p00.x, y1, p00.y)
+	var t10: Vector3 = Vector3(p10.x, y1, p10.y)
+	var t11: Vector3 = Vector3(p11.x, y1, p11.y)
+	var t01: Vector3 = Vector3(p01.x, y1, p01.y)
+	var nv: Vector3 = Vector3(v.x, 0.0, v.y)
+	var nu: Vector3 = Vector3(u.x, 0.0, u.y)
+	_flat_tri(c00, c10, t10, color, -nv)
+	_flat_tri(c00, t10, t00, color, -nv)
+	_flat_tri(c11, c01, t01, color, nv)
+	_flat_tri(c11, t01, t11, color, nv)
+	_flat_tri(c01, c00, t00, color, -nu)
+	_flat_tri(c01, t00, t01, color, -nu)
+	_flat_tri(c10, c11, t11, color, nu)
+	_flat_tri(c10, t11, t10, color, nu)
+	_flat_tri(t00, t10, t11, top_col, Vector3.UP)
+	_flat_tri(t00, t11, t01, top_col, Vector3.UP)
+
+
+## Low-poly round tank on a roof (sides + flat top, no bottom).
+func _roof_cyl(
+	u: Vector2, v: Vector2, cu: float, cv: float, r: float,
+	y0: float, y1: float, sides: int, color: Color, top_col: Color
+) -> void:
+	var centre: Vector2 = u * cu + v * cv
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(sides)
+	for k in range(sides):
+		var ang: float = TAU * float(k) / float(sides) + 0.2
+		pts[k] = centre + u * (cos(ang) * r) + v * (sin(ang) * r)
+	var top_centre: Vector3 = Vector3(centre.x, y1, centre.y)
+	for k in range(sides):
+		var p0: Vector2 = pts[k]
+		var p1: Vector2 = pts[(k + 1) % sides]
+		var mid: Vector2 = (p0 + p1) * 0.5 - centre
+		var hint: Vector3 = Vector3(mid.x, 0.0, mid.y)
+		_flat_tri(Vector3(p0.x, y0, p0.y), Vector3(p1.x, y0, p1.y), Vector3(p1.x, y1, p1.y), color, hint)
+		_flat_tri(Vector3(p0.x, y0, p0.y), Vector3(p1.x, y1, p1.y), Vector3(p0.x, y1, p0.y), color, hint)
+		_flat_tri(Vector3(p0.x, y1, p0.y), Vector3(p1.x, y1, p1.y), top_centre, top_col, Vector3.UP)
+
+
+## Hip, gable or pyramid roof over the oriented footprint frame (u = ridge
+## direction). Some roofs also get a brick chimney near the ridge.
+func _hip_roof(
+	u: Vector2, v: Vector2, min_u: float, max_u: float, min_v: float, max_v: float,
+	height: float, color: Color, roof_uv: Vector2, seed_pos: Vector2,
+	gabled: bool = false, wall_col: Color = Color.WHITE, pyramidal: bool = false
+) -> void:
+	const OVERHANG: float = 0.30
+	var u0: float = min_u - OVERHANG
+	var u1: float = max_u + OVERHANG
+	var v0: float = min_v - OVERHANG
+	var v1: float = max_v + OVERHANG
+	var span_u: float = u1 - u0
+	var span_v: float = v1 - v0
+	var rise: float = clampf(span_v * 0.34, 0.9, 3.4)
+	var y_eave: float = height + 0.02
+	var y_ridge: float = height + rise
+	var vm: float = (v0 + v1) * 0.5
+	var um: float = (u0 + u1) * 0.5
+	var hs: float = span_v * 0.5
+	var a0: Vector3 = _roof_point(u, v, u0, v0, y_eave)
+	var a1: Vector3 = _roof_point(u, v, u1, v0, y_eave)
+	var b0: Vector3 = _roof_point(u, v, u0, v1, y_eave)
+	var b1: Vector3 = _roof_point(u, v, u1, v1, y_eave)
+	var has_ridge: bool = gabled or (not pyramidal and span_u > span_v + 0.05)
+	if gabled:
+		# Gabled roof: the ridge runs the full length and both ends close with a
+		# wall-coloured gable triangle.
+		var gr0: Vector3 = _roof_point(u, v, u0, vm, y_ridge)
+		var gr1: Vector3 = _roof_point(u, v, u1, vm, y_ridge)
+		_roof_quad(a0, a1, gr1, gr0, color, roof_uv)
+		_roof_quad(b1, b0, gr0, gr1, color, roof_uv)
+		var gable_col: Color = wall_col.darkened(0.05)
+		_flat_tri(a0, b0, gr0, gable_col, Vector3(-u.x, 0.0, -u.y))
+		_flat_tri(a1, b1, gr1, gable_col, Vector3(u.x, 0.0, u.y))
+		var chin_g: float = _hash01(seed_pos + Vector2(53.1, 29.7))
+		if chin_g < 0.42 and span_u > 5.0:
+			var tg: float = 0.25 + _hash01(seed_pos + Vector2(7.2, 91.4)) * 0.5
+			var cug: float = lerpf(u0 + hs, u1 - hs, tg)
+			var cvg: float = vm + (0.16 if chin_g < 0.21 else -0.16)
+			var chimney_col_g: Color = Color(0.42, 0.26, 0.20).lerp(Color(0.52, 0.35, 0.26), _noise01(cug, cvg))
+			_chimney(u, v, cug, cvg, y_ridge - rise * 0.45, y_ridge + 0.55, chimney_col_g)
+	elif has_ridge:
+		var r0: Vector3 = _roof_point(u, v, u0 + hs, vm, y_ridge)
+		var r1: Vector3 = _roof_point(u, v, u1 - hs, vm, y_ridge)
+		_roof_quad(a0, a1, r1, r0, color, roof_uv)
+		_roof_quad(b1, b0, r0, r1, color, roof_uv)
+		_roof_tri(b0, a0, r0, color, roof_uv)
+		_roof_tri(a1, b1, r1, color, roof_uv)
+		var chin: float = _hash01(seed_pos + Vector2(53.1, 29.7))
+		if chin < 0.42 and span_u > 5.0:
+			var t: float = 0.25 + _hash01(seed_pos + Vector2(7.2, 91.4)) * 0.5
+			var cu: float = lerpf(u0 + hs, u1 - hs, t)
+			var cv: float = vm + (0.16 if chin < 0.21 else -0.16)
+			var chimney_col: Color = Color(0.42, 0.26, 0.20).lerp(Color(0.52, 0.35, 0.26), _noise01(cu, cv))
+			_chimney(u, v, cu, cv, y_ridge - rise * 0.45, y_ridge + 0.55, chimney_col)
+	else:
+		var apex: Vector3 = _roof_point(u, v, um, vm, y_ridge)
+		_roof_tri(a0, a1, apex, color, roof_uv)
+		_roof_tri(a1, b1, apex, color, roof_uv)
+		_roof_tri(b1, b0, apex, color, roof_uv)
+		_roof_tri(b0, a0, apex, color, roof_uv)
+
+
+func _noise01(x: float, z: float) -> float:
+	return _hash01(Vector2(x, z) * 0.37 + Vector2(3.1, 0.7))
+
+
+func _roof_point(u: Vector2, v: Vector2, pu: float, pv: float, y: float) -> Vector3:
+	var p: Vector2 = u * pu + v * pv
+	return Vector3(p.x, y, p.y)
+
+
+func _roof_tri(a: Vector3, b: Vector3, c: Vector3, color: Color, roof_uv: Vector2) -> void:
+	var n: Vector3 = (b - a).cross(c - a)
+	if n.length_squared() < 0.000001:
+		n = Vector3.UP
+	else:
+		if n.y < 0.0:
+			n = -n
+		n = n.normalized()
+	_tri(building_st, a, b, c, n, roof_uv, roof_uv, roof_uv, color)
+
+
+func _roof_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, roof_uv: Vector2) -> void:
+	var n: Vector3 = (b - a).cross(c - a)
+	if n.length_squared() < 0.000001:
+		n = Vector3.UP
+	else:
+		if n.y < 0.0:
+			n = -n
+		n = n.normalized()
+	_tri(building_st, a, b, c, n, roof_uv, roof_uv, roof_uv, color)
+	_tri(building_st, a, c, d, n, roof_uv, roof_uv, roof_uv, color)
+
+
+func _flat_tri(a: Vector3, b: Vector3, c: Vector3, color: Color, hint: Vector3) -> void:
+	var n: Vector3 = (b - a).cross(c - a)
+	if n.length_squared() < 0.000001:
+		n = hint
+	elif n.dot(hint) < 0.0:
+		n = -n
+	n = n.normalized()
+	_tri(flat_st, a, b, c, n, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, color)
+
+
+func _flat_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, hint: Vector3) -> void:
+	_flat_tri(a, b, c, color, hint)
+	_flat_tri(a, c, d, color, hint)
+
+
+func _chimney(u: Vector2, v: Vector2, cu: float, cv: float, y0: float, y1: float, color: Color) -> void:
+	const HALF: float = 0.28
+	var p00: Vector2 = u * (cu - HALF) + v * (cv - HALF)
+	var p10: Vector2 = u * (cu + HALF) + v * (cv - HALF)
+	var p11: Vector2 = u * (cu + HALF) + v * (cv + HALF)
+	var p01: Vector2 = u * (cu - HALF) + v * (cv + HALF)
+	var c00: Vector3 = Vector3(p00.x, y0, p00.y)
+	var c10: Vector3 = Vector3(p10.x, y0, p10.y)
+	var c11: Vector3 = Vector3(p11.x, y0, p11.y)
+	var c01: Vector3 = Vector3(p01.x, y0, p01.y)
+	var t00: Vector3 = Vector3(p00.x, y1, p00.y)
+	var t10: Vector3 = Vector3(p10.x, y1, p10.y)
+	var t11: Vector3 = Vector3(p11.x, y1, p11.y)
+	var t01: Vector3 = Vector3(p01.x, y1, p01.y)
+	var nv: Vector3 = Vector3(v.x, 0.0, v.y)
+	var nu: Vector3 = Vector3(u.x, 0.0, u.y)
+	_flat_tri(c00, c10, t10, color, -nv)
+	_flat_tri(c00, t10, t00, color, -nv)
+	_flat_tri(c11, c01, t01, color, nv)
+	_flat_tri(c11, t01, t11, color, nv)
+	_flat_tri(c01, c00, t00, color, -nu)
+	_flat_tri(c01, t00, t01, color, -nu)
+	_flat_tri(c10, c11, t11, color, nu)
+	_flat_tri(c10, t11, t10, color, nu)
+	var cap_col: Color = Color(0.30, 0.28, 0.26)
+	_flat_tri(t00, t10, t11, cap_col, Vector3.UP)
+	_flat_tri(t00, t11, t01, cap_col, Vector3.UP)
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +945,10 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 # ---------------------------------------------------------------------------
 
 func _build_green(poly: PackedVector2Array, kind: int, rect: Rect2) -> void:
+	# Grass, parks and residential blocks show the ground shader's varied grass,
+	# with 3D tufts and trees added on top, not a flat single-colour sheet.
+	if kind == 0 or kind == 4 or kind == 5 or kind == 7:
+		return
 	var clipped: PackedVector2Array = _clip_polygon(poly, rect)
 	if clipped.size() < 3:
 		return
@@ -289,7 +960,7 @@ func _build_green(poly: PackedVector2Array, kind: int, rect: Rect2) -> void:
 		var p0: Vector2 = clipped[tris[i]]
 		var p1: Vector2 = clipped[tris[i + 1]]
 		var p2: Vector2 = clipped[tris[i + 2]]
-		_tri(green_st,
+		_tri(flat_st,
 			Vector3(p0.x, GREEN_Y, p0.y), Vector3(p1.x, GREEN_Y, p1.y), Vector3(p2.x, GREEN_Y, p2.y),
 			Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, color)
 
@@ -324,7 +995,7 @@ func _build_pier(poly: PackedVector2Array, rect: Rect2) -> void:
 		var p0: Vector2 = clipped[tris[i]]
 		var p1: Vector2 = clipped[tris[i + 1]]
 		var p2: Vector2 = clipped[tris[i + 2]]
-		_tri(pier_st,
+		_tri(flat_st,
 			Vector3(p0.x, PIER_Y, p0.y), Vector3(p1.x, PIER_Y, p1.y), Vector3(p2.x, PIER_Y, p2.y),
 			Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, color)
 	# skirt down to the waterline
@@ -336,7 +1007,7 @@ func _build_pier(poly: PackedVector2Array, rect: Rect2) -> void:
 		if edge.length() < 0.4:
 			continue
 		var nrm: Vector2 = Vector2(-edge.y, edge.x).normalized()
-		_quad(pier_st,
+		_quad(flat_st,
 			Vector3(a.x, -0.8, a.y), Vector3(bb.x, -0.8, bb.y),
 			Vector3(bb.x, PIER_Y, bb.y), Vector3(a.x, PIER_Y, a.y),
 			Vector3(nrm.x, 0.0, nrm.y), Vector2.ZERO, Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0),
@@ -349,7 +1020,455 @@ func _build_rail(pts: PackedVector2Array, rect: Rect2) -> void:
 		var p: Dictionary = piece as Dictionary
 		var clipped: PackedVector2Array = p["pts"] as PackedVector2Array
 		if clipped.size() >= 2:
-			_ribbon(rail_st, clipped, PackedFloat32Array(), -1.4, 1.4, RAIL_Y, Color(0.28, 0.26, 0.24))
+			_ribbon(flat_st, clipped, PackedFloat32Array(), -1.4, 1.4, RAIL_Y, Color(0.28, 0.26, 0.24))
+
+
+# ---------------------------------------------------------------------------
+# Footpaths, cycleways and plaza paths from OSM, drawn over parks and open land.
+# ---------------------------------------------------------------------------
+
+func _path_color(kind: int) -> Color:
+	match kind:
+		1:
+			return Color(0.40, 0.35, 0.27)  # earth track
+		2:
+			return Color(0.36, 0.36, 0.35)  # cycleway
+		3:
+			return Color(0.47, 0.46, 0.43)      # steps
+		4:
+			return Color(0.46, 0.44, 0.41)      # paved plaza
+		_:
+			return Color(0.50, 0.49, 0.46)      # footway
+
+
+func _build_path(entry: Dictionary, rect: Rect2) -> void:
+	var raw: PackedVector2Array = entry["poly"] as PackedVector2Array
+	var kind: int = int(entry["kind"])
+	var width: float = float(entry["width"])
+	var color: Color = _path_color(kind)
+	var pieces: Array = _clip_polyline(raw, PackedFloat32Array(), rect)
+	for piece: Variant in pieces:
+		var p: Dictionary = piece as Dictionary
+		var pts: PackedVector2Array = p["pts"] as PackedVector2Array
+		if pts.size() >= 2:
+			_ribbon(flat_st, pts, PackedFloat32Array(), -width * 0.5, width * 0.5, PATH_Y, color)
+
+
+# ---------------------------------------------------------------------------
+# Street barriers: timber and metal fences, masonry walls, hedges and guard
+# rails from OSM. Geometry merges into the flat surface and nearby chunks get
+# thin box colliders so the car can crash into fences and walls.
+# ---------------------------------------------------------------------------
+
+func _build_barrier(entry: Dictionary, rect: Rect2, chunk_rect: Rect2) -> void:
+	var raw: PackedVector2Array = entry["poly"] as PackedVector2Array
+	var kind: int = int(entry["kind"])
+	var height: float = float(entry["height"])
+	var pieces: Array = _clip_polyline(raw, PackedFloat32Array(), rect.grow(0.75))
+	for piece: Variant in pieces:
+		var p: Dictionary = piece as Dictionary
+		var pts: PackedVector2Array = p["pts"] as PackedVector2Array
+		for i in range(1, pts.size()):
+			var a: Vector2 = pts[i - 1]
+			var b: Vector2 = pts[i]
+			var seg: float = a.distance_to(b)
+			if seg < 0.25:
+				continue
+			_build_barrier_segment(a, b, seg, kind, height, chunk_rect)
+
+
+func _build_barrier_segment(
+	a: Vector2, b: Vector2, seg: float, kind: int, data_height: float, chunk_rect: Rect2
+) -> void:
+	const DEFAULT_HEIGHTS: Array[float] = [1.15, 1.25, 1.10, 0.80, 1.35]
+	var h: float = clampf(data_height if data_height > 0.1 else DEFAULT_HEIGHTS[clampi(kind, 0, 4)], 0.55, 3.2)
+	var dir: Vector2 = (b - a) / seg
+	var mid: Vector2 = (a + b) * 0.5
+	var seed_v: float = _hash01(a * 0.37 + b * 0.61 + Vector2(3.7, 8.1))
+	var col: Color
+	var thickness: float = 0.20
+	match kind:
+		1:
+			# Masonry wall with a pale cap course.
+			var wall_cols: Array[Color] = [
+				Color(0.48, 0.28, 0.21), Color(0.62, 0.55, 0.43),
+				Color(0.50, 0.50, 0.47), Color(0.36, 0.25, 0.20), Color(0.33, 0.35, 0.37),
+			]
+			col = wall_cols[int(seed_v * 5.0) % 5]
+			thickness = 0.30
+			_barrier_box(a, b, 0.28, 0.0, h, col)
+			_barrier_box(a, b, 0.38, h, h + 0.08, col.lightened(0.22))
+		2:
+			# Clipped hedge: two stacked rounded courses of foliage.
+			col = Color(0.11, 0.22, 0.10).lerp(Color(0.19, 0.32, 0.14), seed_v)
+			thickness = 0.78
+			_barrier_box(a, b, 0.82, 0.0, h * 0.86, col)
+			_barrier_box(a, b, 0.62, h * 0.82, h, col.lightened(0.13))
+		3:
+			# Galvanised guard rail: posts and a corrugated beam.
+			col = Color(0.56, 0.58, 0.60).lerp(Color(0.42, 0.44, 0.46), seed_v)
+			thickness = 0.18
+			_barrier_posts(a, b, dir, seg, 2.5, 0.08, 0.0, h + 0.05, col.darkened(0.12))
+			_barrier_box(a, b, 0.09, h - 0.32, h - 0.08, col)
+			_barrier_box(a, b, 0.06, h - 0.55, h - 0.45, col.darkened(0.18))
+		4:
+			# Metal fence / gate: posts, top and mid rails, vertical bars.
+			var metal_cols: Array[Color] = [Color(0.08, 0.09, 0.10), Color(0.10, 0.20, 0.14), Color(0.34, 0.36, 0.38)]
+			col = metal_cols[int(seed_v * 3.0) % 3]
+			thickness = 0.14
+			_barrier_posts(a, b, dir, seg, 2.2, 0.07, 0.0, h, col)
+			_barrier_box(a, b, 0.05, h - 0.12, h - 0.03, col)
+			_barrier_box(a, b, 0.04, h * 0.5 - 0.03, h * 0.5 + 0.03, col)
+			var bar_n: int = maxi(1, int(seg / 0.62))
+			for k in range(bar_n):
+				var t: float = (float(k) + 0.5) / float(bar_n)
+				var bp: Vector2 = a.lerp(b, t)
+				_barrier_box(bp - dir * 0.018, bp + dir * 0.018, 0.03, 0.06, h - 0.08, col)
+		_:
+			# Timber fence: posts and three broad rails (cheap enough for iPad).
+			var wood_cols: Array[Color] = [
+				Color(0.74, 0.70, 0.60), Color(0.43, 0.31, 0.21),
+				Color(0.83, 0.82, 0.78), Color(0.31, 0.25, 0.20), Color(0.48, 0.56, 0.47),
+			]
+			col = wood_cols[int(seed_v * 5.0) % 5]
+			thickness = 0.20
+			_barrier_posts(a, b, dir, seg, 2.8, 0.09, 0.0, h + 0.05, col.darkened(0.14))
+			_barrier_box(a, b, 0.06, h * 0.30, h * 0.46, col.darkened(0.08))
+			_barrier_box(a, b, 0.06, h * 0.70, h * 0.86, col.darkened(0.08))
+	if chunk_rect.has_point(mid) and seg >= 0.8 and h >= 0.6:
+		colliders.append({
+			"center": Vector3(mid.x, h * 0.5, mid.y),
+			"size": Vector3(thickness, h, seg),
+			"yaw": atan2(dir.x, dir.y),
+		})
+
+
+func _barrier_posts(
+	a: Vector2, b: Vector2, dir: Vector2, seg: float, spacing: float,
+	size: float, y0: float, y1: float, color: Color
+) -> void:
+	var count: int = maxi(1, int(ceil(seg / spacing)))
+	for k in range(count + 1):
+		var p: Vector2 = a.lerp(b, float(k) / float(count))
+		_barrier_box(p - dir * (size * 0.5), p + dir * (size * 0.5), size, y0, y1, color)
+
+
+## Oriented low box between two ground points (walls, fence rails, hedges, posts).
+func _barrier_box(a: Vector2, b: Vector2, thickness: float, y0: float, y1: float, color: Color) -> void:
+	var edge: Vector2 = b - a
+	if edge.length_squared() < 0.000001 or y1 <= y0:
+		return
+	var dir: Vector2 = edge.normalized()
+	var off: Vector2 = Vector2(-dir.y, dir.x) * (thickness * 0.5)
+	var p0: Vector2 = a + off
+	var p1: Vector2 = b + off
+	var p2: Vector2 = b - off
+	var p3: Vector2 = a - off
+	var side_a: Vector3 = Vector3(off.x, 0.0, off.y).normalized()
+	var along: Vector3 = Vector3(dir.x, 0.0, dir.y)
+	_flat_quad(Vector3(p0.x, y0, p0.y), Vector3(p1.x, y0, p1.y), Vector3(p1.x, y1, p1.y), Vector3(p0.x, y1, p0.y), color, side_a)
+	_flat_quad(Vector3(p3.x, y0, p3.y), Vector3(p2.x, y0, p2.y), Vector3(p2.x, y1, p2.y), Vector3(p3.x, y1, p3.y), color, -side_a)
+	_flat_quad(Vector3(p0.x, y0, p0.y), Vector3(p3.x, y0, p3.y), Vector3(p3.x, y1, p3.y), Vector3(p0.x, y1, p0.y), color, -along)
+	_flat_quad(Vector3(p1.x, y0, p1.y), Vector3(p2.x, y0, p2.y), Vector3(p2.x, y1, p2.y), Vector3(p1.x, y1, p1.y), color, along)
+	_flat_quad(Vector3(p0.x, y1, p0.y), Vector3(p1.x, y1, p1.y), Vector3(p2.x, y1, p2.y), Vector3(p3.x, y1, p3.y), color.lightened(0.07), Vector3.UP)
+
+
+# ---------------------------------------------------------------------------
+# Grass detail: low-poly tufts, wildflowers and shrubs in parks and cemeteries.
+# ---------------------------------------------------------------------------
+
+func _ground_spot_ok(p: Vector2, poly: PackedVector2Array, margin: float, road_clear: float) -> bool:
+	if not Geometry2D.is_point_in_polygon(p, poly):
+		return false
+	if not Geometry2D.is_point_in_polygon(p + Vector2(margin, 0.0), poly) \
+			or not Geometry2D.is_point_in_polygon(p - Vector2(margin, 0.0), poly) \
+			or not Geometry2D.is_point_in_polygon(p + Vector2(0.0, margin), poly) \
+			or not Geometry2D.is_point_in_polygon(p - Vector2(0.0, margin), poly):
+		return false
+	if _world.is_water(p):
+		return false
+	var hit: Dictionary = _world.nearest_road(p, road_clear + 9.0)
+	if not hit.is_empty():
+		var road: RoadData = hit["road"] as RoadData
+		if float(hit["distance"]) < road.width * 0.5 + road_clear:
+			return false
+	return true
+
+
+func _build_grass_detail(poly: PackedVector2Array, rect: Rect2) -> void:
+	var gx0: int = int(floor(rect.position.x / GRASS_SPACING))
+	var gx1: int = int(floor(rect.end.x / GRASS_SPACING))
+	var gz0: int = int(floor(rect.position.y / GRASS_SPACING))
+	var gz1: int = int(floor(rect.end.y / GRASS_SPACING))
+	for gx in range(gx0, gx1 + 1):
+		for gz in range(gz0, gz1 + 1):
+			if _grass_tufts >= MAX_GRASS_TUFTS and _shrubs >= MAX_SHRUBS:
+				return
+			var h: float = _hash01(Vector2(float(gx) * 1.913 + 4.7, float(gz) * 2.371 + 9.3))
+			var want_tuft: bool = h < GRASS_CHANCE and _grass_tufts < MAX_GRASS_TUFTS
+			var want_shrub: bool = h > 1.0 - SHRUB_CHANCE and _shrubs < MAX_SHRUBS
+			if not want_tuft and not want_shrub:
+				continue
+			var jx: float = _hash01(Vector2(float(gx) * 0.713 + 11.3, float(gz) * 1.917 + 3.9)) - 0.5
+			var jz: float = _hash01(Vector2(float(gx) * 1.531 + 17.7, float(gz) * 0.611 + 23.2)) - 0.5
+			var p: Vector2 = Vector2(
+				(float(gx) + 0.5 + jx * 0.82) * GRASS_SPACING,
+				(float(gz) + 0.5 + jz * 0.82) * GRASS_SPACING
+			)
+			if not rect.has_point(p):
+				continue
+			if want_shrub:
+				if _ground_spot_ok(p, poly, 0.9, 1.2):
+					_add_shrub(p)
+					_shrubs += 1
+			elif want_tuft:
+				if _ground_spot_ok(p, poly, 0.35, 0.7):
+					_add_grass_tuft(p)
+					_grass_tufts += 1
+
+
+func _add_grass_tuft(p: Vector2) -> void:
+	var base_y: float = GREEN_Y + 0.005
+	var seed_v: float = _hash01(p * 0.77 + Vector2(2.1, 5.3))
+	var tuft_h: float = 0.26 + seed_v * 0.34
+	var col: Color = Color(0.19, 0.31, 0.12).lerp(Color(0.35, 0.40, 0.16), _hash01(p * 0.41 + Vector2(7.2, 1.9)))
+	var lit: Color = col.lightened(0.15)
+	var blades: int = 4
+	for k in range(blades):
+		var ang: float = TAU * float(k) / float(blades) + _hash01(p + Vector2(float(k) * 3.1, 1.7)) * 1.4
+		var dir: Vector2 = Vector2(cos(ang), sin(ang))
+		var side: Vector2 = Vector2(-dir.y, dir.x) * (0.055 + _hash01(p + Vector2(float(k) * 1.3, 4.2)) * 0.045)
+		var lean: Vector2 = dir * (0.05 + _hash01(p + Vector2(float(k) * 2.7, 8.8)) * 0.12)
+		var height: float = tuft_h * (0.72 + _hash01(p + Vector2(float(k) * 4.9, 2.6)) * 0.42)
+		var p0: Vector3 = Vector3(p.x - side.x, base_y, p.y - side.y)
+		var p1: Vector3 = Vector3(p.x + side.x, base_y, p.y + side.y)
+		var tip: Vector3 = Vector3(p.x + lean.x, base_y + height, p.y + lean.y)
+		_flat_tri(p0, p1, tip, col if k % 2 == 0 else lit, Vector3(dir.x, 0.55, dir.y))
+	# Some tufts carry tiny wildflower heads.
+	if seed_v > 0.80:
+		var fcol: Color = Color(0.90, 0.86, 0.72) if seed_v < 0.90 else Color(0.92, 0.78, 0.34)
+		var fy: float = base_y + tuft_h + 0.03
+		var r: float = 0.055
+		var c: Vector3 = Vector3(p.x, fy, p.y)
+		var ax: Vector3 = Vector3(r, 0.0, 0.0)
+		var az: Vector3 = Vector3(0.0, 0.0, r)
+		_flat_tri(c - ax, c + az, c + ax, fcol, Vector3.UP)
+		_flat_tri(c - ax, c - az, c + ax, fcol, Vector3.UP)
+
+
+func _add_shrub(p: Vector2) -> void:
+	var seed_v: float = _hash01(p * 0.63 + Vector2(1.9, 6.4))
+	var r: float = 0.46 + seed_v * 0.34
+	var h: float = 0.40 + _hash01(p * 0.47 + Vector2(5.2, 3.1)) * 0.32
+	var col: Color = Color(0.09, 0.21, 0.10).lerp(Color(0.18, 0.30, 0.13), seed_v)
+	var base_y: float = GREEN_Y + 0.01
+	var sides: int = 5
+	var top: Vector3 = Vector3(p.x, base_y + h, p.y)
+	var mid_y: float = base_y + h * 0.42
+	for k in range(sides):
+		var a0: float = TAU * float(k) / float(sides) + 0.3
+		var a1: float = TAU * float(k + 1) / float(sides) + 0.3
+		var d0: Vector2 = Vector2(cos(a0), sin(a0))
+		var d1: Vector2 = Vector2(cos(a1), sin(a1))
+		var l0: Vector3 = Vector3(p.x + d0.x * r, base_y, p.y + d0.y * r)
+		var l1: Vector3 = Vector3(p.x + d1.x * r, base_y, p.y + d1.y * r)
+		var m0: Vector3 = Vector3(p.x + d0.x * r * 0.86, mid_y, p.y + d0.y * r * 0.86)
+		var m1: Vector3 = Vector3(p.x + d1.x * r * 0.86, mid_y, p.y + d1.y * r * 0.86)
+		var n: Vector3 = Vector3(d0.x + d1.x, 0.45, d0.y + d1.y)
+		_flat_tri(l0, l1, m1, col, n)
+		_flat_tri(l0, m1, m0, col, n)
+		_flat_tri(m0, m1, top, col.lightened(0.12), n)
+
+
+# ---------------------------------------------------------------------------
+# Trees: parks and cemeteries get scattered low-poly trees, and residential
+# streets get small street trees on the footpath. Positions come from a
+# deterministic world grid so they stay fixed between chunk rebuilds.
+# ---------------------------------------------------------------------------
+
+func _build_street_trees(pieces: Array, road: RoadData, chunk_rect: Rect2) -> void:
+	if _street_trees >= MAX_STREET_TREES:
+		return
+	var half: float = road.width * 0.5
+	for piece: Variant in pieces:
+		var pts: PackedVector2Array = (piece as Dictionary)["pts"] as PackedVector2Array
+		for i in range(1, pts.size()):
+			if _street_trees >= MAX_STREET_TREES:
+				return
+			var a: Vector2 = pts[i - 1]
+			var b: Vector2 = pts[i]
+			var seg: float = a.distance_to(b)
+			if seg < 5.0:
+				continue
+			var dir: Vector2 = (b - a) / seg
+			var nrm: Vector2 = Vector2(-dir.y, dir.x)
+			var slots: int = maxi(1, int(seg / 24.0))
+			for k in range(slots):
+				if _street_trees >= MAX_STREET_TREES:
+					return
+				var t: float = (float(k) + 0.5) / float(slots)
+				var mid: Vector2 = a.lerp(b, t)
+				var hsh: float = _hash01(mid * 0.31 + Vector2(5.7, 2.3))
+				if hsh > 0.34:
+					continue
+				var side: float = 1.0 if _hash01(mid * 0.57 + Vector2(1.1, 9.4)) > 0.5 else -1.0
+				var p: Vector2 = mid + nrm * side * (half + 0.72)
+				if not chunk_rect.has_point(p):
+					continue
+				if _world.is_water(p):
+					continue
+				var scale_mul: float = 0.58 + _hash01(p * 0.69 + Vector2(3.3, 7.1)) * 0.20
+				_add_tree(p, scale_mul, WALK_Y - 0.03)
+				_street_trees += 1
+
+func _build_trees(poly: PackedVector2Array, rect: Rect2) -> void:
+	var count: int = 0
+	var gx0: int = int(floor(rect.position.x / TREE_SPACING))
+	var gx1: int = int(floor(rect.end.x / TREE_SPACING))
+	var gz0: int = int(floor(rect.position.y / TREE_SPACING))
+	var gz1: int = int(floor(rect.end.y / TREE_SPACING))
+	for gx in range(gx0, gx1 + 1):
+		for gz in range(gz0, gz1 + 1):
+			var chance: float = _hash01(Vector2(float(gx) * 1.371 + 3.7, float(gz) * 2.113 + 9.1))
+			if chance > TREE_CHANCE:
+				continue
+			var jx: float = _hash01(Vector2(float(gx) * 0.713 + 41.3, float(gz) * 1.917 + 17.9)) - 0.5
+			var jz: float = _hash01(Vector2(float(gx) * 1.531 + 7.7, float(gz) * 0.611 + 63.2)) - 0.5
+			var p: Vector2 = Vector2(
+				(float(gx) + 0.5 + jx * 0.72) * TREE_SPACING,
+				(float(gz) + 0.5 + jz * 0.72) * TREE_SPACING
+			)
+			if not rect.has_point(p):
+				continue
+			if not _tree_spot_ok(p, poly):
+				continue
+			_add_tree(p)
+			count += 1
+			if count >= MAX_TREES_PER_CHUNK:
+				return
+
+
+func _tree_spot_ok(p: Vector2, poly: PackedVector2Array) -> bool:
+	# keep a little clear of the park edge so canopies do not overhang roads or water
+	if not Geometry2D.is_point_in_polygon(p, poly):
+		return false
+	if not Geometry2D.is_point_in_polygon(p + Vector2(TREE_EDGE, 0.0), poly) \
+			or not Geometry2D.is_point_in_polygon(p - Vector2(TREE_EDGE, 0.0), poly) \
+			or not Geometry2D.is_point_in_polygon(p + Vector2(0.0, TREE_EDGE), poly) \
+			or not Geometry2D.is_point_in_polygon(p - Vector2(0.0, TREE_EDGE), poly):
+		return false
+	if _world.is_water(p):
+		return false
+	var hit: Dictionary = _world.nearest_road(p, 16.0)
+	if not hit.is_empty():
+		var road: RoadData = hit["road"] as RoadData
+		if float(hit["distance"]) < road.width * 0.5 + 2.6:
+			return false
+	return true
+
+
+func _add_tree(p: Vector2, scale_mul: float = 1.0, base_y_override: float = -1.0) -> void:
+	var conifer: bool = _hash01(p * 0.43 + Vector2(1.7, 6.1)) < 0.30
+	var scale: float = (0.82 + _hash01(p * 0.37 + Vector2(5.1, 2.3)) * 0.42) * scale_mul
+	var base_y: float = base_y_override if base_y_override >= 0.0 else GREEN_Y - 0.03
+	var trunk_top: float = (1.35 if conifer else 2.0) * scale
+	var trunk_col: Color = Color(0.26, 0.21, 0.16).lerp(Color(0.35, 0.30, 0.24), _hash01(p * 0.53 + Vector2(9.0, 1.0)))
+	var trunk_r0: float = 0.20 * scale
+	var trunk_r1: float = 0.12 * scale
+	for k in range(4):
+		var a0: float = TAU * float(k) / 4.0 + 0.4
+		var a1: float = TAU * float(k + 1) / 4.0 + 0.4
+		var d0: Vector2 = Vector2(cos(a0), sin(a0))
+		var d1: Vector2 = Vector2(cos(a1), sin(a1))
+		var v00: Vector3 = Vector3(p.x + d0.x * trunk_r0, base_y, p.y + d0.y * trunk_r0)
+		var v10: Vector3 = Vector3(p.x + d1.x * trunk_r0, base_y, p.y + d1.y * trunk_r0)
+		var v11: Vector3 = Vector3(p.x + d1.x * trunk_r1, trunk_top, p.y + d1.y * trunk_r1)
+		var v01: Vector3 = Vector3(p.x + d0.x * trunk_r1, trunk_top, p.y + d0.y * trunk_r1)
+		var nrm: Vector3 = Vector3(d0.x + d1.x, 0.0, d0.y + d1.y).normalized()
+		_tri(flat_st, v00, v10, v11, nrm, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, trunk_col)
+		_tri(flat_st, v00, v11, v01, nrm, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, trunk_col)
+
+	var tint_g: float = _hash01(p * 0.61 + Vector2(3.3, 8.8))
+	var leaf_low: Color
+	var leaf_high: Color
+	var lower_y: float
+	var upper_y: float
+	var lower_r: float
+	var upper_r: float
+	var apex_y: float
+	if conifer:
+		leaf_low = Color(0.11, 0.21, 0.13).lerp(Color(0.15, 0.27, 0.16), tint_g)
+		leaf_high = leaf_low.lightened(0.12)
+		lower_y = trunk_top - 0.25 * scale
+		upper_y = trunk_top + 1.35 * scale
+		lower_r = 1.30 * scale
+		upper_r = 0.78 * scale
+		apex_y = trunk_top + 3.90 * scale
+	else:
+		leaf_low = Color(0.17, 0.29, 0.13).lerp(Color(0.25, 0.36, 0.16), tint_g)
+		leaf_high = leaf_low.lightened(0.16)
+		lower_y = trunk_top - 0.20 * scale
+		upper_y = trunk_top + 1.20 * scale
+		lower_r = 0.95 * scale
+		upper_r = 1.55 * scale
+		apex_y = trunk_top + 3.35 * scale
+	var top: Vector3 = Vector3(p.x, apex_y, p.y)
+	var under: Vector3 = Vector3(p.x, lower_y - 0.12 * scale, p.y)
+	var under_col: Color = leaf_low.darkened(0.35)
+	var sides: int = 5
+	for k in range(sides):
+		var a0: float = TAU * float(k) / float(sides) + 0.25
+		var a1: float = TAU * float(k + 1) / float(sides) + 0.25
+		var d0: Vector2 = Vector2(cos(a0), sin(a0))
+		var d1: Vector2 = Vector2(cos(a1), sin(a1))
+		var l0: Vector3 = Vector3(p.x + d0.x * lower_r, lower_y, p.y + d0.y * lower_r)
+		var l1: Vector3 = Vector3(p.x + d1.x * lower_r, lower_y, p.y + d1.y * lower_r)
+		var m0: Vector3 = Vector3(p.x + d0.x * upper_r, upper_y, p.y + d0.y * upper_r)
+		var m1: Vector3 = Vector3(p.x + d1.x * upper_r, upper_y, p.y + d1.y * upper_r)
+		var n0: Vector3 = Vector3(d0.x, 0.45, d0.y).normalized()
+		var n1: Vector3 = Vector3(d1.x, 0.45, d1.y).normalized()
+		var ns: Vector3 = (n0 + n1).normalized()
+		_tri(flat_st, l0, l1, m1, ns, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_low)
+		_tri(flat_st, l0, m1, m0, ns, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_low)
+		_tri(flat_st, m0, m1, top, (n0 * 0.6 + Vector3.UP).normalized(), Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_high)
+		var u0v: Vector3 = Vector3(p.x + d0.x * lower_r * 0.94, lower_y, p.y + d0.y * lower_r * 0.94)
+		var u1v: Vector3 = Vector3(p.x + d1.x * lower_r * 0.94, lower_y, p.y + d1.y * lower_r * 0.94)
+		_tri(flat_st, under, u0v, u1v, Vector3.DOWN, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, under_col)
+	if not conifer and _hash01(p * 0.83 + Vector2(9.1, 4.7)) < 0.62:
+		# A second overlapping crown lobe breaks up the single-cone silhouette.
+		var lobe_ang: float = _hash01(p * 0.71 + Vector2(4.4, 2.9)) * TAU
+		var lobe_p: Vector2 = p + Vector2(cos(lobe_ang), sin(lobe_ang)) * (0.70 * scale)
+		var lobe_col: Color = leaf_low.lerp(Color(0.21, 0.33, 0.15), 0.35)
+		_add_canopy_lobe(lobe_p, lower_y + 0.55 * scale, 0.72 * scale,
+			upper_y + 0.05 * scale, 1.05 * scale, apex_y - 0.50 * scale,
+			lobe_col, lobe_col.lightened(0.14), 4)
+
+
+func _add_canopy_lobe(
+	p: Vector2, lower_y: float, lower_r: float, upper_y: float, upper_r: float,
+	apex_y: float, leaf_low: Color, leaf_high: Color, sides: int
+) -> void:
+	var top: Vector3 = Vector3(p.x, apex_y, p.y)
+	var under: Vector3 = Vector3(p.x, lower_y - 0.10, p.y)
+	var under_col: Color = leaf_low.darkened(0.32)
+	for k in range(sides):
+		var a0: float = TAU * float(k) / float(sides) + 0.25
+		var a1: float = TAU * float(k + 1) / float(sides) + 0.25
+		var d0: Vector2 = Vector2(cos(a0), sin(a0))
+		var d1: Vector2 = Vector2(cos(a1), sin(a1))
+		var l0: Vector3 = Vector3(p.x + d0.x * lower_r, lower_y, p.y + d0.y * lower_r)
+		var l1: Vector3 = Vector3(p.x + d1.x * lower_r, lower_y, p.y + d1.y * lower_r)
+		var m0: Vector3 = Vector3(p.x + d0.x * upper_r, upper_y, p.y + d0.y * upper_r)
+		var m1: Vector3 = Vector3(p.x + d1.x * upper_r, upper_y, p.y + d1.y * upper_r)
+		var n0: Vector3 = Vector3(d0.x, 0.45, d0.y).normalized()
+		var n1: Vector3 = Vector3(d1.x, 0.45, d1.y).normalized()
+		var ns: Vector3 = (n0 + n1).normalized()
+		_tri(flat_st, l0, l1, m1, ns, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_low)
+		_tri(flat_st, l0, m1, m0, ns, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_low)
+		_tri(flat_st, m0, m1, top, (n0 * 0.6 + Vector3.UP).normalized(), Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, leaf_high)
+		var u0v: Vector3 = Vector3(p.x + d0.x * lower_r * 0.92, lower_y, p.y + d0.y * lower_r * 0.92)
+		var u1v: Vector3 = Vector3(p.x + d1.x * lower_r * 0.92, lower_y, p.y + d1.y * lower_r * 0.92)
+		_tri(flat_st, under, u0v, u1v, Vector3.DOWN, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, under_col)
 
 
 # ---------------------------------------------------------------------------
@@ -387,11 +1506,8 @@ func _commit() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var pairs: Array = [
 		[road_st, WorldMaterials.road()],
-		[walk_st, WorldMaterials.concrete()],
+		[flat_st, WorldMaterials.flat()],
 		[building_st, WorldMaterials.building()],
-		[green_st, WorldMaterials.green()],
-		[rail_st, WorldMaterials.rail()],
-		[pier_st, WorldMaterials.pier()],
 	]
 	for pair: Variant in pairs:
 		var st: SurfaceTool = pair[0] as SurfaceTool

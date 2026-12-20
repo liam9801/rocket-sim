@@ -5,6 +5,9 @@ extends Control
 
 var player: Player
 var sky: SkyController
+var mission: MissionManager
+## True when the on-screen touch buttons are on: adds a touch close hint.
+var touch_hint: bool = false
 
 var _street: String = "Port Melbourne"
 var _timer: float = 0.0
@@ -42,12 +45,27 @@ func _style(bg: Color, border: Color, radius: int, border_width: int) -> StyleBo
 	return style
 
 
-func _draw() -> void:
-	var font: Font = ThemeDB.fallback_font
+## Top-left corner of the phone body. With the touch buttons on, the right
+## side belongs to the on-screen buttons, so the phone moves to the top centre
+## and PHONE (and USE) stay visible.
+func _panel_origin() -> Vector2:
 	var w: float = 310.0
 	var h: float = 560.0
 	var x: float = size.x - w - 30.0
 	var y: float = maxf(22.0, (size.y - h) * 0.5 - 34.0)
+	if touch_hint:
+		x = maxf(16.0, (size.x - w) * 0.5)
+		y = 74.0
+	return Vector2(x, y)
+
+
+func _draw() -> void:
+	var font: Font = ThemeDB.fallback_font
+	var w: float = 310.0
+	var h: float = 560.0
+	var origin: Vector2 = _panel_origin()
+	var x: float = origin.x
+	var y: float = origin.y
 	draw_style_box(_style(Color(0.035, 0.04, 0.05, 0.96), Color(1.0, 1.0, 1.0, 0.2), 30, 2), Rect2(x, y, w, h))
 	var sx: float = x + 14.0
 	var sy: float = y + 14.0
@@ -87,11 +105,20 @@ func _draw() -> void:
 	draw_string(font, Vector2(card_x + 16.0, card_y + 56.0), "$%d" % cash, HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 22, Color(0.62, 0.92, 0.68))
 
 	card_y += 92.0
-	draw_style_box(_style(Color(0.09, 0.13, 0.18, 0.95), Color(1.0, 1.0, 1.0, 0.08), 14, 1), Rect2(card_x, card_y, card_w, 156.0))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 28.0), "MESSAGES", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.72, 0.85, 0.8))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 60.0), "Liam, you are in Port Melbourne.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 14, Color(0.93, 0.95, 0.97))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 88.0), "Rob the $ shops for quick cash.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 108.0), "Lose the cops to clear stars.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
-	draw_string(font, Vector2(card_x + 16.0, card_y + 130.0), "View opens the map on your minimap.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color(0.7, 0.76, 0.84, 0.7))
+	draw_style_box(_style(Color(0.09, 0.13, 0.18, 0.95), Color(1.0, 1.0, 1.0, 0.08), 14, 1), Rect2(card_x, card_y, card_w, 128.0))
+	draw_string(font, Vector2(card_x + 16.0, card_y + 24.0), "MESSAGES", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.72, 0.85, 0.8))
+	if mission != null and mission.step != MissionManager.STEP_NONE:
+		draw_string(font, Vector2(card_x + 16.0, card_y + 44.0), mission.mission_title(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color(0.98, 0.82, 0.4, 0.95))
+		draw_multiline_string(font, Vector2(card_x + 16.0, card_y + 63.0), mission.mission_text(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, 3, Color(0.93, 0.95, 0.97))
+		draw_string(font, Vector2(card_x + 16.0, card_y + 116.0), "Finn & Oscar: GYG, Bay Street", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 11, Color(0.7, 0.76, 0.84, 0.75))
+	else:
+		draw_string(font, Vector2(card_x + 16.0, card_y + 52.0), "Liam, you are in Port Melbourne.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 14, Color(0.93, 0.95, 0.97))
+		draw_string(font, Vector2(card_x + 16.0, card_y + 76.0), "Rob the $ shops for quick cash.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
+		draw_string(font, Vector2(card_x + 16.0, card_y + 96.0), "Lose the cops to clear stars.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))
+		draw_string(font, Vector2(card_x + 16.0, card_y + 116.0), "View opens the map on your minimap.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 11, Color(0.7, 0.76, 0.84, 0.7))
 
-	draw_string(font, Vector2(sx, sy + sh - 26.0), "D-pad up or M to close", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.75, 0.82, 0.9, 0.55))
+	if touch_hint:
+		draw_string(font, Vector2(sx, sy + sh - 32.0), "D-pad up / M opens  ·  B or Y closes", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.75, 0.82, 0.9, 0.62))
+		draw_string(font, Vector2(sx, sy + sh - 14.0), "Touch: tap PHONE again to close", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.98, 0.82, 0.4, 0.88))
+	else:
+		draw_string(font, Vector2(sx, sy + sh - 14.0), "D-pad up / M opens  ·  B or Y closes", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.75, 0.82, 0.9, 0.55))

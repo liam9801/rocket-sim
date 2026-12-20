@@ -6,81 +6,14 @@ extends CanvasLayer
 const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · LB wheel · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
 const WALK_HINT: String = "Stick move · LT aim/talk · Y talk/use · RT shoot/fight · RB wheel · View MAP · B closes map · MENU pause"
 
-const HELP_TEXT: String = "DRIVING - CONTROLLER
-LT brake · RT go · Stick steer · A handbrake · Y exit · X reload
-LB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights
-View MAP · Hold L3 + R3 FOCUS (slow motion) · Menu pause
-
-DRIVING - KEYBOARD
-W/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit
-Tab wheel · Mouse shoot · V reload · C camera · R reset
-T time · Y weather · L lights · N map · H help · P/Esc pause
-
-ON FOOT - CONTROLLER
-Stick move · L3 sprint · R3 cover · A jump · Right stick look
-Hold LT near someone to get their attention, then Y to talk
-LT aim · RT shoot (or punch if unarmed) · RB wheel (hold)
-B reload · X combat · Y use / rob / shop / enter home
-D-pad up phone · D-pad left/right weapon · D-pad down: drink Zombik
-View MAP (B or Backspace closes the map) · Hold L3 + R3 FOCUS · Menu pause
-
-ON FOOT - KEYBOARD / MOUSE
-WASD move · Shift sprint · Space jump · C cover · Mouse look
-Right mouse aim · Left mouse shoot · Tab wheel · V reload
-X combat · F use / talk / shop / get in · Z/B weapon · G drink Zombik
-M phone · N map · Esc pause
-
-WEAPON WHEEL (GTA-STYLE)
-Hold LB (driving) or RB (on foot). Push the right stick toward one of the
-8 slots (or D-pad left/right), release to equip. Slots: unarmed, melee,
-pistol, SMG, shotgun, rifle, heavy, thrown. Pick UNARMED to carry no gun.
-The wheel shows Liam's health bar, cash and Zombik cans.
-
-MAP (View or N)
-Tap / click or A: set waypoint · Left stick or drag: pan
-Right stick: move cursor (scrolls the map at the edges) · Wheel / LB / RB: zoom
-X: clear · Y: centre on Liam · B / View / Backspace: close
-H = 139 Cruikshank St (home) · Z = supermarket · G = gun shop · $ = robbery
-
-SHOPS, TALKING, HOME
-Supermarkets sell Zombik energy drinks (+35 HP and a 14 s energy boost).
-Gun shops sell a shotgun, a rifle and ammo. Hold LT near a pedestrian and
-press Y to talk. Your house at 139 Cruikshank St is enterable: press Y at
-the front door; press Y inside to leave. It is free healing, and you wake
-up there after being wasted (with a medical bill).
-
-FOCUS MODE
-Hold both sticks down (L3 + R3) or the FOCUS touch button.
-Time and movement slow down while held. Let go to go back to normal.
-
-PEOPLE, POLICE, ROBBERIES
-People stay on footpaths and dodge your car. Shot people may fight back.
-Robbery shops are marked with $ signs. Crimes build heat slowly, so one
-crime rarely brings police straight away. Police arrive after a delay and
-only chase directly when they can see you. Break line of sight and wait to
-lose stars. Boats cruise on the bay.
-
-LIAM, CARS AND WATER
-You play as Liam. Your health is top left and slowly recovers, and it is
-also shown in the weapon wheel. If it reaches zero, Liam falls down, the
-screen shows WASTED, and he wakes up at 139 Cruikshank St.
-Drive into the sea or the lake and water drags the car to a stop, then the
-engine floods and breaks. Press Y to get out (the driver door swings open).
-Once you are clear, press R or Pause > RESET TO ROAD to tow the car back.
-On foot, stand beside any traffic car or stopped police car and press Y to
-steal it. The driver door opens when you get out.
-
-GRAPHICS AND FPS
-The top left shows the frame rate and the quality level. Pause menu >
-QUALITY (or the GFX button on touch) switches HIGH and LOW. LOW turns
-shadows and glow off, shortens the view and uses 8 traffic cars instead
-of 14. The choice is saved for next time."
+const HELP_TEXT: String = "DRIVING - CONTROLLER\nLT brake · RT go · Stick steer · A handbrake · Y exit · X reload\nLB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights\nView map · Hold L3 + R3 FOCUS · Menu pause\n\nDRIVING - KEYBOARD\nW/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit\nTab wheel · Click shoot · V reload · C camera · R reset\nT time · Y weather · L lights · N map · H help · P pause\n\nON FOOT - CONTROLLER\nStick move · L3 sprint · R3 cover · A jump · Right stick look\nLT aim · RT shoot/fight · RB wheel (hold) · B reload · X melee\nY use / talk / enter / open register · Hold LT + Y to talk to people\nD-pad: up phone, left/right weapon, down Zombik · Menu pause\n\nON FOOT - KEYBOARD / MOUSE\nWASD move · Shift sprint · Space jump · C cover · Mouse look\nRMB aim · LMB shoot/fight · Tab wheel · V reload · X melee\nF use/talk/enter · Z/B weapon · G Zombik · M phone · N map · Esc pause\n\nWEAPON WHEEL\nHold LB (car) or RB (foot). Right stick or D-pad picks a slot; let go.\nUnarmed, melee, pistol, SMG, shotgun, rifle, heavy, thrown.\n\nMAP (View or N)\nStick / drag pans the map under the reticle circle in the middle.\nA or click/tap: drop the pin (locks on to places, gold ring).\nLT / RT zoom · LB / RB step · pinch zoom · X clear · Y centre\nB / View / Backspace closes. Cyan line = the roads to follow.\n\nFIRST MISSION - FIRST DAY\nFinn and Oscar wait outside Guzman y Gomez (GYG), Bay Street.\nPress Y to talk, hold up a $ store, lose the cops, bring the cash back.\n\nSHOPS, HOME, ROBBERIES, PHONE\nY at a shop door enters; Y at the counter shops; Y at the inside door leaves.\nRobbery ($): aim your gun (LT) at the cashier until they hand over the\ncash, or shoot them and press Y at the register. Robbing calls the police.\nYour home is 139 Cruikshank St: Y at the door enters, Y inside leaves.\nIt heals you; you start there and wake up there after WASTED.\nPhone: D-pad up opens and closes it, B puts it away, Y also closes it.\nPause > TOUCH CONTROLS switches the on-screen buttons ON or OFF.\n\nPOLICE AND RADIO\nCrimes add heat; stars appear after enough heat and police take time to\narrive. Break line of sight and wait to lose stars. Police call out on\nthe radio. Stop a car beside police for 2.6 s and you are BUSTED.\n\nGRAPHICS AND FPS\nPause > QUALITY switches HIGH and LOW. Top left shows FPS and quality.\nLOW turns shadows and glow off, shortens the view and uses fewer cars."
 
 var car: Car
 var camera_rig: CarCamera
 var sky: SkyController
 var player: Player
 var map_screen: MapScreen
+var touch_controls: TouchControls
 var wanted_stars: int = 0
 var quality_label: String = "HIGH"
 
@@ -90,6 +23,9 @@ var _status: PlayerStatus
 var _wanted: WantedStars
 var _waypoint_label: Label
 var _fps_label: Label
+var _mission_title: Label
+var _mission_body: Label
+var _radio_label: Label
 var _crosshair: Crosshair
 var _street: Label
 var _suburb: Label
@@ -107,8 +43,11 @@ var _dialogue_text: Label
 
 var _location_timer: float = 0.0
 var _toast_timer: float = 0.0
+var _radio_timer: float = 0.0
 var _help_timer: float = 0.0
 var _fps_timer: float = 0.0
+var _text_timer: float = 0.0
+var _speedo_shifted: bool = false
 
 
 func _ready() -> void:
@@ -179,6 +118,30 @@ func _build() -> void:
 	_fps_label = _make_label(root, 13, Color(0.72, 0.95, 0.78, 0.92))
 	_fps_label.position = Vector2(28.0, 164.0)
 	_fps_label.text = "FPS -- · HIGH"
+
+	# First mission card under the FPS line.
+	_mission_title = _make_label(root, 12, Color(0.98, 0.82, 0.40, 0.96))
+	_mission_title.position = Vector2(28.0, 190.0)
+	_mission_title.text = ""
+	_mission_body = _make_label(root, 14, Color(0.95, 0.96, 0.98, 0.95))
+	_mission_body.position = Vector2(28.0, 208.0)
+	_mission_body.size = Vector2(360.0, 62.0)
+	_mission_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mission_body.text = ""
+
+	# Police radio subtitle above the interaction prompt.
+	_radio_label = _make_label(root, 14, Color(0.78, 0.92, 1.0, 0.98))
+	_radio_label.anchor_left = 0.5
+	_radio_label.anchor_right = 0.5
+	_radio_label.anchor_top = 1.0
+	_radio_label.anchor_bottom = 1.0
+	_radio_label.offset_left = -430.0
+	_radio_label.offset_top = -168.0
+	_radio_label.offset_right = 430.0
+	_radio_label.offset_bottom = -134.0
+	_radio_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_radio_label.modulate.a = 0.0
+	_radio_label.text = ""
 
 	_wanted = WantedStars.new()
 	_wanted.name = "WantedStars"
@@ -270,10 +233,10 @@ func _build() -> void:
 	_help.anchor_right = 0.5
 	_help.anchor_top = 0.5
 	_help.anchor_bottom = 0.5
-	_help.offset_left = -350.0
-	_help.offset_top = -312.0
-	_help.offset_right = 350.0
-	_help.offset_bottom = 312.0
+	_help.offset_left = -430.0
+	_help.offset_top = -384.0
+	_help.offset_right = 430.0
+	_help.offset_bottom = 384.0
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = Color(0.02, 0.03, 0.045, 0.9)
 	style.border_color = Color(1.0, 1.0, 1.0, 0.12)
@@ -290,9 +253,10 @@ func _build() -> void:
 	_help.add_child(help_box)
 	var help_title: Label = _make_label(help_box, 20, Color(0.98, 0.82, 0.4))
 	help_title.text = "LIAM · PORT MELBOURNE - HELP"
-	var help_body: Label = _make_label(help_box, 11, Color(0.88, 0.91, 0.96, 0.9))
+	var help_body: Label = _make_label(help_box, 10, Color(0.88, 0.91, 0.96, 0.9))
 	help_body.text = HELP_TEXT
 	help_body.modulate = Color(1.0, 1.0, 1.0, 0.92)
+	help_body.add_theme_constant_override("line_spacing", -2)
 	# Help starts hidden: press H or open the pause menu > HELP when needed.
 	_help.visible = false
 
@@ -345,51 +309,69 @@ func _process(delta: float) -> void:
 	var on_foot: bool = player != null and player.active_on_foot
 	_speedo.car = car
 	_speedo.visible = not on_foot
+	# With the on-screen driving buttons the bottom-left corner belongs to the
+	# steering pad, so lift the dial above it.
+	var shift_speedo: bool = touch_controls != null and touch_controls.shows_drive_layout()
+	if shift_speedo != _speedo_shifted:
+		_speedo_shifted = shift_speedo
+		_speedo.offset_top = -520.0 if shift_speedo else -334.0
+		_speedo.offset_bottom = -200.0 if shift_speedo else -14.0
 	_map.car = car
 	_map.player = player
 	_map.map_screen = map_screen
 	_crosshair.player = player
 	_status.player = player
 	_wanted.stars = wanted_stars
-	if map_screen != null and map_screen.has_waypoint():
+
+	# Text labels refresh 10 times a second; building them every frame makes
+	# garbage and costs iPad CPU time for no visible gain.
+	_text_timer -= delta
+	if _text_timer <= 0.0:
+		_text_timer = 0.1
 		var here: Vector3 = player.global_position if on_foot else car.global_position
-		var wp: Vector2 = map_screen.waypoint_world()
-		var wp_dist: float = Vector2(here.x, here.z).distance_to(wp)
-		var dist_txt: String = ("%.1f km" % (wp_dist / 1000.0)) if wp_dist >= 1000.0 else ("%d m" % int(round(wp_dist)))
-		_waypoint_label.text = "◆ WAYPOINT  %s  ·  %s" % [map_screen.waypoint_street(), dist_txt]
-	else:
-		_waypoint_label.text = ""
-
-	if camera_rig != null:
-		_camera_label.text = "ON FOOT" if on_foot else camera_rig.mode_name() + " CAMERA"
-	if sky != null:
-		var hours: int = int(floor(sky.time_of_day))
-		var minutes: int = int(floor((sky.time_of_day - float(hours)) * 60.0))
-		_clock.text = "%02d:%02d · %s · %s" % [hours, minutes, "NIGHT" if sky.is_night() else "DAY", sky.weather_name()]
-
-	if player != null:
-		var w: WeaponDef = player.active_weapon()
-		if w != null:
-			var reload_txt: String = "  RELOADING" if player.reloading else ""
-			_weapon.text = "%s  %d / %d%s" % [w.display_name, w.mag, w.reserve, reload_txt]
+		if map_screen != null and map_screen.has_waypoint():
+			var wp: Vector2 = map_screen.waypoint_world()
+			var wp_dist: float = Vector2(here.x, here.z).distance_to(wp)
+			var dist_txt: String = ("%.1f km" % (wp_dist / 1000.0)) if wp_dist >= 1000.0 else ("%d m" % int(round(wp_dist)))
+			_waypoint_label.text = "◆ WAYPOINT  %s  ·  %s" % [map_screen.waypoint_street(), dist_txt]
+		elif map_screen != null and map_screen.has_objective():
+			var op: Vector2 = map_screen.objective_world()
+			var op_dist: float = Vector2(here.x, here.z).distance_to(op)
+			var odist_txt: String = ("%.1f km" % (op_dist / 1000.0)) if op_dist >= 1000.0 else ("%d m" % int(round(op_dist)))
+			_waypoint_label.text = "◆ GOAL  %s  ·  %s" % [map_screen.objective_label(), odist_txt]
 		else:
-			_weapon.text = "UNARMED  ·  FISTS"
-		var status: Array[String] = []
-		if player.focus_active:
-			status.append("FOCUS")
-		if player.energy_boost > 0.0:
-			status.append("ZOMBIK BOOST")
-		if on_foot:
-			if player.sprinting:
-				status.append("SPRINT")
-			if player.in_cover:
-				status.append("COVER")
-			if player.aiming:
-				status.append("AIM")
-		var status_txt: String = (" · " + " · ".join(status)) if not status.is_empty() else ""
-		_weapon_sub.text = "CASH $%d · ZOMBIK ×%d%s" % [player.cash, player.zombiks, status_txt]
-		_hint.text = WALK_HINT if on_foot else DRIVE_HINT
-		_prompt.text = player.interaction_hint() if on_foot else ""
+			_waypoint_label.text = ""
+
+		if camera_rig != null:
+			_camera_label.text = "ON FOOT" if on_foot else camera_rig.mode_name() + " CAMERA"
+		if sky != null:
+			var hours: int = int(floor(sky.time_of_day))
+			var minutes: int = int(floor((sky.time_of_day - float(hours)) * 60.0))
+			_clock.text = "%02d:%02d · %s · %s" % [hours, minutes, "NIGHT" if sky.is_night() else "DAY", sky.weather_name()]
+
+		if player != null:
+			var w: WeaponDef = player.active_weapon()
+			if w != null:
+				var reload_txt: String = "  RELOADING" if player.reloading else ""
+				_weapon.text = "%s  %d / %d%s" % [w.display_name, w.mag, w.reserve, reload_txt]
+			else:
+				_weapon.text = "UNARMED  ·  FISTS"
+			var status: Array[String] = []
+			if player.focus_active:
+				status.append("FOCUS")
+			if player.energy_boost > 0.0:
+				status.append("ZOMBIK BOOST")
+			if on_foot:
+				if player.sprinting:
+					status.append("SPRINT")
+				if player.in_cover:
+					status.append("COVER")
+				if player.aiming:
+					status.append("AIM")
+			var status_txt: String = (" · " + " · ".join(status)) if not status.is_empty() else ""
+			_weapon_sub.text = "CASH $%d · ZOMBIK ×%d%s" % [player.cash, player.zombiks, status_txt]
+			_hint.text = WALK_HINT if on_foot else DRIVE_HINT
+			_prompt.text = player.interaction_hint() if on_foot else ""
 
 	_location_timer -= delta
 	if _location_timer <= 0.0:
@@ -411,6 +393,10 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		_toast.modulate.a = clampf(_toast_timer * 1.6, 0.0, 1.0)
 
+	if _radio_timer > 0.0:
+		_radio_timer -= delta
+		_radio_label.modulate.a = clampf(_radio_timer * 2.5, 0.0, 1.0)
+
 	# On-screen FPS counter, refreshed 4 times a second.
 	_fps_timer -= delta
 	if _fps_timer <= 0.0:
@@ -418,9 +404,9 @@ func _process(delta: float) -> void:
 		var fps_now: int = int(round(Engine.get_frames_per_second()))
 		_fps_label.text = "FPS %d · %s" % [fps_now, quality_label]
 		var fps_col: Color = Color(0.72, 0.95, 0.78, 0.92)
-		if fps_now < 28:
+		if fps_now < 24:
 			fps_col = Color(1.0, 0.42, 0.34, 0.96)
-		elif fps_now < 50:
+		elif fps_now < 29:
 			fps_col = Color(1.0, 0.82, 0.45, 0.95)
 		_fps_label.add_theme_color_override("font_color", fps_col)
 
@@ -460,3 +446,32 @@ func clear_dialogue() -> void:
 	_dialogue.visible = false
 	_dialogue_name.text = ""
 	_dialogue_text.text = ""
+
+
+func set_mission(title: String, text: String) -> void:
+	_mission_title.text = title
+	_mission_body.text = text
+	_mission_title.visible = not title.is_empty()
+	_mission_body.visible = not text.is_empty()
+
+
+func mission_title_text() -> String:
+	return _mission_title.text if _mission_title != null else ""
+
+
+func mission_text() -> String:
+	return _mission_body.text if _mission_body != null else ""
+
+
+func show_radio_line(text: String, duration: float = 4.6) -> void:
+	_radio_label.text = "POLICE RADIO  ·  " + text
+	_radio_timer = duration
+	_radio_label.modulate.a = 1.0
+
+
+func radio_text() -> String:
+	return _radio_label.text if _radio_label != null else ""
+
+
+func dialogue_visible() -> bool:
+	return _dialogue.visible if _dialogue != null else false

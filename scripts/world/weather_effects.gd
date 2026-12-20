@@ -3,7 +3,10 @@ extends Node3D
 ## Rain streaks that follow the active camera and pass the sky's wetness to the
 ## car so wet roads reduce tyre grip. All geometry and materials are procedural.
 
-const RAIN_AMOUNT: int = 1400
+const RAIN_AMOUNT: int = 900
+const LOW_RAIN_AMOUNT: int = 320
+## Low trim steps from the 30 FPS governor (0 = Low default).
+const TRIM_RAIN: Array[int] = [LOW_RAIN_AMOUNT, 220, 150, 90]
 const RAIN_LIFETIME: float = 0.55
 const RAIN_HEIGHT_OFFSET: float = 9.0
 
@@ -51,14 +54,14 @@ func _build_rain() -> void:
 	_rain.process_material = process
 
 	var streak: QuadMesh = QuadMesh.new()
-	streak.size = Vector2(0.018, 0.62)
+	streak.size = Vector2(0.016, 0.74)
 	var streak_material: StandardMaterial3D = StandardMaterial3D.new()
 	streak_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	streak_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	streak_material.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
 	streak_material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	streak_material.billboard_keep_scale = true
-	streak_material.albedo_color = Color(0.78, 0.86, 0.96, 0.42)
+	streak_material.albedo_color = Color(0.82, 0.89, 0.97, 0.40)
 	streak_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	streak_material.disable_receive_shadows = true
 	streak.material = streak_material
@@ -72,8 +75,21 @@ func quality_low() -> bool:
 
 func set_quality_low(low: bool) -> void:
 	_quality_low = low
+	_apply_rain_amount()
+
+
+func set_trim(level: int) -> void:
+	if _rain == null:
+		return
+	if not _quality_low:
+		_rain.amount = RAIN_AMOUNT
+		return
+	_rain.amount = TRIM_RAIN[clampi(level, 0, TRIM_RAIN.size() - 1)]
+
+
+func _apply_rain_amount() -> void:
 	if _rain != null:
-		_rain.amount = 550 if low else RAIN_AMOUNT
+		_rain.amount = LOW_RAIN_AMOUNT if _quality_low else RAIN_AMOUNT
 
 
 func _process(_delta: float) -> void:

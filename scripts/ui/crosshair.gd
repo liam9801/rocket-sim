@@ -4,6 +4,7 @@ extends Control
 ## or just after a shot.
 
 var player: Player
+var _redraw_acc: float = 0.0
 
 
 func _ready() -> void:
@@ -12,8 +13,11 @@ func _ready() -> void:
 	set_process(true)
 
 
-func _process(_delta: float) -> void:
-	queue_redraw()
+func _process(delta: float) -> void:
+	_redraw_acc += delta
+	if _redraw_acc >= 0.05:
+		_redraw_acc = 0.0
+		queue_redraw()
 
 
 func _draw() -> void:

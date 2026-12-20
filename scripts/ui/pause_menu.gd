@@ -10,6 +10,7 @@ signal camera_requested
 signal time_requested
 signal weather_requested
 signal quality_requested
+signal touch_controls_requested
 signal reset_car_requested
 signal quit_requested
 
@@ -60,8 +61,8 @@ func _build() -> void:
 	_main_panel.anchor_bottom = 0.5
 	_main_panel.offset_left = -230.0
 	_main_panel.offset_right = 230.0
-	_main_panel.offset_top = -332.0
-	_main_panel.offset_bottom = 332.0
+	_main_panel.offset_top = -366.0
+	_main_panel.offset_bottom = 366.0
 	_main_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.042, 0.062, 0.96), Color(1.0, 1.0, 1.0, 0.14), 1))
 	root.add_child(_main_panel)
 
@@ -93,6 +94,7 @@ func _build() -> void:
 	_add_button(box, "time", "TIME OF DAY", func() -> void: time_requested.emit())
 	_add_button(box, "weather", "WEATHER", func() -> void: weather_requested.emit())
 	_add_button(box, "quality", "QUALITY: HIGH", func() -> void: quality_requested.emit())
+	_add_button(box, "touch", "TOUCH CONTROLS: OFF", func() -> void: touch_controls_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
@@ -178,6 +180,17 @@ func _apply_page() -> void:
 func set_quality_text(low: bool) -> void:
 	if _buttons.has("quality"):
 		(_buttons["quality"] as Button).text = "QUALITY: LOW" if low else "QUALITY: HIGH"
+
+
+func set_touch_text(on: bool) -> void:
+	if _buttons.has("touch"):
+		(_buttons["touch"] as Button).text = "TOUCH CONTROLS: ON" if on else "TOUCH CONTROLS: OFF"
+
+
+func touch_button_text() -> String:
+	if _buttons.has("touch"):
+		return (_buttons["touch"] as Button).text
+	return ""
 
 
 func show_help() -> void:

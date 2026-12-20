@@ -1,0 +1,533 @@
+class_name MissionManager
+extends Node3D
+## First story mission: "First Day".
+## 1. Meet Finn and Oscar outside Guzman y Gomez (GYG) on Bay Street.
+## 2. Hold up (or shoot) a cashier at a robbery shop and take the register cash.
+## 3. Lose the police and bring the cash back to Finn and Oscar at GYG.
+## The GYG restaurant is built into a real OSM building on Bay Street, and Finn
+## and Oscar are named PedestrianManager actors. GPS routing to the current
+## objective is drawn by Minimap / MapScreen through MapScreen.set_objective().
+
+signal objective_changed
+signal dialogue_requested(speaker: String, text: String)
+signal dialogue_ended
+signal reward(amount: int)
+signal notice(text: String)
+
+const STEP_NONE: int = 0
+const STEP_MEET: int = 1
+const STEP_ROB: int = 2
+const STEP_RETURN: int = 3
+const STEP_DONE: int = 4
+
+const REWARD_CASH: int = 600
+const INTERACT_RANGE: float = 3.6
+const GYG_MEET_FORWARD: float = 0.35
+const GYG_MARKER_TEXT: String = "GYG · MEXICAN"
+const GYG_FASCIA: Color = Color(0.06, 0.06, 0.07)
+const GYG_YELLOW: Color = Color(0.98, 0.82, 0.16)
+const GYG_RED: Color = Color(0.84, 0.20, 0.14)
+
+var step: int = STEP_NONE
+var completed: bool = false
+var talking: bool = false
+var player: Player
+var people: PedestrianManager
+var robberies: RobberyManager
+
+var _gyg_pos: Vector2 = Vector2.ZERO
+var _gyg_meet: Vector3 = Vector3.ZERO
+var _gyg_out: Vector2 = Vector2(0.0, 1.0)
+var _gyg_root: Node3D
+var _gyg_site: Dictionary = {}
+var _actors_ok: bool = false
+
+var _rob_spot: int = -1
+var _rob_target: Vector2 = Vector2.ZERO
+var _rob_name: String = ""
+var _rob_amount: int = 0
+var _haul: int = 0
+var _wanted: int = 0
+var _on_foot: bool = false
+
+var _dialogue_kind: String = ""
+var _lines: Array[Dictionary] = []
+var _line_index: int = 0
+
+
+func setup(used_points: Array[Vector2] = []) -> void:
+	if step != STEP_NONE:
+		return
+	var used: Array[Vector2] = used_points.duplicate()
+	# Bay Street is the main shopping strip, about 250-400 m north-west of home.
+	var anchors: Array[Vector2] = [
+		Vector2(1660.0, -575.0), Vector2(1620.0, -520.0),
+		Vector2(1700.0, -650.0), Vector2(1560.0, -470.0),
+	]
+	var site: Dictionary = {}
+	for rad: float in [85.0, 190.0, 320.0]:
+		for anchor: Vector2 in anchors:
+			var found: Array[Dictionary] = ShopSite.pick_sites(anchor, 0.0, rad, 1, used, 44.0)
+			if not found.is_empty():
+				site = found[0]
+				break
+		if not site.is_empty():
+			break
+	_build_gyg(site)
+	_spawn_cast()
+	step = STEP_MEET
+	objective_changed.emit()
+
+
+# ---------------------------------------------------------------------------
+# GYG restaurant front on Bay Street
+# ---------------------------------------------------------------------------
+
+func _build_gyg(site: Dictionary) -> void:
+	if site.is_empty():
+		# Fallback: stand the cast on the Bay Street footpath near the anchor.
+		var anchor: Vector2 = Vector2(1660.0, -575.0)
+		_gyg_pos = anchor
+		var sy: float = WorldData.driving_surface_height(anchor)
+		_gyg_meet = Vector3(anchor.x, sy, anchor.y)
+		return
+	_gyg_site = site
+	WorldData.excluded_buildings[int(site["building"])] = true
+	var style: Dictionary = {
+		"node_name": "GuzmanYGomez",
+		"name": "GUZMAN Y GOMEZ",
+		"marker": GYG_MARKER_TEXT,
+		"marker_color": GYG_YELLOW,
+		"wall_upper": Color(0.82, 0.80, 0.74),
+		"ground_wall": Color(0.17, 0.17, 0.18),
+		"fascia": GYG_FASCIA,
+		"stripe": GYG_YELLOW,
+		"glass": Color(0.06, 0.10, 0.12),
+		"door": Color(0.10, 0.10, 0.11),
+		"ring_color": Color(0.99, 0.82, 0.20, 0.55),
+		"sign_color": Color(0.99, 0.95, 0.86),
+		"goods": GYG_RED,
+		"palette": 2,
+	}
+	var built: Dictionary = ShopSite.build_shopfront(site, style)
+	var root: Node3D = built["root"] as Node3D
+	add_child(root)
+	_gyg_root = root
+	var sign: Label3D = built["sign"] as Label3D
+	if sign != null:
+		sign.text = "GUZMAN Y GOMEZ"
+	var marker: Label3D = built["billboard"] as Label3D
+	if marker != null:
+		marker.text = GYG_MARKER_TEXT
+		marker.modulate = GYG_YELLOW
+	_add_outdoor_dining(site, root)
+
+	var outside: Vector3 = built["outside_pos"] as Vector3
+	var outward: Vector2 = site["outward"] as Vector2
+	_gyg_out = outward
+	var meet_flat: Vector2 = Vector2(outside.x, outside.z) + outward * GYG_MEET_FORWARD
+	_gyg_pos = meet_flat
+	_gyg_meet = Vector3(meet_flat.x, WorldData.driving_surface_height(meet_flat), meet_flat.y)
+
+
+## Small GYG-style outdoor tables: yellow chairs, red umbrellas, a planter.
+func _add_outdoor_dining(site: Dictionary, root: Node3D) -> void:
+	var width: float = float(site["width"])
+	var depth: float = float(site["depth"])
+	var door_x: float = float(site["door_x"])
+	var zf: float = -depth * 0.5
+	var kit: MeshKit = MeshKit.new()
+	var table_top: Color = Color(0.86, 0.85, 0.80)
+	var leg_col: Color = Color(0.10, 0.10, 0.11)
+	var seat_col: Color = GYG_YELLOW
+	var planter_col: Color = Color(0.20, 0.20, 0.21)
+	var leaf: Color = Color(0.18, 0.40, 0.18)
+	var limit: float = maxf(1.2, width * 0.5 - 0.7)
+	var sides: Array[float] = [-1.0, 1.0]
+	var root_basis: Basis = Basis(Vector3.UP, float(site["yaw"]))
+	for side: float in sides:
+		var tx: float = clampf(door_x + side * 2.5, -limit, limit)
+		if absf(tx - door_x) < 1.2:
+			tx = clampf(door_x + side * 1.5, -limit, limit)
+		# Keep the table, stools and planter on the footpath, out of the traffic
+		# lane: use the furthest spot in front of the shop that is still clear of
+		# the road, or skip this table if the footpath is too narrow.
+		var tz: float = zf
+		var placed: bool = false
+		for out_d: float in [2.05, 1.65, 1.30]:
+			var clear: bool = true
+			for ox: float in [-0.85, 0.0, 0.85]:
+				var wp: Vector3 = root.position + root_basis * Vector3(tx + ox, 0.0, zf - out_d)
+				if not ShopSite.clear_of_road(Vector2(wp.x, wp.z), 0.35):
+					clear = false
+					break
+			if clear:
+				tz = zf - out_d
+				placed = true
+				break
+		if not placed:
+			continue
+		# pedestal table
+		kit.cylinder(0.34, 0.05, Vector3(tx, 0.74, tz), table_top, 12)
+		kit.cylinder(0.045, 0.70, Vector3(tx, 0.38, tz), leg_col, 8)
+		kit.cylinder(0.24, 0.04, Vector3(tx, 0.04, tz), leg_col, 10)
+		# GYG-red umbrella
+		kit.cylinder(0.025, 2.15, Vector3(tx, 1.80, tz), leg_col, 6)
+		kit.cylinder(0.06, 0.42, Vector3(tx, 2.92, tz), GYG_RED, 10, Vector3.ZERO, 0.30)
+		kit.cylinder(0.045, 0.20, Vector3(tx, 2.74, tz), GYG_YELLOW, 10, Vector3.ZERO, 0.12)
+		# two yellow stools
+		for sx: float in [-0.62, 0.62]:
+			kit.cylinder(0.17, 0.05, Vector3(tx + sx, 0.46, tz), seat_col, 10)
+			kit.cylinder(0.035, 0.44, Vector3(tx + sx, 0.22, tz), leg_col, 6)
+		# planter box by the facade
+		kit.box(Vector3(0.80, 0.46, 0.40), Vector3(tx + side * 0.55, 0.24, zf - 0.72), planter_col)
+		kit.box(Vector3(0.68, 0.22, 0.30), Vector3(tx + side * 0.55, 0.56, zf - 0.72), leaf)
+	kit.commit(root, 0.78, 0.0, true, "GygOutdoor")
+
+
+func _spawn_cast() -> void:
+	if people == null:
+		return
+	var fwd3: Vector3 = Vector3(_gyg_out.x, 0.0, _gyg_out.y)
+	var right3: Vector3 = Vector3(-_gyg_out.y, 0.0, _gyg_out.x)
+	# Face back toward the restaurant front so they look at Liam as he walks up.
+	var face_yaw: float = atan2(_gyg_out.x, _gyg_out.y)
+	var finn_pos: Vector3 = _gyg_meet + right3 * 1.10
+	var oscar_pos: Vector3 = _gyg_meet - right3 * 1.10
+	var finn_look: Dictionary = {
+		"jacket": Color(0.80, 0.20, 0.15), "pants": Color(0.14, 0.17, 0.22),
+		"skin": Color(0.84, 0.64, 0.50), "hair": Color(0.20, 0.12, 0.07),
+		"style": 0, "look_seed": 1107,
+	}
+	var oscar_look: Dictionary = {
+		"jacket": Color(0.15, 0.40, 0.60), "pants": Color(0.22, 0.20, 0.17),
+		"skin": Color(0.56, 0.39, 0.27), "hair": Color(0.05, 0.04, 0.04),
+		"style": 1, "look_seed": 2311,
+	}
+	var a: bool = people.spawn_actor("finn", "Finn", finn_pos, face_yaw + 0.12, finn_look)
+	var b: bool = people.spawn_actor("oscar", "Oscar", oscar_pos, face_yaw - 0.12, oscar_look)
+	_actors_ok = a and b
+
+
+# ---------------------------------------------------------------------------
+# Per-frame state (called from game.gd)
+# ---------------------------------------------------------------------------
+
+func update(_delta: float, on_foot: bool, wanted: int) -> void:
+	_on_foot = on_foot
+	_wanted = wanted
+
+
+func hint_at(pos: Vector3, on_foot: bool) -> String:
+	if not on_foot or step == STEP_NONE:
+		return ""
+	if playing_dialogue():
+		return ""
+	var flat: Vector2 = Vector2(pos.x, pos.z)
+	var meet_flat: Vector2 = Vector2(_gyg_meet.x, _gyg_meet.z)
+	if flat.distance_to(meet_flat) <= INTERACT_RANGE:
+		match step:
+			STEP_MEET:
+				return "Y  Talk to Finn & Oscar"
+			STEP_ROB:
+				return "Y  Talk to Finn & Oscar"
+			STEP_RETURN:
+				if _wanted > 0:
+					return "Y  Talk to Finn & Oscar  (lose the cops first)"
+				return "Y  Talk to Finn & Oscar  ·  hand over the cash"
+			STEP_DONE:
+				return "Y  Talk to Finn & Oscar"
+	return ""
+
+
+## Y pressed while on foot near GYG: starts the right conversation for the step.
+func try_interact(pos: Vector3, on_foot: bool) -> bool:
+	if not on_foot or talking or step == STEP_NONE:
+		return false
+	if people == null or player == null:
+		return false
+	var flat: Vector2 = Vector2(pos.x, pos.z)
+	if flat.distance_to(Vector2(_gyg_meet.x, _gyg_meet.z)) > INTERACT_RANGE:
+		return false
+	match step:
+		STEP_MEET:
+			_start_dialogue("meet", [
+				{"s": "Finn", "t": "Liam! Over here, mate. Took you long enough."},
+				{"s": "Oscar", "t": "We saved you a seat. Well, we ate. But we saved you a job."},
+				{"s": "Finn", "t": "Easy money. Corner store down the road. Walk in, pull your gun on the cashier and they will empty the till for you."},
+				{"s": "Oscar", "t": "If they get brave, put one in them and open the register yourself."},
+				{"s": "Finn", "t": "Then lose the cops and bring the cash back here. We split it three ways."},
+				{"s": "Liam", "t": "Alright. I am in."},
+			])
+			return true
+		STEP_ROB:
+			_start_dialogue("remind", [
+				{"s": "Finn", "t": "What are you waiting for? The store will not rob itself."},
+				{"s": "Oscar", "t": "Cash. Register. Bring it back here. Go."},
+			])
+			return true
+		STEP_RETURN:
+			if _wanted > 0:
+				_start_dialogue("return_wait", [
+					{"s": "Finn", "t": "Whoa, you have got heat on you! Lose the cops first, then come back."},
+					{"s": "Oscar", "t": "We will keep the tacos warm. Go, go!"},
+				])
+			else:
+				_start_dialogue("return", [
+					{"s": "Finn", "t": "Ha! Look at that. Cash and no cuffs."},
+					{"s": "Oscar", "t": "Told you he was solid. Here is your cut, Liam. $%d." % REWARD_CASH},
+					{"s": "Finn", "t": "Keep the phone handy. We will call you for the next job."},
+				])
+			return true
+		STEP_DONE:
+			_start_dialogue("flavor", [
+				{"s": "Finn", "t": "There is our money maker. You need something, you call us."},
+				{"s": "Oscar", "t": "Stay out of trouble. Or do not. Just do not get caught."},
+			])
+			return true
+	return false
+
+
+# ---------------------------------------------------------------------------
+# Dialogue
+# ---------------------------------------------------------------------------
+
+func _start_dialogue(kind: String, lines: Array) -> void:
+	_dialogue_kind = kind
+	_lines.clear()
+	for entry_v: Variant in lines:
+		var entry: Dictionary = entry_v as Dictionary
+		_lines.append({"s": String(entry["s"]), "t": String(entry["t"])})
+	_line_index = 0
+	talking = true
+	if _dialogue_kind == "meet":
+		people.actor_set_hands_up("finn", false)
+	if _actors_ok:
+		people.actor_set_talking("finn", true)
+		people.actor_set_talking("oscar", false)
+		people.actor_face("finn", player.global_position)
+		people.actor_face("oscar", player.global_position)
+	_emit_line()
+
+
+func _emit_line() -> void:
+	if _line_index < 0 or _line_index >= _lines.size():
+		return
+	var line: Dictionary = _lines[_line_index]
+	var speaker: String = String(line["s"])
+	if _actors_ok:
+		people.actor_set_talking("finn", speaker == "Finn")
+		people.actor_set_talking("oscar", speaker == "Oscar")
+	dialogue_requested.emit(speaker, String(line["t"]))
+
+
+func playing_dialogue() -> bool:
+	return talking
+
+
+func dialogue_speaker() -> String:
+	if not talking or _line_index < 0 or _line_index >= _lines.size():
+		return ""
+	return String((_lines[_line_index] as Dictionary)["s"])
+
+
+func dialogue_text() -> String:
+	if not talking or _line_index < 0 or _line_index >= _lines.size():
+		return ""
+	return String((_lines[_line_index] as Dictionary)["t"])
+
+
+func dialogue_progress() -> Vector2i:
+	return Vector2i(_line_index, _lines.size())
+
+
+func advance_talk() -> void:
+	if not talking:
+		return
+	_line_index += 1
+	if _line_index >= _lines.size():
+		_finish_dialogue()
+		return
+	_emit_line()
+
+
+func end_talk() -> void:
+	if not talking:
+		return
+	talking = false
+	_lines.clear()
+	_line_index = 0
+	_dialogue_kind = ""
+	if _actors_ok and people != null:
+		people.actor_set_talking("finn", false)
+		people.actor_set_talking("oscar", false)
+	dialogue_ended.emit()
+
+
+func _finish_dialogue() -> void:
+	var kind: String = _dialogue_kind
+	talking = false
+	_lines.clear()
+	_line_index = 0
+	_dialogue_kind = ""
+	if _actors_ok and people != null:
+		people.actor_set_talking("finn", false)
+		people.actor_set_talking("oscar", false)
+	dialogue_ended.emit()
+	match kind:
+		"meet":
+			step = STEP_ROB
+			_choose_rob_target()
+			objective_changed.emit()
+			notice.emit("FIRST DAY  ·  Rob a store, then bring the cash back to GYG")
+		"return":
+			step = STEP_DONE
+			completed = true
+			reward.emit(REWARD_CASH)
+			objective_changed.emit()
+			notice.emit("MISSION PASSED  ·  FIRST DAY  ·  +$%d" % REWARD_CASH)
+
+
+# ---------------------------------------------------------------------------
+# Robbery step
+# ---------------------------------------------------------------------------
+
+func _choose_rob_target() -> void:
+	_rob_spot = -1
+	_rob_target = _gyg_pos
+	_rob_name = ""
+	_rob_amount = 0
+	if robberies == null:
+		return
+	var best: float = INF
+	var spots: Array[Dictionary] = robberies.spots()
+	for i in range(spots.size()):
+		var spot: Dictionary = spots[i]
+		if bool(spot.get("robbed", false)):
+			continue
+		var p: Vector2 = spot["pos"] as Vector2
+		var d: float = p.distance_to(_gyg_pos)
+		if d < best:
+			best = d
+			_rob_spot = i
+			_rob_target = p
+			_rob_name = String(spot.get("name", "store"))
+			_rob_amount = int(spot.get("amount", 0))
+	if _rob_spot < 0:
+		# Every till is already empty: go straight to handing over the cash.
+		_haul = 0
+		step = STEP_RETURN
+		objective_changed.emit()
+
+
+## Called by game.gd when RobberyManager reports a robbery.
+func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
+	if step != STEP_ROB:
+		return
+	_haul = amount
+	step = STEP_RETURN
+	objective_changed.emit()
+	if _wanted > 0:
+		notice.emit("Got the cash! Lose the police, then bring it back to Finn & Oscar at GYG")
+	else:
+		notice.emit("Got the cash! Bring it back to Finn & Oscar at GYG")
+
+
+# ---------------------------------------------------------------------------
+# Objective text for the HUD and the map
+# ---------------------------------------------------------------------------
+
+func has_objective() -> bool:
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN
+
+
+func objective_pos() -> Vector2:
+	match step:
+		STEP_MEET:
+			return _gyg_pos
+		STEP_ROB:
+			return _rob_target
+		STEP_RETURN:
+			return _gyg_pos
+	return _gyg_pos
+
+
+func objective_label() -> String:
+	match step:
+		STEP_MEET:
+			return "Guzman y Gomez (GYG)"
+		STEP_ROB:
+			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
+		STEP_RETURN:
+			return "Guzman y Gomez (GYG)"
+	return ""
+
+
+func mission_title() -> String:
+	return "FIRST DAY"
+
+
+func mission_text() -> String:
+	match step:
+		STEP_MEET:
+			return "Meet Finn and Oscar at Guzman y Gomez (GYG) on Bay Street"
+		STEP_ROB:
+			return "Hold up the cashier or shoot them, then open the register at %s ($%d)" % [_rob_name, _rob_amount]
+		STEP_RETURN:
+			if _wanted > 0:
+				return "Lose the police, then bring the $%d back to Finn & Oscar at GYG" % _haul
+			return "Bring the $%d back to Finn & Oscar at GYG" % _haul
+		STEP_DONE:
+			return "Mission passed. Free roam, or talk to Finn & Oscar at GYG"
+	return ""
+
+
+func mission_state() -> String:
+	match step:
+		STEP_MEET:
+			return "meet"
+		STEP_ROB:
+			return "rob"
+		STEP_RETURN:
+			return "return"
+		STEP_DONE:
+			return "done"
+	return "none"
+
+
+# ---------------------------------------------------------------------------
+# Positions and test helpers
+# ---------------------------------------------------------------------------
+
+func gyg_pos() -> Vector2:
+	return _gyg_pos
+
+
+## True when the GYG shopfront was really built into a Bay Street building.
+func gyg_built() -> bool:
+	return _gyg_root != null and is_instance_valid(_gyg_root) and not _gyg_site.is_empty()
+
+
+## True when the Finn/Oscar meeting spot is on walkable ground (not the road).
+func meet_clear_of_road() -> bool:
+	return ShopSite.clear_of_road(Vector2(_gyg_meet.x, _gyg_meet.z), 0.3)
+
+
+func gyg_meet_pos() -> Vector3:
+	return _gyg_meet
+
+
+func rob_target() -> Vector2:
+	return _rob_target
+
+
+func rob_target_spot() -> int:
+	return _rob_spot
+
+
+func actors_ready() -> bool:
+	return _actors_ok
+
+
+func reward_amount() -> int:
+	return REWARD_CASH

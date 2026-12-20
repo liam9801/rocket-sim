@@ -47,8 +47,13 @@ const TALK_LINES: Array[String] = [
 
 var player: Player
 var car: Car
+## Cap on walking civilians. The 30 FPS governor lowers it on weak devices.
+var max_civilians: int = MAX_CIVILIANS
 
 var _peds: Array[Dictionary] = []
+## Named mission actors (Finn, Oscar...) live apart from _peds so they never
+## count toward the civilian cap, despawn, or answer talk/raycast queries.
+var _actors: Dictionary = {}
 var _spawn_timer: float = 0.0
 var _gunfire_crime_cd: float = 0.0
 var _fx: Array[Dictionary] = []
@@ -84,6 +89,28 @@ func _footpath_point(road: RoadData, offset: float, side: float) -> Vector2:
 	var dir: Vector2 = road.direction_at_offset(off)
 	var right: Vector2 = Vector2(-dir.y, dir.x)
 	return point + right * side * (road.width * 0.5 + FOOTPATH_LATERAL)
+
+
+## True when a footpath point is at least `margin` metres off its own road's
+## carriageway. On tight bends the inside offset curve cuts across the road,
+## so walkers on that side can end up in the traffic lane without this check.
+func _foot_clear(road: RoadData, fp: Vector2, margin: float = 0.45) -> bool:
+	var hit: Dictionary = road.closest_point(fp)
+	return float(hit["distance"]) > road.width * 0.5 + margin
+
+
+## Footpath point for a walker: picks the side of the road that is on dry land
+## and clear of the carriageway, keeping the walker's current side if it is fine.
+func _safe_foot_point(road: RoadData, offset: float, side: float) -> Vector2:
+	var fp: Vector2 = _footpath_point(road, offset, side)
+	if not WorldData.is_water(fp) and _foot_clear(road, fp):
+		return fp
+	var alt: Vector2 = _footpath_point(road, offset, -side)
+	if not WorldData.is_water(alt) and _foot_clear(road, alt):
+		return alt
+	if WorldData.is_water(fp) and not WorldData.is_water(alt):
+		return alt
+	return fp
 
 
 ## True when a point lies on (or right beside) any drivable carriageway.
@@ -136,7 +163,7 @@ func _pick_sidewalk(origin: Vector2, min_dist: float, max_dist: float) -> Dictio
 
 
 func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 95.0) -> bool:
-	if civilian_count() >= MAX_CIVILIANS:
+	if civilian_count() >= max_civilians:
 		return false
 	var spot: Dictionary = _pick_sidewalk(origin, min_dist, max_dist)
 	if spot.is_empty():
@@ -144,8 +171,12 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 	var node: PedMesh = PedMesh.new()
 	node.setup(
 		JACKETS[randi() % JACKETS.size()], PANTS[randi() % PANTS.size()],
-		SKINS[randi() % SKINS.size()], HAIRS[randi() % HAIRS.size()], false
+		SKINS[randi() % SKINS.size()], HAIRS[randi() % HAIRS.size()], false,
+		randi() % 4, randi()
 	)
+	# everyone is a little different in height and build
+	var tall: float = randf_range(0.93, 1.07)
+	node.scale = Vector3(randf_range(0.95, 1.04), tall, randf_range(0.95, 1.04))
 	add_child(node)
 	var pos: Vector2 = spot["pos"] as Vector2
 	var road: RoadData = spot["road"] as RoadData
@@ -181,7 +212,7 @@ func spawn_cop(pos: Vector3, _stars: int) -> bool:
 	var right: Vector2 = Vector2(-dir.y, dir.x)
 	var side: float = 1.0 if (flat - point).dot(right) >= 0.0 else -1.0
 	var node: PedMesh = PedMesh.new()
-	node.setup(Color(0.08, 0.12, 0.24), Color(0.06, 0.07, 0.10), SKINS[0], Color(0.05, 0.07, 0.14), true)
+	node.setup(Color(0.08, 0.12, 0.24), Color(0.06, 0.07, 0.10), SKINS[randi() % SKINS.size()], Color(0.05, 0.07, 0.14), true, 0, randi())
 	add_child(node)
 	node.position = Vector3(flat.x, WorldData.driving_surface_height(flat), flat.y)
 	_peds.append({
@@ -228,9 +259,14 @@ func _advance_junction(ped: Dictionary, offset: float) -> void:
 			or _near_carriageway(_footpath_point(next_road, float(ped["offset"]), side), 0.25):
 		side = -side
 		ped["side"] = side
+	# Sometimes stop at the corner for a moment before carrying on.
+	if randf() < 0.16:
+		ped["state"] = "linger"
+		ped["timer"] = randf_range(1.0, 2.6)
 
 
 func _physics_process(delta: float) -> void:
+	_update_actors(delta)
 	if player == null or car == null:
 		return
 	_gunfire_crime_cd = maxf(0.0, _gunfire_crime_cd - delta)
@@ -238,7 +274,7 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = SPAWN_INTERVAL
-		if civilian_count() < MAX_CIVILIANS:
+		if civilian_count() < max_civilians:
 			_spawn_civilian(origin, 30.0, 92.0)
 	_update_fx(delta)
 
@@ -284,6 +320,18 @@ func _physics_process(delta: float) -> void:
 				speed_now = 0.0
 				if to_p.length() > 5.5 or player.in_vehicle:
 					p["state"] = "return"
+			"linger":
+				# paused at a corner for a moment, looking down the street
+				speed_now = 0.0
+				var lroad: RoadData = p["road"] as RoadData
+				var ldir: Vector2 = lroad.direction_at_offset(float(p["offset"])) * signf(float(p["dir"]))
+				var lyaw: float = atan2(-ldir.x, -ldir.y)
+				p["yaw"] = lerp_angle(float(p["yaw"]), lyaw, clampf(6.0 * delta, 0.0, 1.0))
+				p["timer"] = float(p["timer"]) - delta
+				if float(p["timer"]) <= 0.0:
+					# Walk back onto the new road's footpath point first: the old
+					# corner point can sit on the new road at a sharp turn.
+					p["state"] = "return"
 			"dodge":
 				var dd: Vector2 = p["dodge_dir"] as Vector2
 				var dodge_speed: float = float(p["dodge_speed"])
@@ -299,7 +347,11 @@ func _physics_process(delta: float) -> void:
 				if float(p["timer"]) <= 0.0:
 					p["state"] = "return"
 			"return":
-				var fp: Vector2 = _footpath_point(p["road"] as RoadData, float(p["offset"]), float(p["side"]))
+				var rroad: RoadData = p["road"] as RoadData
+				var rside: float = float(p["side"])
+				var fp: Vector2 = _safe_foot_point(rroad, float(p["offset"]), rside)
+				if not fp.is_equal_approx(_footpath_point(rroad, float(p["offset"]), rside)):
+					p["side"] = -rside
 				var to_fp: Vector2 = fp - pos
 				var d_fp: float = to_fp.length()
 				if d_fp < 0.45:
@@ -319,14 +371,16 @@ func _physics_process(delta: float) -> void:
 					road = p["road"] as RoadData
 					off = clampf(float(p["offset"]), 0.0, road.length)
 				p["offset"] = off
-				var fp2: Vector2 = _footpath_point(road, off, float(p["side"]))
-				if WorldData.is_water(fp2):
-					p["side"] = -float(p["side"])
-					fp2 = _footpath_point(road, off, float(p["side"]))
+				var fside: float = float(p["side"])
+				var fp2: Vector2 = _safe_foot_point(road, off, fside)
+				if not fp2.is_equal_approx(_footpath_point(road, off, fside)):
+					p["side"] = -fside
 				pos = fp2
 				var travel_dir: Vector2 = road.direction_at_offset(off) * signf(float(p["dir"]))
-				p["yaw"] = atan2(-travel_dir.x, -travel_dir.y)
+				var walk_yaw: float = atan2(-travel_dir.x, -travel_dir.y)
+				p["yaw"] = lerp_angle(float(p["yaw"]), walk_yaw, clampf(10.0 * delta, 0.0, 1.0))
 				speed_now = float(p["walk_speed"])
+				p["pos"] = pos
 
 		# fighting / chasing updates the ped's own position; pick it up here
 		pos = p["pos"] as Vector2
@@ -337,11 +391,11 @@ func _physics_process(delta: float) -> void:
 				state = "down"
 				fighting = false
 				speed_now = 0.0
-			elif car_active and String(p["state"]) == "walk":
+			elif car_active and (String(p["state"]) == "walk" or String(p["state"]) == "linger"):
 				_check_car_threat(p, pos, car_pos2, car_vel2)
 
 		# on foot, step aside if Liam walks straight into someone
-		if String(p["state"]) == "walk" and not player.in_vehicle and pos.distance_to(player_pos2) < 0.95:
+		if (String(p["state"]) == "walk" or String(p["state"]) == "linger") and not player.in_vehicle and pos.distance_to(player_pos2) < 0.95:
 			var away_p: Vector2 = pos - player_pos2
 			if away_p.length_squared() < 0.01:
 				away_p = Vector2(1.0, 0.0)
@@ -554,7 +608,7 @@ func alert_gunfire(pos: Vector3, radius: float, report_crime: bool = true) -> vo
 		if pp.distance_to(p2) > radius:
 			continue
 		witnesses += 1
-		if String(p["state"]) == "walk" or String(p["state"]) == "return":
+		if String(p["state"]) == "walk" or String(p["state"]) == "return" or String(p["state"]) == "linger":
 			var away: Vector2 = pp - p2
 			if away.length_squared() < 0.01:
 				away = Vector2(1.0, 0.0)
@@ -573,7 +627,7 @@ func alert_robbery(pos: Vector3, radius: float) -> void:
 		if String(p["state"]) == "down" or String(p["kind"]) == "cop":
 			continue
 		var pp: Vector2 = p["pos"] as Vector2
-		if pp.distance_to(p2) <= radius and (String(p["state"]) == "walk" or String(p["state"]) == "return"):
+		if pp.distance_to(p2) <= radius and (String(p["state"]) == "walk" or String(p["state"]) == "return" or String(p["state"]) == "linger"):
 			var away: Vector2 = pp - p2
 			if away.length_squared() < 0.01:
 				away = Vector2(1.0, 0.0)
@@ -682,6 +736,10 @@ func all_walkers_on_footpath() -> bool:
 		var pos: Vector2 = p["pos"] as Vector2
 		var hit: Dictionary = road.closest_point(pos)
 		if float(hit["distance"]) <= road.width * 0.5 + 0.2:
+			print("WALKER OFF FOOTPATH dist=%.2f half=%.2f lateral=%.2f side=%.0f off=%.1f len=%.1f class=%d state=%s timer=%.2f" % [
+				float(hit["distance"]), road.width * 0.5, float(hit["distance"]) - road.width * 0.5, float(p["side"]),
+				float(p["offset"]), road.length, road.road_class, String(p["state"]), float(p["timer"])
+			])
 			return false
 	return walkers > 0
 
@@ -779,3 +837,146 @@ func nearest_ped_index(pos: Vector3) -> int:
 			best_d = d
 			best = i
 	return best
+
+
+# ---------------------------------------------------------------------------
+# Named mission actors (persistent, never counted as civilians)
+# ---------------------------------------------------------------------------
+
+## Place a persistent, named character at a fixed spot (for example Finn and
+## Oscar outside Guzman y Gomez). look keys: jacket, pants, skin, hair (Color),
+## style (int), is_cop (bool), look_seed (int).
+func spawn_actor(id: String, display_name: String, pos: Vector3, yaw: float, look: Dictionary = {}) -> bool:
+	if id.is_empty() or _actors.has(id):
+		return false
+	var jacket: Color = look.get("jacket", Color(0.18, 0.20, 0.24)) as Color
+	var pants: Color = look.get("pants", Color(0.09, 0.10, 0.12)) as Color
+	var skin: Color = look.get("skin", SKINS[randi() % SKINS.size()]) as Color
+	var hair: Color = look.get("hair", HAIRS[randi() % HAIRS.size()]) as Color
+	var style: int = int(look.get("style", randi() % 4))
+	var is_cop: bool = bool(look.get("is_cop", false))
+	var look_seed: int = int(look.get("look_seed", randi()))
+	var node: PedMesh = PedMesh.new()
+	node.name = "Actor_" + id
+	node.setup(jacket, pants, skin, hair, is_cop, style, look_seed)
+	add_child(node)
+	var gy: float = WorldData.driving_surface_height(Vector2(pos.x, pos.z))
+	node.position = Vector3(pos.x, gy, pos.z)
+	node.rotation.y = yaw
+	_actors[id] = {
+		"node": node, "name": display_name, "pos": Vector2(pos.x, pos.z), "gy": gy,
+		"yaw": yaw, "base_yaw": yaw, "hands_up": false, "talking": false,
+		"face_timer": 0.0,
+	}
+	return true
+
+
+func actor_set_hands_up(id: String, on: bool) -> void:
+	if not _actors.has(id):
+		return
+	var a: Dictionary = _actors[id] as Dictionary
+	a["hands_up"] = on
+	var node: PedMesh = a["node"] as PedMesh
+	if is_instance_valid(node):
+		node.set_hands_up(on)
+	_actors[id] = a
+
+
+func actor_set_talking(id: String, on: bool) -> void:
+	if not _actors.has(id):
+		return
+	var a: Dictionary = _actors[id] as Dictionary
+	a["talking"] = on
+	var node: PedMesh = a["node"] as PedMesh
+	if is_instance_valid(node):
+		node.set_talking(on)
+	_actors[id] = a
+
+
+## Turn an actor to face a world point and keep that heading as their new post yaw.
+func actor_face(id: String, target: Vector3) -> void:
+	if not _actors.has(id):
+		return
+	var a: Dictionary = _actors[id] as Dictionary
+	var pos: Vector2 = a["pos"] as Vector2
+	var to: Vector2 = Vector2(target.x, target.z) - pos
+	if to.length_squared() < 0.0001:
+		return
+	var yaw: float = atan2(-to.x, -to.y)
+	a["yaw"] = yaw
+	a["base_yaw"] = yaw
+	a["face_timer"] = 2.5
+	var node: PedMesh = a["node"] as PedMesh
+	if is_instance_valid(node):
+		node.rotation.y = yaw
+	_actors[id] = a
+
+
+func actor_position(id: String) -> Vector3:
+	if not _actors.has(id):
+		return Vector3.ZERO
+	var a: Dictionary = _actors[id] as Dictionary
+	var pos: Vector2 = a["pos"] as Vector2
+	return Vector3(pos.x, float(a["gy"]), pos.y)
+
+
+func actor_yaw(id: String) -> float:
+	if not _actors.has(id):
+		return 0.0
+	return float((_actors[id] as Dictionary)["base_yaw"])
+
+
+func actor_exists(id: String) -> bool:
+	return _actors.has(id)
+
+
+func actor_display_name(id: String) -> String:
+	if not _actors.has(id):
+		return ""
+	return String((_actors[id] as Dictionary)["name"])
+
+
+func remove_actor(id: String) -> void:
+	if not _actors.has(id):
+		return
+	var a: Dictionary = _actors[id] as Dictionary
+	var node: PedMesh = a["node"] as PedMesh
+	if is_instance_valid(node):
+		node.queue_free()
+	_actors.erase(id)
+
+
+func actor_count() -> int:
+	return _actors.size()
+
+
+## Actors idle at their post, breathe, and turn to face Liam when he is close.
+func _update_actors(delta: float) -> void:
+	if _actors.is_empty():
+		return
+	var have_player: bool = player != null and player.active_on_foot and not player.in_vehicle
+	var ppos: Vector2 = Vector2(player.global_position.x, player.global_position.z) if have_player else Vector2.ZERO
+	for key: Variant in _actors.keys():
+		var id: String = String(key)
+		var a: Dictionary = _actors[id] as Dictionary
+		var node: PedMesh = a["node"] as PedMesh
+		if not is_instance_valid(node):
+			_actors.erase(id)
+			continue
+		var pos: Vector2 = a["pos"] as Vector2
+		var cur_yaw: float = float(a["yaw"])
+		var base_yaw: float = float(a["base_yaw"])
+		var face_timer: float = maxf(0.0, float(a["face_timer"]) - delta)
+		a["face_timer"] = face_timer
+		var target_yaw: float = base_yaw
+		if face_timer <= 0.0 and have_player:
+			var to_p: Vector2 = ppos - pos
+			var d: float = to_p.length()
+			if d > 0.25 and d < 9.0:
+				target_yaw = atan2(-to_p.x, -to_p.y)
+		cur_yaw = lerp_angle(cur_yaw, target_yaw, clampf(5.0 * delta, 0.0, 1.0))
+		a["yaw"] = cur_yaw
+		node.global_position = Vector3(pos.x, float(a["gy"]), pos.y)
+		node.rotation.y = cur_yaw
+		node.animate(delta, 0.0, false, 0.0, false, false, bool(a["hands_up"]))
+		_actors[id] = a

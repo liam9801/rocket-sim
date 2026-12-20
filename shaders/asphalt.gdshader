@@ -1,14 +1,20 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx, depth_draw_opaque;
-// Road surface: asphalt / concrete / gravel with lane markings, tyre wear,
-// wet patches and puddles. UV.x runs across the road (0..1), UV.y is metres
-// along it; vertex colour carries class, surface type and width.
+// Road surface: asphalt / concrete / gravel with crisp lane markings, tyre
+// wear, resurfacing patches, hairline cracks, tar seams, aggregate sparkle and
+// wet sheen / puddles. UV.x runs across the road (0..1), UV.y is metres along
+// it; vertex colour carries class, surface type and width.
+// Noise is kept to a handful of single lookups per pixel (it was 16+ fbm
+// octaves before), which matters a lot on mobile GPUs; Low skips the extra
+// patch/crack/paint-wear lookups.
 
 uniform vec3 asphalt_color : source_color = vec3(0.075, 0.078, 0.084);
 uniform vec3 concrete_color : source_color = vec3(0.44, 0.44, 0.42);
 uniform vec3 gravel_color : source_color = vec3(0.32, 0.28, 0.22);
-uniform vec3 line_color : source_color = vec3(0.88, 0.88, 0.83);
+uniform vec3 line_color : source_color = vec3(0.90, 0.90, 0.85);
+uniform vec3 wet_tint : source_color = vec3(0.42, 0.52, 0.64);
 uniform float wetness : hint_range(0.0, 1.0) = 0.35;
+uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 varying vec2 road_uv;
@@ -33,17 +39,6 @@ float vnoise(vec2 p) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float fbm(vec2 p) {
-	float sum = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 4; i++) {
-		sum += amp * vnoise(p);
-		p *= 2.05;
-		amp *= 0.5;
-	}
-	return sum;
-}
-
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	road_uv = UV;
@@ -58,15 +53,39 @@ void fragment() {
 	float width = v_width;
 	vec2 wp = world_pos.xz;
 
-	float grain = fbm(wp * 1.6);
-	float macro = fbm(wp * 0.075 + 11.0);
+	float grain = vnoise(wp * 1.6);
+	float macro = vnoise(wp * 0.075 + 11.0) * 0.65 + vnoise(wp * 0.041 + 2.0) * 0.35;
+	if (low_detail < 0.5) {
+		grain = grain * 0.55 + vnoise(wp * 4.7) * 0.45;
+	}
 
 	vec3 base = asphalt_color * (0.78 + 0.42 * grain);
-	base = mix(base, base * 1.3, smoothstep(0.55, 0.9, macro) * 0.55);
+	// sun-bleached, lightly worn blotches
+	base = mix(base, base * 1.28 + vec3(0.012, 0.012, 0.013), smoothstep(0.55, 0.90, macro) * 0.55);
+	if (low_detail < 0.5) {
+		// Resurfaced patches (large darker rectangles with soft, noise-warped edges).
+		float patch = smoothstep(0.70, 0.78, vnoise(wp * 0.028 + 19.0));
+		vec3 patch_col = base * 0.80 + vec3(0.010, 0.011, 0.013);
+		base = mix(base, patch_col, patch * 0.62);
 
-	// darker tyre tracks
-	float track = smoothstep(0.09, 0.0, abs(u - 0.27)) + smoothstep(0.09, 0.0, abs(u - 0.73));
+		// Hairline cracks and dark tar repair seams share two noise fields.
+		float crack_n = vnoise(wp * 0.46 + 7.0);
+		float crack_mask = vnoise(wp * 0.11 + 31.0);
+		float crack = (1.0 - smoothstep(0.0, 0.026, abs(crack_n - 0.5))) * smoothstep(0.48, 0.68, crack_mask);
+		base *= 1.0 - 0.32 * crack;
+		float seam = (1.0 - smoothstep(0.0, 0.014, abs(crack_n - 0.83))) * smoothstep(0.54, 0.70, crack_mask);
+		base *= 1.0 - 0.36 * seam;
+
+		// Coarse aggregate sparkle (hash only, no extra noise lookup).
+		float speck = hash21(floor(wp * 18.0));
+		base += vec3(0.020, 0.021, 0.024) * step(0.86, speck);
+		base *= 0.94 + 0.12 * grain;
+	}
+
+	// darker tyre tracks and a faint centre oil strip
+	float track = smoothstep(0.10, 0.0, abs(u - 0.27)) + smoothstep(0.10, 0.0, abs(u - 0.73));
 	base *= 1.0 - 0.18 * clamp(track, 0.0, 1.0);
+	base *= 1.0 - 0.07 * smoothstep(0.10, 0.0, abs(u - 0.5)) * smoothstep(0.45, 0.80, macro);
 
 	// surface variety
 	if (v_surface > 0.25 && v_surface < 0.75) {
@@ -76,36 +95,52 @@ void fragment() {
 	}
 
 	// ---- markings -------------------------------------------------------
-	float dash = step(0.52, fract(along / 9.0));
 	float line = 0.0;
 	if (width > 5.5) {
+		float dash = step(0.52, fract(along / 9.0));
 		float edge = 0.055;
 		float d_edge = min(abs(u - edge), abs(u - (1.0 - edge)));
-		line = 1.0 - smoothstep(0.010, 0.019, d_edge);
+		line = 1.0 - smoothstep(0.008, 0.016, d_edge);
 		float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
 		for (int i = 1; i < 6; i++) {
-			float frac = float(i) / lanes;
-			if (frac < 0.98) {
-				float d_lane = abs(u - frac);
-				float lane_line = (1.0 - smoothstep(0.006, 0.014, d_lane)) * dash;
+			float lane_u = float(i) / lanes;
+			if (lane_u < 0.98) {
+				float d_lane = abs(u - lane_u);
+				float lane_line = (1.0 - smoothstep(0.005, 0.012, d_lane)) * dash;
 				line = max(line, lane_line);
 			}
 		}
 		if (width < 9.5) {
 			float d_mid = abs(u - 0.5);
-			line = max(line, (1.0 - smoothstep(0.010, 0.019, d_mid)) * dash);
+			line = max(line, (1.0 - smoothstep(0.008, 0.016, d_mid)) * dash);
 		}
 	}
-	line *= 0.72 + 0.28 * grain;
+	// worn paint: flecks and scuffs break the line up a little
+	float line_wear = 0.74 + 0.26 * grain;
+	if (low_detail < 0.5) {
+		line_wear *= 0.80 + 0.20 * smoothstep(0.24, 0.56, vnoise(wp * 2.6 + 13.0));
+	}
+	line *= line_wear;
 
 	// ---- wetness --------------------------------------------------------
-	float puddle = smoothstep(0.60, 0.80, fbm(wp * 0.085 + 3.0)) * wetness;
-	float damp = smoothstep(0.35, 0.7, macro) * wetness * 0.5;
-	float wet = clamp(puddle + damp, 0.0, 1.0);
+	float wet = 0.0;
+	float damp = 0.0;
+	if (wetness > 0.01) {
+		float puddle = smoothstep(0.60, 0.78, vnoise(wp * 0.085 + 3.0)) * wetness;
+		damp = smoothstep(0.35, 0.7, macro) * wetness * 0.5 + wetness * 0.20;
+		wet = clamp(puddle + damp * 0.55, 0.0, 1.0);
+	}
 
-	ALBEDO = mix(base, line_color * (0.9 + 0.12 * grain), line);
-	ALBEDO = mix(ALBEDO, ALBEDO * 0.55, wet);
-	ROUGHNESS = mix(0.84 - 0.2 * grain, 0.09, wet);
-	SPECULAR = mix(0.42, 0.75, wet);
+	vec3 col = mix(base, line_color * (0.90 + 0.12 * grain), line);
+	// Wet asphalt darkens and picks up a cool sky sheen; puddles are darkest.
+	col = mix(col, col * 0.56, clamp(wet + damp * 0.30, 0.0, 1.0));
+	col = mix(col, wet_tint * 0.72, wet * 0.20);
+	col = mix(col, line_color * 0.88, line * wet * 0.18);
+
+	ALBEDO = col;
+	float rough = mix(0.86 - 0.20 * grain, 0.075, wet);
+	rough = mix(rough, 0.58, line * (1.0 - wet) * 0.55);
+	ROUGHNESS = rough;
+	SPECULAR = mix(mix(0.42, 0.80, wet), 0.55, line * (1.0 - wet) * 0.5);
 	METALLIC = 0.0;
 }

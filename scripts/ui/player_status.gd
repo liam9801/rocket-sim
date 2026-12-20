@@ -16,7 +16,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	_redraw_acc += delta
-	if _redraw_acc >= 0.07:
+	if _redraw_acc >= 0.1:
 		_redraw_acc = 0.0
 		queue_redraw()
 

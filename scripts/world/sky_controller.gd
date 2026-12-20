@@ -14,6 +14,9 @@ var sky_material: ShaderMaterial
 var time_of_day: float = 9.4
 var day_length_minutes: float = 18.0
 var running: bool = true
+## Low quality turns the sun shadow off, and the view distance sets the fog.
+var shadows_allowed: bool = true
+var view_fog_density: float = 0.00095
 
 var weather: Weather = Weather.RAIN
 var wetness: float = 1.0
@@ -140,39 +143,64 @@ func apply() -> void:
 	var daylight: float = clampf(sin(angle) * 1.7, 0.0, 1.0)
 	var horizon_glow: float = clampf(1.0 - absf(elevation) / 16.0, 0.0, 1.0)
 	var night: float = clampf(1.0 - daylight * 1.35, 0.0, 1.0)
+	var golden: float = horizon_glow * daylight
 
-	var night_zenith: Color = Color(0.008, 0.014, 0.036)
-	var day_zenith: Color = Color(0.09, 0.27, 0.58)
-	var night_horizon: Color = Color(0.02, 0.03, 0.06)
-	var day_horizon: Color = Color(0.66, 0.79, 0.94)
-	var dusk_horizon: Color = Color(0.95, 0.52, 0.30)
+	# Sky dome colours: deep blue night, rich blue day, violet zenith and a
+	# warm orange horizon at dawn and dusk. Rain washes everything to grey.
+	var night_zenith: Color = Color(0.012, 0.024, 0.060)
+	var day_zenith: Color = Color(0.065, 0.26, 0.62)
+	var dusk_zenith: Color = Color(0.16, 0.20, 0.44)
+	var night_horizon: Color = Color(0.035, 0.055, 0.10)
+	var day_horizon: Color = Color(0.62, 0.78, 0.95)
+	var dusk_horizon: Color = Color(1.0, 0.52, 0.25)
+	var rain_sky: Color = Color(0.46, 0.50, 0.56)
 
 	var zenith: Color = night_zenith.lerp(day_zenith, daylight)
+	zenith = zenith.lerp(dusk_zenith, golden * 0.45)
 	var horizon: Color = night_horizon.lerp(day_horizon, daylight)
-	horizon = horizon.lerp(dusk_horizon, horizon_glow * 0.55)
+	horizon = horizon.lerp(dusk_horizon, horizon_glow * 0.62)
+	zenith = zenith.lerp(rain_sky * 0.72, rain_amount * 0.42)
+	horizon = horizon.lerp(rain_sky, rain_amount * 0.55)
 
-	sun.light_energy = 1.45 * daylight * _sun_multiplier
-	sun.light_color = Color(1.0, 0.62, 0.36).lerp(Color(1.0, 0.97, 0.92), 1.0 - horizon_glow)
-	sun.light_color = sun.light_color.lerp(Color(0.78, 0.84, 0.94), rain_amount * 0.45)
-	sun.shadow_enabled = daylight > 0.06
+	var sun_warm: Color = Color(1.0, 0.56, 0.30)
+	var sun_white: Color = Color(1.0, 0.96, 0.90)
+	sun.light_energy = 1.55 * daylight * _sun_multiplier
+	sun.light_color = sun_warm.lerp(sun_white, 1.0 - horizon_glow)
+	sun.light_color = sun.light_color.lerp(Color(0.80, 0.85, 0.94), rain_amount * 0.45)
+	sun.shadow_enabled = shadows_allowed and daylight > 0.06
 
 	var cloud_amount: float = clampf(0.30 + 0.18 * (1.0 - daylight) + _cloud_boost, 0.0, 1.0)
+	var star_amount: float = clampf(night * 1.2 * (1.0 - rain_amount * 0.92), 0.0, 1.0)
+	var moon_amount: float = clampf((night - 0.12) * 1.6, 0.0, 1.0) * (1.0 - rain_amount * 0.85) * (1.0 - cloud_amount * 0.45)
 	if sky_material != null:
 		sky_material.set_shader_parameter("zenith_color", zenith)
 		sky_material.set_shader_parameter("horizon_color", horizon)
 		sky_material.set_shader_parameter("night", night)
-		sky_material.set_shader_parameter("star_amount", clampf(night * 1.2 * (1.0 - rain_amount * 0.9), 0.0, 1.0))
+		sky_material.set_shader_parameter("star_amount", star_amount)
+		sky_material.set_shader_parameter("moon_amount", moon_amount)
 		sky_material.set_shader_parameter("cloud_amount", cloud_amount)
 		sky_material.set_shader_parameter("cloud_sharpness", lerpf(0.5, 0.28, rain_amount))
 
-	var rain_fog: Color = Color(0.38, 0.42, 0.48)
-	environment.background_energy_multiplier = lerpf(1.0, 0.55, night) * lerpf(1.0, 0.82, rain_amount)
-	environment.ambient_light_energy = lerpf(0.95, 0.35, night) * lerpf(1.0, 0.86, rain_amount)
-	environment.ambient_light_color = horizon.lerp(Color(0.35, 0.42, 0.6), night * 0.6).lerp(rain_fog, rain_amount * 0.35)
-	environment.fog_light_color = horizon.lerp(rain_fog, rain_amount * 0.65)
-	environment.fog_light_energy = lerpf(1.0, 0.45, night) * lerpf(1.0, 0.85, rain_amount)
-	environment.fog_density = BASE_FOG_DENSITY * _fog_multiplier
-	environment.tonemap_exposure = lerpf(1.0, 1.12, night) * lerpf(1.0, 0.94, rain_amount)
+	# Atmosphere: the night stays readable (dim blue ambient, lifted exposure),
+	# fog takes the horizon colour so distant city blocks melt into the sky.
+	var rain_fog: Color = Color(0.40, 0.45, 0.52)
+	environment.background_energy_multiplier = lerpf(1.0, 0.62, night) * lerpf(1.0, 0.84, rain_amount)
+	environment.ambient_light_energy = lerpf(1.0, 0.46, night) * lerpf(1.0, 0.88, rain_amount)
+	environment.ambient_light_color = horizon.lerp(Color(0.36, 0.44, 0.64), night * 0.55).lerp(rain_fog, rain_amount * 0.30)
+	environment.fog_light_color = horizon.lerp(rain_fog, rain_amount * 0.60)
+	environment.fog_light_energy = lerpf(1.0, 0.52, night) * lerpf(1.0, 0.86, rain_amount)
+	environment.fog_density = view_fog_density * _fog_multiplier
+	environment.fog_sky_affect = lerpf(0.35, 0.55, rain_amount)
+	environment.fog_aerial_perspective = lerpf(0.25, 0.40, 1.0 - night)
+	environment.tonemap_exposure = lerpf(1.04, 1.18, night) * lerpf(1.0, 0.95, rain_amount)
+	if environment.adjustment_enabled:
+		environment.adjustment_brightness = 1.0
+		environment.adjustment_contrast = 1.05
+		environment.adjustment_saturation = lerpf(1.10, 0.96, rain_amount)
+	if environment.glow_enabled:
+		environment.glow_intensity = lerpf(0.55, 0.72, night)
+		environment.glow_bloom = lerpf(0.06, 0.11, night)
+		environment.glow_hdr_threshold = lerpf(1.05, 0.95, night)
 
 	WorldMaterials.set_wetness(wetness)
 	if absf(night - _last_night) > 0.012:

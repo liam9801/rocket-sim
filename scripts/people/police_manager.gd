@@ -7,9 +7,11 @@ extends Node3D
 ## They only chase directly when they can actually see him (line of sight or
 ## very close); when they lose sight they drive to the last place they saw him
 ## and search there, which lets Liam shake them off.
+## A child PoliceRadio voices dispatch and officer callouts for each beat.
 
 signal busted
 
+const PoliceRadioScript = preload("res://scripts/core/police_radio.gd")
 const MAX_CARS: int = 5
 const CAR_BASE_SPEED: float = 12.5
 const SPAWN_INTERVAL: float = 1.6
@@ -29,6 +31,8 @@ var in_vehicle: bool = true
 ## When Liam is inside his house, Game points dispatch at the house front.
 var use_fallback: bool = false
 var fallback_target: Vector2 = Vector2.ZERO
+## Police radio chatter (connect `radio.radio_line` to a HUD subtitle).
+var radio: PoliceRadioScript
 
 var _cars: Array[Dictionary] = []
 var _spawn_cd: float = 0.0
@@ -36,17 +40,64 @@ var _cop_cd: float = 0.0
 var _bust_timer: float = 0.0
 var _flash_time: float = 0.0
 var _dispatch_delay: float = 0.0
+var _announced_units: bool = false
+var _was_seen: bool = false
+var _pursuit_announced: bool = false
+var _lost_timer: float = 0.0
+var _lost_announced: bool = false
+var _custody_hold: float = 0.0
+var _gunfire_cd: float = 0.0
 
 
 func _ready() -> void:
 	set_physics_process(true)
+	radio = PoliceRadioScript.new()
+	radio.name = "Radio"
+	add_child(radio)
+
+
+## Feed player gunfire to the radio: officers call "shots fired" and ask for
+## backup. Safe to call at any time (ignored when nobody is looking for Liam).
+func notify_gunfire(pos: Vector3) -> void:
+	if wanted <= 0 or radio == null or _gunfire_cd > 0.0:
+		return
+	_gunfire_cd = 7.0
+	var place: String = _street_near(Vector2(pos.x, pos.z))
+	if _cars.is_empty():
+		radio.callout("dispatch_shots", place)
+	else:
+		radio.callout("shots", place)
+
+
+func _street_near(p: Vector2) -> String:
+	var hit: Dictionary = WorldData.nearest_road(p, 120.0)
+	if hit.is_empty():
+		return "Port Melbourne"
+	var road: RoadData = hit["road"] as RoadData
+	if road != null and not road.road_name.is_empty():
+		return road.road_name
+	return "Port Melbourne"
 
 
 func set_wanted(stars: int) -> void:
 	var clamped: int = clampi(stars, 0, 5)
+	var previous: int = wanted
 	if clamped == 0 and wanted != 0:
+		var custody: bool = _custody_hold > 0.0
 		clear_all()
+		if not custody and radio != null:
+			radio.callout("stand_down")
 	wanted = clamped
+	if radio == null or clamped == previous:
+		return
+	var place: String = _street_near(_target_pos())
+	if clamped > previous and clamped > 0:
+		if previous == 0:
+			radio.callout("wanted", place)
+		elif clamped >= 3 and previous < 3:
+			radio.callout("backup", place)
+	elif clamped < previous and clamped > 0:
+		radio.callout("star_down", place)
 
 
 func set_dispatch_delay(seconds: float) -> void:
@@ -70,6 +121,11 @@ func clear_all() -> void:
 	_bust_timer = 0.0
 	_cop_cd = 0.0
 	_dispatch_delay = 0.0
+	_announced_units = false
+	_was_seen = false
+	_pursuit_announced = false
+	_lost_timer = 0.0
+	_lost_announced = false
 	if people != null:
 		people.clear_cops()
 
@@ -90,6 +146,8 @@ func _physics_process(delta: float) -> void:
 	_flash_time += delta
 	_spawn_cd = maxf(0.0, _spawn_cd - delta)
 	_cop_cd = maxf(0.0, _cop_cd - delta)
+	_custody_hold = maxf(0.0, _custody_hold - delta)
+	_gunfire_cd = maxf(0.0, _gunfire_cd - delta)
 	if wanted <= 0:
 		if not _cars.is_empty():
 			clear_all()
@@ -99,6 +157,10 @@ func _physics_process(delta: float) -> void:
 	if _dispatch_delay <= 0.0 and _cars.size() < wanted and _spawn_cd <= 0.0:
 		if _spawn_car():
 			_spawn_cd = SPAWN_INTERVAL
+			if not _announced_units:
+				_announced_units = true
+				if radio != null:
+					radio.callout("unit_arriving", _street_near(_target_pos()))
 
 	var target_pos: Vector2 = _target_pos()
 	var nearest_dist: float = 99999.0
@@ -123,6 +185,29 @@ func _physics_process(delta: float) -> void:
 			nearest_dist = d
 			nearest_node = node
 
+	# radio: sighting, pursuit, and lost-suspect search callouts
+	if radio != null:
+		if seen_count > 0:
+			_lost_timer = 0.0
+			_lost_announced = false
+			if not _was_seen:
+				_was_seen = true
+				var place: String = _street_near(target_pos)
+				if in_vehicle:
+					radio.callout("sight_vehicle", place)
+				else:
+					radio.callout("sight_foot", place)
+			if not _pursuit_announced and nearest_mode(Vector3(target_pos.x, 0.0, target_pos.y)) == "direct":
+				_pursuit_announced = true
+				radio.callout("pursuit" if in_vehicle else "pursuit_foot")
+		else:
+			_was_seen = false
+			_lost_timer += delta
+			if _lost_timer >= 3.0 and not _lost_announced and not _cars.is_empty():
+				_lost_announced = true
+				_pursuit_announced = false
+				radio.callout("search", _street_near(target_pos))
+
 	# officers on foot when Liam is on foot and a police car is close / sees him
 	if player.active_on_foot and not in_vehicle and nearest_node != null and people != null:
 		var can_dismount: bool = seen_count > 0 or nearest_dist < 26.0
@@ -139,6 +224,9 @@ func _physics_process(delta: float) -> void:
 			_bust_timer += delta
 			if _bust_timer >= BUST_TIME:
 				_bust_timer = 0.0
+				_custody_hold = 3.5
+				if radio != null:
+					radio.callout("custody")
 				busted.emit()
 		else:
 			_bust_timer = maxf(0.0, _bust_timer - delta * 2.0)

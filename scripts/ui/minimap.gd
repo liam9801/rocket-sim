@@ -1,10 +1,11 @@
 class_name Minimap
 extends Control
-## North-up minimap drawn from the real street graph: water, roads, Liam and
-## his waypoint (set on the full map opened with View).
+## North-up minimap drawn from the real street graph: water, roads, a GPS
+## route line along the streets to the waypoint (or the active mission
+## objective), Liam, shops and his destination pin.
 
 const RADIUS_METRES: float = 340.0
-const REFRESH: float = 0.08
+const REFRESH: float = 0.12
 
 var car: Car
 var player: Player
@@ -15,6 +16,11 @@ var shops: ShopManager
 var _timer: float = 0.0
 var _cached_roads: Array[int] = []
 var _cached_origin: Vector2 = Vector2.ZERO
+var _planner: RoutePlanner = RoutePlanner.new()
+var _route: PackedVector2Array = PackedVector2Array()
+var _has_dest: bool = false
+var _dest_world: Vector2 = Vector2.ZERO
+var _dest_is_waypoint: bool = true
 
 
 func _ready() -> void:
@@ -34,8 +40,30 @@ func _process(delta: float) -> void:
 			_cached_origin = Vector2(player.global_position.x, player.global_position.z)
 		else:
 			_cached_origin = Vector2(car.global_position.x, car.global_position.z)
-		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 260)
+		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 200)
+		_update_route()
 		queue_redraw()
+
+
+## Destination = the waypoint if one is set, else the mission objective.
+## The route follows real roads and the planner throttles the recomputes.
+func _update_route() -> void:
+	_has_dest = false
+	if map_screen != null:
+		if map_screen.has_waypoint():
+			_has_dest = true
+			_dest_world = map_screen.waypoint_world()
+			_dest_is_waypoint = true
+		elif map_screen.has_objective():
+			_has_dest = true
+			_dest_world = map_screen.objective_world()
+			_dest_is_waypoint = false
+	if _has_dest:
+		var now: float = float(Time.get_ticks_msec()) * 0.001
+		_route = _planner.update(_cached_origin, _dest_world, now)
+	else:
+		_route = PackedVector2Array()
+		_planner.clear()
 
 
 func _draw() -> void:
@@ -89,27 +117,23 @@ func _draw() -> void:
 		if pts.size() >= 2:
 			draw_polyline(pts, color, width, true)
 
-	# waypoint from the full map (pin, dotted line, edge marker when far away)
-	if map_screen != null and map_screen.has_waypoint():
-		var wp: Vector2 = map_screen.waypoint_world()
-		var rel: Vector2 = (wp - _cached_origin) * scale
+	# GPS route line along the streets, then the destination pin on top.
+	_draw_route_line(origin_offset, scale, rect_size * 0.5)
+	if _has_dest:
+		var rel: Vector2 = (_dest_world - _cached_origin) * scale
 		var max_r: float = rect_size * 0.5 - 15.0
 		var dist_px: float = rel.length()
 		var far_away: bool = dist_px > max_r
 		var shown_rel: Vector2 = rel.normalized() * max_r if far_away else rel
 		var pin: Vector2 = origin_offset + shown_rel
-		if not far_away:
-			var dots: float = dist_px
-			var step: float = 13.0
-			var walked: float = step
-			while walked < dots - 8.0:
-				draw_circle(origin_offset + rel.normalized() * walked, 1.8, Color(1.0, 0.92, 0.7, 0.85))
-				walked += step
-		draw_line(pin + Vector2(0.0, 1.0), pin + Vector2(-5.5, -9.0), Color(0.05, 0.04, 0.04, 0.85), 5.5, true)
-		var head_pos: Vector2 = pin + Vector2(0.0, -11.0)
-		draw_circle(head_pos, 8.5, Color(0.05, 0.04, 0.04, 0.85))
-		draw_circle(head_pos, 6.5, Color(0.95, 0.27, 0.20))
-		draw_circle(head_pos, 2.4, Color(1.0, 1.0, 1.0))
+		if _dest_is_waypoint:
+			draw_line(pin + Vector2(0.0, 1.0), pin + Vector2(-5.5, -9.0), Color(0.05, 0.04, 0.04, 0.85), 5.5, true)
+			var head_pos: Vector2 = pin + Vector2(0.0, -11.0)
+			draw_circle(head_pos, 8.5, Color(0.05, 0.04, 0.04, 0.85))
+			draw_circle(head_pos, 6.5, Color(0.95, 0.27, 0.20))
+			draw_circle(head_pos, 2.4, Color(1.0, 1.0, 1.0))
+		else:
+			_draw_objective_marker(pin, Color(0.99, 0.80, 0.24))
 
 	# home and shop markers
 	if home != null:
@@ -131,14 +155,19 @@ func _draw() -> void:
 			draw_circle(sp, 4.6, col)
 
 	# player arrow
-	var rot_y: float = -player.look_yaw if on_foot else car.global_rotation.y
-	var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
-	var head: Vector2 = origin_offset + fwd * 11.0
-	var left: Vector2 = origin_offset + fwd.rotated(-2.5) * 8.0
-	var right_pt: Vector2 = origin_offset + fwd.rotated(2.5) * 8.0
-	draw_colored_polygon(PackedVector2Array([head, left, right_pt]), Color(0.3, 0.58, 1.0))
-	draw_polyline(PackedVector2Array([head, left, right_pt, head]), Color(0.86, 0.93, 1.0), 1.2, true)
-	draw_circle(origin_offset, 2.2, Color(1.0, 1.0, 1.0, 0.95))
+	if player != null or car != null:
+		var rot_y: float = 0.0
+		if on_foot and player != null:
+			rot_y = -player.look_yaw
+		elif car != null:
+			rot_y = car.global_rotation.y
+		var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
+		var head: Vector2 = origin_offset + fwd * 11.0
+		var left: Vector2 = origin_offset + fwd.rotated(-2.5) * 8.0
+		var right_pt: Vector2 = origin_offset + fwd.rotated(2.5) * 8.0
+		draw_colored_polygon(PackedVector2Array([head, left, right_pt]), Color(0.3, 0.58, 1.0))
+		draw_polyline(PackedVector2Array([head, left, right_pt, head]), Color(0.86, 0.93, 1.0), 1.2, true)
+		draw_circle(origin_offset, 2.2, Color(1.0, 1.0, 1.0, 0.95))
 
 	# north marker
 	draw_string(font, Vector2(size.x * 0.5 - 8.0, 18.0), "N", HORIZONTAL_ALIGNMENT_CENTER, 16.0, 12, Color(1.0, 1.0, 1.0, 0.6))
@@ -147,6 +176,66 @@ func _draw() -> void:
 
 func _to_map(world: Vector2, origin: Vector2, offset: Vector2, scale: float) -> Vector2:
 	return offset + (world - origin) * scale
+
+
+## Cyan GPS line with a dark casing, clipped to the minimap circle.
+func _draw_route_line(origin_offset: Vector2, scale: float, radius_px: float) -> void:
+	if _route.size() < 2:
+		return
+	var clip_r: float = radius_px - 2.0
+	var pass_count: int = 2
+	for pass_i in range(pass_count):
+		var col: Color = Color(0.01, 0.07, 0.14, 0.88) if pass_i == 0 else Color(0.20, 0.74, 1.0, 0.97)
+		var width: float = 8.5 if pass_i == 0 else 5.2
+		var prev: Vector2 = origin_offset + (_route[0] - _cached_origin) * scale
+		for i in range(1, _route.size()):
+			var cur: Vector2 = origin_offset + (_route[i] - _cached_origin) * scale
+			var clipped: Array[Vector2] = _clip_segment_circle(prev, cur, origin_offset, clip_r)
+			if clipped.size() == 2:
+				draw_line(clipped[0], clipped[1], col, width, true)
+			prev = cur
+
+
+## Clip a screen-space segment to a circle. Returns [] or [start, end].
+func _clip_segment_circle(a: Vector2, b: Vector2, center: Vector2, radius: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var f: Vector2 = a - center
+	var d: Vector2 = b - a
+	var a_coef: float = d.length_squared()
+	if a_coef < 0.000001:
+		if f.length_squared() <= radius * radius:
+			out.append(a)
+			out.append(b)
+		return out
+	var b_coef: float = 2.0 * f.dot(d)
+	var c_coef: float = f.length_squared() - radius * radius
+	var disc: float = b_coef * b_coef - 4.0 * a_coef * c_coef
+	if disc < 0.0:
+		return out
+	var sq: float = sqrt(disc)
+	var t1: float = (-b_coef - sq) / (2.0 * a_coef)
+	var t2: float = (-b_coef + sq) / (2.0 * a_coef)
+	var lo: float = maxf(0.0, t1)
+	var hi: float = minf(1.0, t2)
+	if lo >= hi:
+		return out
+	out.append(a + d * lo)
+	out.append(a + d * hi)
+	return out
+
+
+## Gold diamond marker for the mission objective on the minimap.
+func _draw_objective_marker(pin: Vector2, color: Color) -> void:
+	var c: Vector2 = pin + Vector2(0.0, -2.0)
+	var outer: PackedVector2Array = PackedVector2Array([
+		c + Vector2(0.0, -12.0), c + Vector2(12.0, 0.0), c + Vector2(0.0, 12.0), c + Vector2(-12.0, 0.0),
+	])
+	var inner: PackedVector2Array = PackedVector2Array([
+		c + Vector2(0.0, -8.5), c + Vector2(8.5, 0.0), c + Vector2(0.0, 8.5), c + Vector2(-8.5, 0.0),
+	])
+	draw_colored_polygon(outer, Color(0.04, 0.035, 0.03, 0.9))
+	draw_colored_polygon(inner, color)
+	draw_circle(c, 2.6, Color(0.16, 0.10, 0.02, 0.92))
 
 
 func _clip_to_view(poly: PackedVector2Array, rect: Rect2) -> PackedVector2Array:

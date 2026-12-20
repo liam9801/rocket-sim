@@ -9,6 +9,7 @@ signal phone_toggle_requested
 signal enter_vehicle_requested
 signal water_reset_requested
 signal knocked_out
+signal shot_fired(from_pos: Vector3, dir: Vector3, max_dist: float, damage: float)
 
 const MAX_HEALTH: float = 100.0
 const REGEN_DELAY: float = 5.0
@@ -39,6 +40,9 @@ const CAM_COVER_HEIGHT: float = 1.02
 const INTERACT_RANGE: float = 2.4
 const EXIT_ANIM_TIME: float = 0.55
 const MELEE_RANGE: float = 2.3
+const MAX_FX: int = 56
+const RECOIL_RECOVERY: float = 9.0
+const BLOOM_RECOVERY: float = 4.2
 ## GTA-style wheel: 8 fixed slots, clockwise from the top.
 const WHEEL_SLOTS: Array = ["unarmed", "melee", "pistol", "smg", "shotgun", "rifle", "heavy", "thrown"]
 
@@ -51,6 +55,10 @@ var people: PedestrianManager
 var health: float = MAX_HEALTH
 var focus_active: bool = false
 var external_hint: String = ""
+var phone_open: bool = false
+## Brief lockout of weapon buttons after closing the phone, so the B press
+## that puts the phone away cannot also start a reload.
+var action_lock: float = 0.0
 
 var look_yaw: float = 0.0
 var look_pitch: float = -0.18
@@ -101,6 +109,7 @@ var _wheel_held_prev: bool = false
 var _wheel_stick_latched: bool = false
 var _water_time: float = 0.0
 var _walk_phase: float = 0.0
+var _step_timer: float = 0.0
 var _out_of_ammo_cooldown: float = 0.0
 
 var _touch_jump_queued: bool = false
@@ -116,9 +125,16 @@ var _fx: Array[Dictionary] = []
 var _tracer_material: StandardMaterial3D
 var _spark_material: StandardMaterial3D
 var _flash_material: StandardMaterial3D
+var _smoke_material: StandardMaterial3D
+var _casing_material: StandardMaterial3D
+var _smoke_mesh: SphereMesh
+var _spark_mesh: BoxMesh
+var _casing_mesh: BoxMesh
+var _flash_meshes: Dictionary = {}
+var _recoil_pitch: float = 0.0
+var _recoil_yaw: float = 0.0
+var _spread_bloom: float = 0.0
 var _gun_player: AudioStreamPlayer
-var _pistol_stream: AudioStreamWAV
-var _smg_stream: AudioStreamWAV
 
 
 func _ready() -> void:
@@ -153,6 +169,7 @@ func _ready() -> void:
 	_tracer_material = _fx_material(Color(1.0, 0.82, 0.42), 4.0)
 	_spark_material = _fx_material(Color(1.0, 0.62, 0.20), 4.5)
 	_flash_material = _fx_material(Color(1.0, 0.86, 0.55), 6.0)
+	_setup_shot_fx()
 
 	_gun_player = AudioStreamPlayer.new()
 	_gun_player.name = "GunAudio"
@@ -174,27 +191,78 @@ func _fx_material(color: Color, energy: float) -> StandardMaterial3D:
 	return mat
 
 
-func _make_gun_stream(automatic: bool) -> AudioStreamWAV:
-	var rate: int = 22050
-	var duration: float = 0.16 if automatic else 0.24
-	var count: int = int(float(rate) * duration)
-	var data: PackedByteArray = PackedByteArray()
-	data.resize(count * 2)
-	var decay: float = 30.0 if automatic else 19.0
-	var tone_hz: float = 185.0 if automatic else 125.0
-	for i in range(count):
-		var t: float = float(i) / float(rate)
-		var env: float = exp(-t * decay)
-		var noise: float = randf_range(-1.0, 1.0)
-		var tone: float = sin(TAU * tone_hz * t) * 0.6
-		var sample: int = int(clampf((noise * 0.7 + tone) * env, -1.0, 1.0) * 26000.0)
-		data.encode_s16(i * 2, sample)
-	var stream: AudioStreamWAV = AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = rate
-	stream.stereo = false
-	stream.data = data
-	return stream
+func _setup_shot_fx() -> void:
+	_smoke_mesh = SphereMesh.new()
+	_smoke_mesh.radius = 0.13
+	_smoke_mesh.height = 0.26
+	_smoke_mesh.radial_segments = 8
+	_smoke_mesh.rings = 4
+	_spark_mesh = BoxMesh.new()
+	_spark_mesh.size = Vector3(0.022, 0.022, 0.085)
+	_casing_mesh = BoxMesh.new()
+	_casing_mesh.size = Vector3(0.016, 0.016, 0.044)
+	_smoke_material = StandardMaterial3D.new()
+	_smoke_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_smoke_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smoke_material.albedo_color = Color(0.66, 0.67, 0.69, 0.42)
+	_smoke_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_casing_material = StandardMaterial3D.new()
+	_casing_material.albedo_color = Color(0.78, 0.55, 0.14)
+	_casing_material.metallic = 0.85
+	_casing_material.roughness = 0.28
+	_casing_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_flash_meshes = {
+		"pistol": _make_flash_mesh(0.85),
+		"smg": _make_flash_mesh(0.72),
+		"shotgun": _make_flash_mesh(1.65),
+		"rifle": _make_flash_mesh(1.05),
+	}
+
+
+## Brighter multi-spike muzzle flash, built once per weapon size.
+func _make_flash_mesh(flash_scale: float) -> ArrayMesh:
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var parts: Array = [
+		[Vector3(0.10, 0.10, 0.46), Vector3(0.0, 0.0, -0.18)],
+		[Vector3(0.27, 0.032, 0.15), Vector3(0.0, 0.0, -0.03)],
+		[Vector3(0.032, 0.27, 0.15), Vector3(0.0, 0.0, -0.03)],
+		[Vector3(0.065, 0.065, 0.25), Vector3(0.10, 0.08, -0.29)],
+		[Vector3(0.065, 0.065, 0.25), Vector3(-0.09, -0.07, -0.25)],
+	]
+	for part_v: Variant in parts:
+		var part: Array = part_v as Array
+		_append_flash_box(st, (part[1] as Vector3) * flash_scale, (part[0] as Vector3) * flash_scale)
+	var mesh: ArrayMesh = ArrayMesh.new()
+	st.commit(mesh)
+	return mesh
+
+
+func _append_flash_box(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
+	var h: Vector3 = size * 0.5
+	var corners: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z), center + Vector3(h.x, -h.y, -h.z),
+		center + Vector3(h.x, h.y, -h.z), center + Vector3(-h.x, h.y, -h.z),
+		center + Vector3(-h.x, -h.y, h.z), center + Vector3(h.x, -h.y, h.z),
+		center + Vector3(h.x, h.y, h.z), center + Vector3(-h.x, h.y, h.z),
+	]
+	var faces: Array = [
+		[0, 1, 2, 3, Vector3(0.0, 0.0, -1.0)],
+		[5, 4, 7, 6, Vector3(0.0, 0.0, 1.0)],
+		[4, 0, 3, 7, Vector3(-1.0, 0.0, 0.0)],
+		[1, 5, 6, 2, Vector3(1.0, 0.0, 0.0)],
+		[4, 5, 1, 0, Vector3(0.0, -1.0, 0.0)],
+		[3, 2, 6, 7, Vector3(0.0, 1.0, 0.0)],
+	]
+	for face_v: Variant in faces:
+		var face: Array = face_v as Array
+		var normal: Vector3 = face[4] as Vector3
+		var order: Array[int] = [int(face[0]), int(face[1]), int(face[2]), int(face[0]), int(face[2]), int(face[3])]
+		for idx: int in order:
+			st.set_normal(normal)
+			st.set_uv(Vector2.ZERO)
+			st.add_vertex(corners[idx])
+
 
 
 func _set_active(active: bool) -> void:
@@ -235,7 +303,12 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	_punch_was_held = false
 	_punch_timer = 0.0
 	_shot_pose_timer = 0.0
+	_recoil_pitch = 0.0
+	_recoil_yaw = 0.0
+	_spread_bloom = 0.0
 	_wheel_held_prev = false
+	phone_open = false
+	_step_timer = 0.0
 	_cam_ready = false
 	_l3_timer = -1.0
 	_r3_timer = -1.0
@@ -260,10 +333,14 @@ func leave_foot() -> void:
 	sprinting = false
 	in_cover = false
 	_fire_held = false
+	phone_open = false
 	_l3_timer = -1.0
 	_r3_timer = -1.0
 	_chord_down = false
 	focus_active = false
+	_recoil_pitch = 0.0
+	_recoil_yaw = 0.0
+	_spread_bloom = 0.0
 	reset_touch_inputs()
 
 
@@ -333,6 +410,9 @@ func revive() -> void:
 	_hurt_timer = 0.0
 	_regen_delay = 0.0
 	_water_time = 0.0
+	_recoil_pitch = 0.0
+	_recoil_yaw = 0.0
+	_spread_bloom = 0.0
 	_cam_ready = false
 	if mesh_rig != null:
 		mesh_rig.reset_death()
@@ -455,9 +535,12 @@ func _process(delta: float) -> void:
 			mesh_rig.animate_exit(exit_anim / EXIT_ANIM_TIME)
 			return
 		var speed_h: float = Vector2(velocity.x, velocity.z).length()
+		var reload_progress: float = 0.0
+		if reloading and w != null:
+			reload_progress = clampf(1.0 - reload_left / maxf(w.reload_time, 0.01), 0.0, 1.0)
 		mesh_rig.animate(
 			delta, speed_h, grounded, aiming or _shot_pose_timer > 0.0,
-			sprinting, in_cover, _punch_timer, reloading
+			sprinting, in_cover, _punch_timer, reloading, reload_progress
 		)
 
 
@@ -506,6 +589,8 @@ func _update_timers(delta: float) -> void:
 		else:
 			health = minf(MAX_HEALTH, health + REGEN_RATE * delta)
 	_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
+	_step_timer = maxf(0.0, _step_timer - delta)
+	action_lock = maxf(0.0, action_lock - delta)
 	_punch_cooldown = maxf(0.0, _punch_cooldown - delta)
 	_punch_timer = maxf(0.0, _punch_timer - delta)
 	_shot_pose_timer = maxf(0.0, _shot_pose_timer - delta)
@@ -514,6 +599,12 @@ func _update_timers(delta: float) -> void:
 		reload_left -= delta
 		if reload_left <= 0.0:
 			_finish_reload()
+	var recoil_blend: float = 1.0 - exp(-RECOIL_RECOVERY * delta)
+	_recoil_pitch = lerpf(_recoil_pitch, 0.0, recoil_blend)
+	_recoil_yaw = lerpf(_recoil_yaw, 0.0, recoil_blend)
+	_spread_bloom = lerpf(_spread_bloom, 0.0, 1.0 - exp(-BLOOM_RECOVERY * delta))
+	if _spread_bloom < 0.0002:
+		_spread_bloom = 0.0
 	_update_fx(delta)
 
 
@@ -532,6 +623,24 @@ func _update_fx(delta: float) -> void:
 		if base_scale != Vector3.ZERO:
 			var grow: float = 1.0 + (1.0 - ttl / float(entry["life"])) * 1.7
 			node.scale = base_scale * grow
+		var vel: Vector3 = entry["vel"] as Vector3
+		var gravity: float = float(entry["gravity"])
+		if vel != Vector3.ZERO or gravity != 0.0:
+			vel.y -= gravity * delta
+			var next_pos: Vector3 = node.global_position + vel * delta
+			if bool(entry["floor"]):
+				var floor_y: float = WorldData.driving_surface_height(Vector2(next_pos.x, next_pos.z)) + 0.02
+				if next_pos.y <= floor_y:
+					next_pos.y = floor_y
+					vel = Vector3.ZERO
+					gravity = 0.0
+					entry["spin"] = Vector3.ZERO
+					entry["gravity"] = 0.0
+			node.global_position = next_pos
+			entry["vel"] = vel
+		var spin: Vector3 = entry["spin"] as Vector3
+		if spin != Vector3.ZERO:
+			node.rotation += spin * delta
 		_fx[i] = entry
 
 
@@ -656,6 +765,12 @@ func _update_movement(delta: float) -> void:
 		velocity.y = 0.0
 		grounded = true
 	global_position = pos
+
+	# soft footsteps while walking or sprinting
+	var planar_speed: float = Vector2(velocity.x, velocity.z).length()
+	if grounded and planar_speed > 0.6 and _step_timer <= 0.0:
+		_step_timer = 0.25 if sprinting and planar_speed > 4.0 else 0.36
+		Sfx.play(self, "step", -15.0, randf_range(0.9, 1.1))
 
 	# water and overboard safety
 	var flat: Vector2 = Vector2(pos.x, pos.z)
@@ -891,6 +1006,16 @@ func _update_foot_weapons() -> void:
 	if wheel_open:
 		aiming = false
 		return
+	if phone_open:
+		# The phone is in his hand: B puts it away instead of reloading.
+		aiming = false
+		_fire_held = Input.is_action_pressed("shoot_foot") or touch_fire
+		return
+	if action_lock > 0.0:
+		# Just put the phone away with B: ignore the same press as a reload.
+		aiming = false
+		_fire_held = Input.is_action_pressed("shoot_foot") or touch_fire
+		return
 
 	# quick switch with D-pad left / right (cycles unarmed and carried guns)
 	if Input.is_action_just_pressed("weapon_next"):
@@ -992,6 +1117,7 @@ func _start_reload() -> void:
 		return
 	reloading = true
 	reload_left = w.reload_time
+	Sfx.play(self, "reload", -11.0, 1.0)
 
 
 func _finish_reload() -> void:
@@ -1003,6 +1129,7 @@ func _finish_reload() -> void:
 	var need: int = mini(w.mag_size - w.mag, w.reserve)
 	w.mag += need
 	w.reserve -= need
+	Sfx.play(self, "reload", -13.0, 1.18)
 
 
 func _do_melee() -> void:
@@ -1032,14 +1159,16 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 	_shot_pose_timer = 0.45
 	var muzzle: Vector3 = Vector3.ZERO
 	var aim_point: Vector3 = Vector3.ZERO
-	var spread: float = w.spread_hip
+	var spread: float = w.spread_hip + _spread_bloom
+	var eject_right: Vector3 = Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
 	var exclude: Array[RID] = [get_rid()]
 	if drive_by and car != null:
 		var ct: Transform3D = car.global_transform
 		muzzle = ct * Vector3(1.16, 1.0, -0.35)
+		eject_right = ct.basis.x.normalized()
 		var fwd: Vector3 = -ct.basis.z
 		aim_point = muzzle + (fwd + ct.basis.y * 0.03).normalized() * 95.0
-		spread = 0.055
+		spread = 0.055 + _spread_bloom * 0.5
 		exclude.append(car.get_rid())
 	else:
 		var cam_origin: Vector3 = camera.global_position
@@ -1049,12 +1178,13 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 		var cam_hit: Dictionary = _raycast(cam_origin, cam_origin + cam_dir * 140.0, exclude)
 		if not cam_hit.is_empty():
 			aim_point = cam_hit["position"] as Vector3
-		spread = w.spread_aim if aiming else w.spread_hip
+		spread = (w.spread_aim if aiming else w.spread_hip) + _spread_bloom
 	var base_dir: Vector3 = (aim_point - muzzle).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = -camera.global_transform.basis.z
 	if w.id == "shotgun":
-		spread = minf(spread, 0.075) if aiming else 0.10
+		spread = minf(spread, 0.075 + _spread_bloom) if aiming else 0.10 + _spread_bloom
+	spread = minf(spread, 0.16)
 	var any_ped_hit: bool = false
 	var pellets: int = maxi(1, w.pellets)
 	for pellet in range(pellets):
@@ -1077,9 +1207,13 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 			end_point = hit["position"] as Vector3
 			if pellet == 0 or pellets <= 2:
 				_spawn_impact(end_point, hit["normal"] as Vector3)
+		# Robbery cashiers and the police radio listen to this.
+		shot_fired.emit(muzzle, dir, muzzle.distance_to(end_point), w.damage)
 		if pellet == 0:
 			_spawn_tracer(muzzle, end_point)
-	_spawn_flash(muzzle)
+	_spawn_flash(muzzle, base_dir, w.id)
+	_spawn_muzzle_smoke(muzzle, base_dir, w.id)
+	_spawn_casing(muzzle, base_dir, eject_right, w.id)
 	var sfx_kind: String = "pistol"
 	if w.id == "smg":
 		sfx_kind = "smg"
@@ -1090,6 +1224,39 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 	_play_gunshot(sfx_kind, randf_range(0.94, 1.06), -7.0 if w.id == "shotgun" else -9.0)
 	if people != null:
 		people.alert_gunfire(muzzle, 40.0 if w.id == "shotgun" else 27.0, not any_ped_hit)
+	var kick_scale: float = 1.0
+	var kick_pitch: float = 0.024
+	var kick_yaw: float = 0.007
+	var bloom_add: float = 0.007
+	match w.id:
+		"smg":
+			kick_scale = 0.65
+			kick_pitch = 0.011
+			kick_yaw = 0.005
+			bloom_add = 0.0045
+		"shotgun":
+			kick_scale = 1.65
+			kick_pitch = 0.052
+			kick_yaw = 0.013
+			bloom_add = 0.012
+		"rifle":
+			kick_scale = 1.0
+			kick_pitch = 0.017
+			kick_yaw = 0.006
+			bloom_add = 0.0045
+	if drive_by:
+		kick_pitch *= 0.55
+		kick_yaw *= 0.70
+		bloom_add *= 0.6
+	elif aiming:
+		kick_pitch *= 0.72
+		kick_yaw *= 0.80
+		bloom_add *= 0.8
+	_recoil_pitch = clampf(_recoil_pitch + kick_pitch, -0.03, 0.16)
+	_recoil_yaw = clampf(_recoil_yaw + randf_range(-kick_yaw, kick_yaw), -0.05, 0.05)
+	_spread_bloom = minf(_spread_bloom + bloom_add, 0.055)
+	if not drive_by and mesh_rig != null:
+		mesh_rig.on_fire(w.id, kick_scale)
 
 
 func _raycast(from: Vector3, to: Vector3, exclude: Array[RID]) -> Dictionary:
@@ -1117,12 +1284,22 @@ func _play_gunshot(kind: String, pitch: float, volume: float) -> void:
 	_gun_player.play()
 
 
-func _add_fx(node: Node3D, ttl: float, grow: Vector3 = Vector3.ZERO) -> void:
+func _add_fx(
+	node: Node3D, ttl: float, grow: Vector3 = Vector3.ZERO,
+	vel: Vector3 = Vector3.ZERO, gravity: float = 0.0,
+	spin: Vector3 = Vector3.ZERO, floor_hit: bool = false
+) -> void:
+	if _fx.size() >= MAX_FX:
+		node.queue_free()
+		return
 	var parent: Node = get_parent()
 	if parent == null:
 		parent = self
 	parent.add_child(node)
-	_fx.append({"node": node, "ttl": ttl, "life": ttl, "scale": grow})
+	_fx.append({
+		"node": node, "ttl": ttl, "life": ttl, "scale": grow,
+		"vel": vel, "gravity": gravity, "spin": spin, "floor": floor_hit,
+	})
 
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -1143,37 +1320,89 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 
 
 func _spawn_impact(pos: Vector3, normal: Vector3) -> void:
-	var mesh: SphereMesh = SphereMesh.new()
-	mesh.radius = 0.055
-	mesh.height = 0.11
-	mesh.radial_segments = 8
-	mesh.rings = 4
-	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.material_override = _spark_material
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_add_fx(instance, 0.20, Vector3.ONE)
-	instance.global_position = pos + normal * 0.04
+	if _fx.size() >= MAX_FX - 2:
+		return
+	_spawn_puff(pos + normal * 0.05, normal * 0.5 + Vector3.UP * 0.15, 0.20, 0.38)
+	for _i in range(2):
+		if _fx.size() >= MAX_FX:
+			break
+		var instance: MeshInstance3D = MeshInstance3D.new()
+		instance.mesh = _spark_mesh
+		instance.material_override = _spark_material
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		instance.scale = Vector3.ONE * randf_range(0.7, 1.2)
+		var tangent: Vector3 = Vector3(randf_range(-1.0, 1.0), randf_range(0.1, 1.0), randf_range(-1.0, 1.0)).normalized()
+		var vel: Vector3 = (normal * 0.8 + tangent).normalized() * randf_range(1.8, 3.8)
+		var spin: Vector3 = Vector3(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
+		_add_fx(instance, randf_range(0.12, 0.22), Vector3.ZERO, vel, 7.5, spin, false)
+		instance.global_position = pos + normal * 0.05
+		var up: Vector3 = Vector3.UP if absf(vel.y) < 0.95 else Vector3.RIGHT
+		instance.look_at(instance.global_position + vel.normalized(), up)
 
 
-func _spawn_flash(pos: Vector3) -> void:
-	var mesh: SphereMesh = SphereMesh.new()
-	mesh.radius = 0.085
-	mesh.height = 0.17
-	mesh.radial_segments = 8
-	mesh.rings = 4
+func _spawn_flash(pos: Vector3, dir: Vector3, weapon_id: String) -> void:
+	var key: String = weapon_id if _flash_meshes.has(weapon_id) else "pistol"
+	if _fx.size() >= MAX_FX - 1:
+		return
 	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.mesh = mesh
+	instance.mesh = _flash_meshes[key] as ArrayMesh
 	instance.material_override = _flash_material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_add_fx(instance, 0.05)
-	instance.global_position = pos
+	instance.scale = Vector3.ONE * randf_range(0.85, 1.15)
+	_add_fx(instance, 0.055)
+	instance.global_position = pos + dir * 0.03
+	var up: Vector3 = Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT
+	instance.look_at(instance.global_position + dir, up)
+	instance.rotate_object_local(Vector3(0.0, 0.0, 1.0), randf() * TAU)
 	var light: OmniLight3D = OmniLight3D.new()
 	light.light_color = Color(1.0, 0.78, 0.42)
-	light.light_energy = 4.0
-	light.omni_range = 7.0
+	light.light_energy = 6.0 if weapon_id == "shotgun" else 4.2
+	light.omni_range = 9.0 if weapon_id == "shotgun" else 7.0
 	_add_fx(light, 0.06)
-	light.global_position = pos
+	light.global_position = pos + dir * 0.08
+
+
+func _spawn_puff(pos: Vector3, vel: Vector3, life: float, size_mul: float) -> void:
+	if _fx.size() >= MAX_FX or _smoke_mesh == null:
+		return
+	var instance: MeshInstance3D = MeshInstance3D.new()
+	instance.mesh = _smoke_mesh
+	instance.material_override = _smoke_material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.scale = Vector3.ONE * size_mul
+	_add_fx(instance, life, Vector3.ONE * size_mul, vel, -0.6, Vector3.ZERO, false)
+	instance.global_position = pos
+
+
+func _spawn_muzzle_smoke(pos: Vector3, dir: Vector3, weapon_id: String) -> void:
+	var size_mul: float = 1.0
+	if weapon_id == "shotgun":
+		size_mul = 1.8
+	elif weapon_id == "smg":
+		size_mul = 0.72
+	var life: float = 0.24 if weapon_id == "smg" else 0.34
+	var vel: Vector3 = dir * randf_range(1.4, 2.3) + Vector3.UP * 0.55
+	_spawn_puff(pos + dir * 0.12, vel, life, size_mul)
+
+
+func _spawn_casing(muzzle: Vector3, dir: Vector3, right: Vector3, weapon_id: String) -> void:
+	if _fx.size() >= MAX_FX or _casing_mesh == null:
+		return
+	var instance: MeshInstance3D = MeshInstance3D.new()
+	instance.mesh = _casing_mesh
+	instance.material_override = _casing_material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var scale_mul: float = 1.0
+	if weapon_id == "shotgun":
+		scale_mul = 1.35
+	elif weapon_id == "smg":
+		scale_mul = 0.85
+	instance.scale = Vector3.ONE * scale_mul
+	var vel: Vector3 = right * randf_range(2.0, 3.0) + Vector3.UP * randf_range(1.5, 2.2) - dir * 0.35
+	var spin: Vector3 = Vector3(randf_range(-14.0, 14.0), randf_range(-10.0, 10.0), randf_range(-12.0, 12.0))
+	_add_fx(instance, randf_range(0.55, 0.75), Vector3.ZERO, vel, 9.0, spin, true)
+	instance.global_position = muzzle - dir * 0.28 + right * 0.20 + Vector3.UP * 0.06
+	instance.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
 
 
 # ---------------------------------------------------------------------------
@@ -1183,10 +1412,12 @@ func _spawn_flash(pos: Vector3) -> void:
 func _update_camera(delta: float) -> void:
 	if camera == null:
 		return
-	var cp: float = cos(look_pitch)
-	var sp: float = sin(look_pitch)
-	var dir: Vector3 = Vector3(-sin(look_yaw) * cp, sp, -cos(look_yaw) * cp)
-	var right: Vector3 = Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
+	var cam_pitch: float = clampf(look_pitch + _recoil_pitch, PITCH_MIN - 0.12, PITCH_MAX + 0.12)
+	var cam_yaw: float = look_yaw + _recoil_yaw
+	var cp: float = cos(cam_pitch)
+	var sp: float = sin(cam_pitch)
+	var dir: Vector3 = Vector3(-sin(cam_yaw) * cp, sp, -cos(cam_yaw) * cp)
+	var right: Vector3 = Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw))
 	var dying_k: float = clampf(dying_time / 0.9, 0.0, 1.0) if dying else 0.0
 	var pivot_y: float = CAM_COVER_HEIGHT if in_cover else CAM_HEIGHT
 	pivot_y = lerpf(pivot_y, 0.45, dying_k)

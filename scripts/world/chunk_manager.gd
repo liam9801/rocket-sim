@@ -2,11 +2,23 @@ class_name ChunkManager
 extends Node3D
 ## Streams the city in and out around the player. Geometry is built per 256 m
 ## chunk from the baked OSM data; nearby chunks also get building colliders.
+## Only chunks close to the player cast sun shadows, so the shadow pass stays
+## small on mobile GPUs.
 
-const BUILD_RADIUS: float = 1280.0
-const UNLOAD_RADIUS: float = 1700.0
-const COLLIDER_RADIUS: float = 540.0
+const BUILD_RADIUS: float = 800.0
+const UNLOAD_RADIUS: float = 1100.0
+const COLLIDER_RADIUS: float = 320.0
+const LOW_BUILD_RADIUS: float = 520.0
+const LOW_UNLOAD_RADIUS: float = 760.0
+const LOW_COLLIDER_RADIUS: float = 200.0
+const SHADOW_RADIUS: float = 230.0
 const MAX_BUILDS_PER_FRAME: int = 1
+## Low trim steps from the 30 FPS governor: [0] is the Low default, [3] is the
+## lightest city (short view, few colliders, one chunk built every other frame).
+const TRIM_BUILD: Array[float] = [520.0, 430.0, 350.0, 280.0]
+const TRIM_UNLOAD: Array[float] = [760.0, 640.0, 520.0, 420.0]
+const TRIM_COLLIDER: Array[float] = [200.0, 160.0, 120.0, 100.0]
+const TRIM_COUNT: int = 4
 
 var target: Node3D
 
@@ -15,23 +27,53 @@ var built_triangles: int = 0
 var build_radius: float = BUILD_RADIUS
 var unload_radius: float = UNLOAD_RADIUS
 var collider_radius: float = COLLIDER_RADIUS
+var shadow_radius: float = SHADOW_RADIUS
 var max_builds_per_frame: int = MAX_BUILDS_PER_FRAME
+var trim_level: int = 0
+var build_interval: int = 1
 
 var _chunks: Dictionary = {}
 var _queue: Array[Vector2i] = []
 var _center: Vector2i = Vector2i(999999, 999999)
+var _low: bool = false
+var _frame: int = 0
 
 
 func _ready() -> void:
 	process_priority = 10
 
 
-## Low quality shortens how far the city streams in and keeps fewer colliders.
+## Low quality shortens how far the city streams in, keeps fewer colliders and
+## turns off per-chunk sun shadows.
 func set_quality_low(low: bool) -> void:
-	build_radius = 880.0 if low else BUILD_RADIUS
-	unload_radius = 1260.0 if low else UNLOAD_RADIUS
-	collider_radius = 380.0 if low else COLLIDER_RADIUS
-	max_builds_per_frame = 1
+	_low = low
+	_apply_radii()
+
+
+## Extra Low trim set by the 30 FPS governor (0 = Low default, 3 = lightest).
+func set_trim(level: int) -> void:
+	var clamped: int = clampi(level, 0, TRIM_COUNT - 1)
+	if clamped == trim_level:
+		return
+	trim_level = clamped
+	_apply_radii()
+
+
+func _apply_radii() -> void:
+	if _low:
+		build_radius = TRIM_BUILD[trim_level]
+		unload_radius = TRIM_UNLOAD[trim_level]
+		collider_radius = TRIM_COLLIDER[trim_level]
+		shadow_radius = 0.0
+		# Spread chunk builds over two frames so streams do not hitch the iPad.
+		build_interval = 2
+	else:
+		build_radius = BUILD_RADIUS
+		unload_radius = UNLOAD_RADIUS
+		collider_radius = COLLIDER_RADIUS
+		shadow_radius = SHADOW_RADIUS
+		build_interval = 1
+	max_builds_per_frame = MAX_BUILDS_PER_FRAME
 	_center = Vector2i(999999, 999999)
 
 
@@ -43,8 +85,11 @@ func _process(_delta: float) -> void:
 	if center != _center:
 		_center = center
 		_refresh(p)
-	_build_step()
+	_frame += 1
+	if _frame % maxi(build_interval, 1) == 0:
+		_build_step()
 	_update_colliders(p)
+	_update_shadows(p)
 
 
 func _refresh(p: Vector2) -> void:
@@ -90,10 +135,11 @@ func _build_chunk(key: Vector2i) -> void:
 	var node: Node3D = Node3D.new()
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var mesh: ArrayMesh = result["mesh"] as ArrayMesh
+	var instance: MeshInstance3D = null
 	if mesh != null and mesh.get_surface_count() > 0:
-		var instance: MeshInstance3D = MeshInstance3D.new()
+		instance = MeshInstance3D.new()
 		instance.mesh = mesh
-		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(instance)
 		for surface in range(mesh.get_surface_count()):
 			var arrays: Array = mesh.surface_get_arrays(surface)
@@ -102,6 +148,7 @@ func _build_chunk(key: Vector2i) -> void:
 	add_child(node)
 	_chunks[key] = {
 		"node": node,
+		"instance": instance,
 		"colliders": result["colliders"],
 		"body": null,
 	}
@@ -118,6 +165,21 @@ func _update_colliders(p: Vector2) -> void:
 		elif distance > collider_radius + 140.0 and body != null:
 			(body as StaticBody3D).queue_free()
 			entry["body"] = null
+
+
+## Near chunks cast sun shadows; far chunks skip the shadow pass.
+func _update_shadows(p: Vector2) -> void:
+	for key_v: Variant in _chunks.keys():
+		var key: Vector2i = key_v
+		var entry: Dictionary = _chunks[key]
+		var instance: MeshInstance3D = entry["instance"] as MeshInstance3D
+		if instance == null:
+			continue
+		var distance: float = WorldData.chunk_rect(key).get_center().distance_to(p)
+		var want: bool = shadow_radius > 0.0 and distance <= shadow_radius
+		var mode: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if want else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if instance.cast_shadow != mode:
+			instance.cast_shadow = mode
 
 
 func _make_body(entry: Dictionary) -> StaticBody3D:

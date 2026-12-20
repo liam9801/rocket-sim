@@ -22,19 +22,69 @@ var car: Car
 var player: Player
 var _drive_root: Control
 var _walk_root: Control
+var _mini_button: Button
 var _gfx_buttons: Array[Button] = []
+var _enabled: bool = false
+var _in_vehicle: bool = true
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var touch_available: bool = DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
-	visible = touch_available
 	_drive_root = _make_root("DriveControls")
 	_walk_root = _make_root("WalkControls")
 	_build_drive()
 	_build_walk()
 	_walk_root.visible = false
+	# With touch controls switched off, a single small MENU button stays on
+	# touch screens so the pause menu (and this setting) always stays reachable.
+	_mini_button = Button.new()
+	_mini_button.name = "MiniMenu"
+	_mini_button.text = "MENU"
+	_style_button(_mini_button, 13)
+	# Bottom right corner: the top right belongs to the minimap and stars.
+	_mini_button.anchor_left = 1.0
+	_mini_button.anchor_right = 1.0
+	_mini_button.anchor_top = 1.0
+	_mini_button.anchor_bottom = 1.0
+	_mini_button.offset_left = -108.0
+	_mini_button.offset_top = -70.0
+	_mini_button.offset_right = -18.0
+	_mini_button.offset_bottom = -30.0
+	_mini_button.pressed.connect(func() -> void: pause_requested.emit())
+	add_child(_mini_button)
+	set_enabled(false)
+
+
+func _is_touch_device() -> bool:
+	return DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
+
+
+## Turns the full on-screen controls on or off (saved setting). Off shows only
+## the tiny MENU button on touch screens and nothing at all on desktop.
+func set_enabled(on: bool) -> void:
+	_enabled = on
+	var touch_device: bool = _is_touch_device()
+	visible = touch_device
+	if _drive_root == null or _walk_root == null:
+		return
+	if not touch_device:
+		_drive_root.visible = false
+		_walk_root.visible = false
+		if _mini_button != null:
+			_mini_button.visible = false
+		return
+	mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
+	_drive_root.visible = on and _in_vehicle
+	_walk_root.visible = on and not _in_vehicle
+	if _mini_button != null:
+		_mini_button.visible = not on
+	if not on:
+		reset_inputs()
+
+
+func is_enabled() -> bool:
+	return _enabled
 
 
 func _make_root(root_name: String) -> Control:
@@ -260,15 +310,22 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func set_mode(in_vehicle: bool) -> void:
+	_in_vehicle = in_vehicle
 	reset_inputs()
 	if _drive_root != null:
-		_drive_root.visible = in_vehicle
+		_drive_root.visible = _enabled and in_vehicle
 	if _walk_root != null:
-		_walk_root.visible = not in_vehicle
+		_walk_root.visible = _enabled and not in_vehicle
 
 
 func shows_walk_layout() -> bool:
 	return _walk_root != null and _walk_root.visible
+
+
+## True when the on-screen driving buttons are on screen (touch device and
+## touch controls switched on).
+func shows_drive_layout() -> bool:
+	return _drive_root != null and _drive_root.visible
 
 
 func reset_inputs() -> void:

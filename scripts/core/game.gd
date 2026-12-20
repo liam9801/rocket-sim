@@ -29,15 +29,45 @@ var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var _post_rect: ColorRect
 var _quality_low: bool = false
+var _base_render_scale: float = 1.0
+var _render_scale: float = 1.0
+var _perf_clock: int = 0
+var _perf_frames: int = 0
+var _perf_trim: int = 0
+var _perf_grace_until: int = 0
+var _low_fps_time: float = 0.0
+var _high_fps_time: float = 0.0
 var surface: WorldSurface
 var weather_effects: WeatherEffects
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
 var death_overlay: DeathOverlay
+var mission: MissionManager
+var _touch_on: bool = false
 
 ## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
 const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
+
+## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 55 %
+## 3D resolution (retina iPads have millions of pixels), High at 80 % on touch
+## and 100 % on desktop. When a frame-rate window comes in under 30 FPS the
+## governor lowers the 3D resolution, then shortens the view and cuts traffic,
+## people and rain. It only raises settings again with plenty of headroom.
+const LOW_RENDER_SCALE: float = 0.55
+const MOBILE_HIGH_RENDER_SCALE: float = 0.80
+const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
+const MIN_RENDER_SCALE: float = 0.35
+const LOW_FOG_DENSITY: float = 0.00135
+const HIGH_FOG_DENSITY: float = 0.00095
+const PERF_TARGET_FPS: float = 30.0
+const PERF_WINDOW: float = 0.5
+const PERF_LOW_FPS: float = 29.0
+const PERF_RELAX_FPS: float = 42.0
+const PERF_TRIM_LEVELS: int = 3
+## Low trim steps: [0] is the Low default; [3] is the lightest city.
+const TRIM_CARS: Array[int] = [6, 4, 3, 2]
+const TRIM_PEDS: Array[int] = [16, 11, 8, 6]
 
 var in_vehicle: bool = true
 var _paused: bool = false
@@ -78,6 +108,17 @@ var _selftest_foot_entered: bool = false
 var _selftest_focus_on: bool = false
 var _selftest_focus_off: bool = false
 var _selftest_final_foot_ok: bool = false
+var _selftest_spawn_home_ok: bool = false
+var _selftest_extra_ok: bool = false
+var _selftest_home_enter_ok: bool = false
+var _selftest_home_inside_ok: bool = false
+var _selftest_home_leave_ok: bool = false
+var _selftest_phone_ok: bool = false
+var _selftest_touch_ok: bool = false
+var _selftest_mission_setup_ok: bool = false
+var _selftest_mission_flow_ok: bool = false
+var _selftest_traffic_ok: bool = false
+var _selftest_mission_cash_before: int = 0
 
 
 
@@ -86,6 +127,10 @@ func _ready() -> void:
 	randomize()
 	_soak = _has_arg("--soak")
 	_selftest = _has_arg("--selftest") or _soak
+	if _selftest:
+		# Fixed seed: traffic and pedestrians land in the same places on every
+		# test run, so a pass or fail is about the game and not about RNG luck.
+		seed(20261220)
 
 	_build_environment()
 	_build_surface()
@@ -97,10 +142,16 @@ func _ready() -> void:
 	_build_weather()
 	if not _selftest:
 		_quality_low = _load_quality()
+	_touch_on = false if _selftest else _load_touch_setting()
 	_apply_quality(_quality_low)
+	_apply_touch_setting()
+	# Liam starts at his house, in his car outside 139 Cruikshank St.
 	var spawn_t: Transform3D = WorldData.spawn_transform()
+	if home != null:
+		spawn_t = home.drive_spawn_transform()
 	player.setup_pickups(spawn_t)
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
+	_sync_mission_ui()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	if not Input.get_connected_joypads().is_empty():
 		hud.show_toast("Controller connected")
@@ -129,10 +180,9 @@ func _build_environment() -> void:
 	sun.light_energy = 1.4
 	sun.light_color = Color(1.0, 0.96, 0.9)
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 420.0
-	sun.directional_shadow_split_1 = 0.12
-	sun.directional_shadow_blend_splits = true
+	# One shadow split over a short range keeps the shadow pass cheap on iPad.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 230.0
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.4
 	sun.light_angular_distance = 0.6
@@ -239,25 +289,54 @@ func _build_world_life() -> void:
 	boats.name = "Boats"
 	add_child(boats)
 
-	robberies = RobberyManager.new()
-	robberies.name = "Robberies"
-	add_child(robberies)
-	robberies.setup(WorldData.spawn_transform().origin)
-	robberies.robbed.connect(_on_robbed)
-
-	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) and
-	# the supermarkets / gun shops.
+	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
+	# first so no shop can be placed on it.
 	home = HomeManager.new()
 	home.name = "Home"
 	add_child(home)
 
+	# Everything for the start of the game is picked around home (139
+	# Cruikshank St) and Bay Street, not out at Beach Street 1.2 km away.
+	var home_origin: Vector3 = Vector3(home.house_center().x, 0.0, home.house_center().y)
+	robberies = RobberyManager.new()
+	robberies.name = "Robberies"
+	add_child(robberies)
+	robberies.setup(home_origin)
+	robberies.robbed.connect(_on_robbed)
+	robberies.notice.connect(_on_player_notice)
+	robberies.player = player
+
+	# The supermarkets and gun shops sit in real buildings too, and are enterable.
 	shops = ShopManager.new()
 	shops.name = "Shops"
 	add_child(shops)
 	var avoid: Array[Vector2] = [home.house_center(), Vector2(home.door_pos().x, home.door_pos().z)]
 	for rspot: Dictionary in robberies.spots():
 		avoid.append(rspot["pos"] as Vector2)
-	shops.setup(WorldData.spawn_transform().origin, avoid)
+		avoid.append(rspot["center"] as Vector2)
+	shops.setup(home_origin, avoid)
+
+	# First mission: Finn and Oscar at Guzman y Gomez (GYG) on Bay Street.
+	var used: Array[Vector2] = avoid.duplicate()
+	for sspot: Dictionary in shops.spots():
+		used.append(sspot["pos"] as Vector2)
+		used.append(sspot["center"] as Vector2)
+	mission = MissionManager.new()
+	mission.name = "Mission"
+	add_child(mission)
+	mission.player = player
+	mission.people = people
+	mission.robberies = robberies
+	mission.setup(used)
+	mission.objective_changed.connect(_on_mission_objective_changed)
+	mission.dialogue_requested.connect(_on_mission_dialogue)
+	mission.dialogue_ended.connect(_on_mission_dialogue_ended)
+	mission.reward.connect(_on_mission_reward)
+	mission.notice.connect(_on_player_notice)
+	player.shot_fired.connect(_on_player_shot_fired)
+
+	# Spawn the car outside Liam's house instead of Beach Street.
+	car.set_spawn(home.drive_spawn_transform())
 
 
 func _build_traffic() -> void:
@@ -295,6 +374,8 @@ func _build_ui() -> void:
 	touch_controls.pause_requested.connect(_open_pause)
 	touch_controls.interact_requested.connect(_interact_pressed)
 	touch_controls.quality_requested.connect(_toggle_quality)
+	# The HUD lifts the speedometer above the on-screen steering pad.
+	hud.touch_controls = touch_controls
 
 	var weapon_layer: CanvasLayer = CanvasLayer.new()
 	weapon_layer.name = "WeaponLayer"
@@ -323,6 +404,7 @@ func _build_ui() -> void:
 	pause_menu.time_requested.connect(_pause_time)
 	pause_menu.weather_requested.connect(_pause_weather)
 	pause_menu.quality_requested.connect(_pause_quality)
+	pause_menu.touch_controls_requested.connect(_toggle_touch_controls)
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -343,6 +425,10 @@ func _build_ui() -> void:
 	map_screen.shops = shops
 	hud.map_screen = map_screen
 	hud.set_world_markers(home, shops)
+	if police != null and police.radio != null:
+		police.radio.radio_line.connect(_on_radio_line)
+	if phone_ui != null:
+		phone_ui.mission = mission
 
 	# Shop / supermarket interface (layer 8, works while the game is paused)
 	shop_ui = ShopUI.new()
@@ -400,6 +486,7 @@ func _process(delta: float) -> void:
 		post_material.set_shader_parameter("speed", speed_value)
 	_crash_sfx_cd = maxf(0.0, _crash_sfx_cd - delta)
 	_update_talk_state()
+	_update_mission(delta)
 	_update_wanted(delta)
 	if _dying_active:
 		_dying_timer -= delta
@@ -408,6 +495,7 @@ func _process(delta: float) -> void:
 	if hud != null:
 		hud.wanted_stars = wanted_stars
 	_update_external_hints()
+	_update_performance(delta)
 	if _selftest:
 		if car != null and car.abs_active:
 			_selftest_abs_seen = true
@@ -423,11 +511,24 @@ func _physics_process(_delta: float) -> void:
 	_update_focus_state()
 
 
+## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
+## closes at once, before any other handler sees the button.
+func _input(event: InputEvent) -> void:
+	if phone_ui != null and phone_ui.visible and not _paused and not _map_open and not _shop_open and not _dying_active:
+		if event.is_action_pressed("map_close") or event.is_action_pressed("ui_cancel"):
+			_close_phone()
+			get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _paused or _map_open or _shop_open or _dying_active:
 		return
 	if event.is_action_pressed("map_close") and _talk_ped >= 0:
 		_end_talk()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("map_close") and mission != null and mission.talking:
+		mission.end_talk()
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("pause_game"):
@@ -462,6 +563,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _interact_pressed() -> void:
 	if _paused or _map_open or _shop_open or _dying_active or player == null:
 		return
+	# Y while the phone is out just puts it away.
+	if phone_ui != null and phone_ui.visible:
+		_close_phone()
+		return
 	if in_vehicle:
 		if player.wheel_open:
 			return
@@ -469,23 +574,38 @@ func _interact_pressed() -> void:
 		return
 	if player.wheel_open or player.dying:
 		return
+	# mission conversation: Y advances the line
+	if mission != null and mission.talking:
+		mission.advance_talk()
+		return
 	# active conversation: Y advances the line
 	if _talk_ped >= 0:
 		_advance_talk()
 		return
-	# shops (supermarkets / gun shops)
+	# first mission: Finn and Oscar at GYG
+	if mission != null and mission.try_interact(player.global_position, true):
+		return
+	# shops (supermarkets / gun shops): enter at the door, buy at the counter
 	if shops != null:
-		var shop_idx: int = shops.try_interact(player.global_position)
-		if shop_idx >= 0:
-			_open_shop(shop_idx)
+		var shop_res: int = shops.try_interact(player.global_position)
+		if shop_res == 1:
+			_on_shop_changed()
+			return
+		if shop_res == 2:
+			_open_shop(shops.at_shop_index())
 			return
 	# Liam's house at 139 Cruikshank St
 	if home != null and home.try_interact(player.global_position):
 		_on_home_changed()
 		return
-	# robbery shops
-	if robberies != null and robberies.try_interact(player.global_position):
-		return
+	# robbery shops: enter at the door, rob at the counter
+	if robberies != null:
+		var rob_res: int = robberies.try_interact(player.global_position)
+		if rob_res == 1:
+			_on_robbery_changed()
+			return
+		if rob_res == 2:
+			return
 	# hold LT near a pedestrian, then Y to talk
 	if people != null and (Input.is_action_pressed("aim") or player.touch_aim or player.aiming):
 		var cand: int = people.talk_candidate(player.global_position, player.look_yaw, true)
@@ -523,7 +643,7 @@ func _try_exit_vehicle() -> void:
 	player.set_foot_camera_current(true)
 	_update_mode_targets()
 	touch_controls.set_mode(false)
-	phone_ui.visible = false
+	_close_phone()
 	_set_mouse_captured(true)
 	if was_flooded:
 		hud.show_toast("Car flooded - get clear, then press R (Pause > RESET TO ROAD) to tow it back", 4.2)
@@ -535,6 +655,14 @@ func _try_enter_vehicle() -> void:
 	if player.distance_to_car() > Player.INTERACT_RANGE:
 		return
 	_end_talk()
+	if mission != null:
+		mission.end_talk()
+	if home != null:
+		home.at_home = false
+	if shops != null:
+		shops.force_leave()
+	if robberies != null:
+		robberies.force_leave()
 	car.close_door()
 	in_vehicle = true
 	player.leave_foot()
@@ -544,7 +672,7 @@ func _try_enter_vehicle() -> void:
 		people.clear_cops()
 	_update_mode_targets()
 	touch_controls.set_mode(true)
-	phone_ui.visible = false
+	_close_phone()
 	_set_mouse_captured(false)
 
 
@@ -591,9 +719,14 @@ func _find_exit_position() -> Vector3:
 
 func _update_mode_targets() -> void:
 	var node: Node3D = car if in_vehicle else player
-	if not in_vehicle and home != null and home.at_home and home.stream_anchor() != null:
-		# keep streaming the city around the house while Liam is indoors
-		node = home.stream_anchor()
+	if not in_vehicle:
+		if home != null and home.at_home and home.stream_anchor() != null:
+			# keep streaming the city around the house while Liam is indoors
+			node = home.stream_anchor()
+		elif shops != null and shops.at_shop_index() >= 0 and shops.stream_anchor() != null:
+			node = shops.stream_anchor()
+		elif robberies != null and robberies.at_spot_index() >= 0 and robberies.stream_anchor() != null:
+			node = robberies.stream_anchor()
 	chunk_manager.target = node
 	traffic.target = node
 	if police != null:
@@ -616,9 +749,26 @@ func _reset_player_on_foot() -> void:
 
 
 func _toggle_phone() -> void:
-	if phone_ui == null or in_vehicle:
+	if phone_ui == null or in_vehicle or _paused or _map_open or _shop_open or _dying_active:
 		return
-	phone_ui.visible = not phone_ui.visible
+	if phone_ui.visible:
+		_close_phone()
+	else:
+		phone_ui.visible = true
+		if player != null:
+			player.phone_open = true
+		if touch_controls != null:
+			touch_controls.reset_inputs()
+
+
+func _close_phone() -> void:
+	if phone_ui != null:
+		if phone_ui.visible and player != null:
+			# B closes the phone (map_close) and B is also reload on foot.
+			player.action_lock = 0.2
+		phone_ui.visible = false
+	if player != null:
+		player.phone_open = false
 
 
 func _on_player_notice(text: String) -> void:
@@ -629,6 +779,8 @@ func _open_pause() -> void:
 	if _paused or _map_open or _shop_open or _dying_active:
 		return
 	_end_talk()
+	if mission != null:
+		mission.end_talk()
 	_paused = true
 	_focus_now = false
 	Engine.time_scale = 1.0
@@ -636,7 +788,7 @@ func _open_pause() -> void:
 		player.focus_active = false
 	touch_controls.reset_inputs()
 	player.close_wheel(false)
-	phone_ui.visible = false
+	_close_phone()
 	pause_menu.open(in_vehicle, in_vehicle or (car != null and car.needs_tow()))
 	_set_mouse_visible()
 	get_tree().paused = true
@@ -671,6 +823,43 @@ func _pause_quality() -> void:
 
 
 # ---------------------------------------------------------------------------
+# On-screen touch controls setting (OFF by default; see Pause > TOUCH CONTROLS)
+# ---------------------------------------------------------------------------
+
+func _load_touch_setting() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return false
+	return bool(cfg.get_value("controls", "touch_controls", false))
+
+
+func _save_touch_setting() -> void:
+	if _selftest:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("controls", "touch_controls", _touch_on)
+	cfg.save(_quality_path())
+
+
+func _apply_touch_setting() -> void:
+	if touch_controls != null:
+		touch_controls.set_enabled(_touch_on)
+	if pause_menu != null:
+		pause_menu.set_touch_text(_touch_on)
+	if phone_ui != null:
+		phone_ui.touch_hint = _touch_on and _is_touch_platform()
+
+
+func _toggle_touch_controls() -> void:
+	_touch_on = not _touch_on
+	_apply_touch_setting()
+	_save_touch_setting()
+	if hud != null:
+		hud.show_toast("TOUCH CONTROLS: %s" % ("ON" if _touch_on else "OFF"))
+
+
+# ---------------------------------------------------------------------------
 # Graphics quality (Low / High) and FPS counter
 # ---------------------------------------------------------------------------
 
@@ -678,11 +867,16 @@ func _quality_path() -> String:
 	return "user://port_melbourne.cfg"
 
 
+func _is_touch_platform() -> bool:
+	return DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
+
+
 func _load_quality() -> bool:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(_quality_path()) != OK:
-		return false
-	return bool(cfg.get_value("video", "low_quality", false))
+		# iPad / touch devices start on Low so the first run is smooth.
+		return _is_touch_platform()
+	return bool(cfg.get_value("video", "low_quality", _is_touch_platform()))
 
 
 func _save_quality() -> void:
@@ -699,32 +893,141 @@ func _toggle_quality() -> void:
 	_apply_quality(_quality_low)
 	_save_quality()
 	if hud != null:
-		hud.show_toast("GRAPHICS: %s" % ("LOW · shadows and glow off, shorter view, 8 cars" if _quality_low else "HIGH · full shadows, glow, view, 14 cars"))
+		hud.show_toast("GRAPHICS: %s" % (("LOW · shadows off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS) if _quality_low else ("HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS)))
 
 
 func _apply_quality(low: bool) -> void:
 	_quality_low = low
 	if world_environment != null and world_environment.environment != null:
 		world_environment.environment.glow_enabled = not low
-	if sun != null:
-		sun.shadow_enabled = not low
-		sun.directional_shadow_max_distance = 300.0 if low else 420.0
+	var touch: bool = _is_touch_platform()
+	_base_render_scale = LOW_RENDER_SCALE if low else (MOBILE_HIGH_RENDER_SCALE if touch else DESKTOP_HIGH_RENDER_SCALE)
+	_render_scale = _base_render_scale
 	if get_viewport() != null:
-		get_viewport().scaling_3d_scale = 0.82 if low else 1.0
+		get_viewport().scaling_3d_scale = _render_scale
 	if _post_rect != null:
-		_post_rect.visible = not low
+		# The full-screen speed blur pass is skipped on touch devices and in Low.
+		_post_rect.visible = (not low) and not touch
+	if sky_controller != null:
+		sky_controller.shadows_allowed = not low
+		sky_controller.view_fog_density = LOW_FOG_DENSITY if low else HIGH_FOG_DENSITY
+		sky_controller.apply()
+	if sun != null:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = 230.0
 	if chunk_manager != null:
 		chunk_manager.set_quality_low(low)
-	if traffic != null:
-		traffic.max_cars = 8 if low else TrafficManager.MAX_CARS
 	if weather_effects != null:
 		weather_effects.set_quality_low(low)
+	WorldMaterials.set_low_detail(low)
+	if sky_material != null:
+		sky_material.set_shader_parameter("low_detail", 1.0 if low else 0.0)
 	if hud != null:
 		hud.quality_label = "LOW" if low else "HIGH"
 	if pause_menu != null:
 		pause_menu.set_quality_text(low)
 	if touch_controls != null:
 		touch_controls.set_quality_text(low)
+	_perf_trim = 0
+	_perf_reset_clock()
+	_low_fps_time = 0.0
+	_high_fps_time = 0.0
+	# Ignore the first second while chunks stream in after a quality change.
+	_perf_grace_until = Time.get_ticks_usec() + 1000000
+	_apply_trim()
+
+
+## Extra Low trim steps: shorter view distance, fewer colliders, cars, people
+## and rain drops. High quality always runs at trim 0 and drops to Low instead.
+func _apply_trim() -> void:
+	var t: int = _perf_trim if _quality_low else 0
+	if chunk_manager != null:
+		chunk_manager.set_trim(t)
+	if weather_effects != null:
+		weather_effects.set_trim(t)
+	if traffic != null:
+		traffic.max_cars = TRIM_CARS[t] if _quality_low else TrafficManager.MAX_CARS
+	if people != null:
+		people.max_civilians = TRIM_PEDS[t] if _quality_low else PedestrianManager.MAX_CIVILIANS
+
+
+func _perf_reset_clock() -> void:
+	_perf_clock = 0
+	_perf_frames = 0
+
+
+## 30 FPS governor. It counts real frames over half-second windows (wall clock,
+## so slow-motion moments do not fool it). Below 29 FPS it lowers the 3D render
+## scale at once; at the floor it steps the Low trim down, and High switches to
+## Low if it still cannot hold 30. Between 29 and 42 FPS it holds the current
+## settings, so the frame rate stays steady instead of swinging. It only raises
+## settings again after 4-6 s above 42-47 FPS.
+func _update_performance(_delta: float) -> void:
+	if _selftest or _paused or _map_open or _shop_open or _dying_active:
+		_perf_reset_clock()
+		return
+	var now: int = Time.get_ticks_usec()
+	if _perf_grace_until > now:
+		_perf_clock = 0
+		_perf_frames = 0
+		return
+	if _perf_clock == 0:
+		_perf_clock = now
+		_perf_frames = 0
+		return
+	_perf_frames += 1
+	var span: float = float(now - _perf_clock) / 1000000.0
+	if span < PERF_WINDOW:
+		return
+	var frames: int = _perf_frames
+	_perf_clock = now
+	_perf_frames = 0
+	if span > 2.0:
+		# A long hitch (resuming the app, a chunk build) is not a frame rate.
+		return
+	var fps: float = float(frames) / span
+	var scale_changed: bool = false
+	var trim_changed: bool = false
+	if fps < PERF_LOW_FPS:
+		_high_fps_time = 0.0
+		_low_fps_time += span
+		if _render_scale > MIN_RENDER_SCALE + 0.0005:
+			# Drop fast when far below 30, gently when just under it.
+			var drop: float = clampf((PERF_TARGET_FPS - fps) * 0.012, 0.05, 0.16)
+			_render_scale = maxf(MIN_RENDER_SCALE, _render_scale - drop)
+			scale_changed = true
+		elif _quality_low:
+			if _perf_trim < PERF_TRIM_LEVELS and _low_fps_time >= 1.5:
+				_perf_trim += 1
+				_low_fps_time = 0.0
+				trim_changed = true
+		elif _low_fps_time >= 3.5:
+			# High cannot hold 30 FPS even at the lowest render scale.
+			_apply_quality(true)
+			_save_quality()
+			if hud != null:
+				hud.show_toast("Graphics set to LOW for a steady 30 FPS", 3.2)
+			trim_changed = true
+	elif fps > PERF_RELAX_FPS:
+		_low_fps_time = 0.0
+		_high_fps_time += span
+		if _perf_trim > 0:
+			if fps > PERF_RELAX_FPS + 8.0 and _high_fps_time >= 8.0:
+				_perf_trim -= 1
+				_high_fps_time = 0.0
+				trim_changed = true
+		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= 4.0:
+			_render_scale = minf(_base_render_scale, _render_scale + 0.03)
+			_high_fps_time = 0.0
+			scale_changed = true
+	else:
+		# Dead band: hold what works so the frame rate does not swing.
+		_low_fps_time = 0.0
+		_high_fps_time = 0.0
+	if trim_changed:
+		_apply_trim()
+	if scale_changed and get_viewport() != null:
+		get_viewport().scaling_3d_scale = _render_scale
 
 
 func _pause_reset() -> void:
@@ -751,6 +1054,8 @@ func _open_map() -> void:
 	if _paused or _map_open or _shop_open or _dying_active or map_screen == null:
 		return
 	_end_talk()
+	if mission != null:
+		mission.end_talk()
 	_map_open = true
 	_focus_now = false
 	Engine.time_scale = 1.0
@@ -758,7 +1063,17 @@ func _open_map() -> void:
 	player.external_hint = ""
 	touch_controls.reset_inputs()
 	player.close_wheel(false)
-	phone_ui.visible = false
+	_close_phone()
+	# Indoors: show Liam on the map at the building he is in, not at the
+	# hidden interior anchor.
+	if home != null and home.at_home:
+		map_screen.set_player_override(home.house_center())
+	elif shops != null and shops.at_shop_index() >= 0:
+		map_screen.set_player_override(shops.active_door_pos())
+	elif robberies != null and robberies.at_spot_index() >= 0:
+		map_screen.set_player_override(robberies.active_door_pos())
+	else:
+		map_screen.clear_player_override()
 	map_screen.open()
 	_set_mouse_visible()
 	get_tree().paused = true
@@ -802,11 +1117,20 @@ func _update_external_hints() -> void:
 	if player == null:
 		return
 	if not in_vehicle and player.active_on_foot and not player.wheel_open and not _paused and not _map_open and not _shop_open and not _dying_active and not player.dying:
+		if phone_ui != null and phone_ui.visible:
+			player.external_hint = "B  Put the phone away"
+			return
 		if _talk_ped >= 0:
 			player.external_hint = "Y  Continue talking   ·   B  End chat" if _talk_line_index < _talk_lines.size() - 1 else "Y  Finish chat"
 			return
+		if mission != null and mission.playing_dialogue():
+			var prog: Vector2i = mission.dialogue_progress()
+			player.external_hint = "Y  Continue talking   ·   B  End chat" if prog.x < prog.y - 1 else "Y  Finish talking"
+			return
 		var hint: String = ""
-		if shops != null:
+		if mission != null:
+			hint = mission.hint_at(player.global_position, true)
+		if hint.is_empty() and shops != null:
 			hint = shops.hint_at(player.global_position)
 		if hint.is_empty() and home != null:
 			hint = home.hint_at(player.global_position)
@@ -838,7 +1162,7 @@ func _open_shop(index: int) -> void:
 	player.external_hint = ""
 	touch_controls.reset_inputs()
 	player.close_wheel(false)
-	phone_ui.visible = false
+	_close_phone()
 	shop_ui.open_shop(index, shops, player)
 	_set_mouse_visible()
 	get_tree().paused = true
@@ -859,6 +1183,50 @@ func _close_shop() -> void:
 func _on_shop_purchased(message: String, ok: bool) -> void:
 	if hud != null and ok:
 		hud.show_toast(message)
+
+
+func _on_shop_changed() -> void:
+	if shops == null or player == null:
+		return
+	Sfx.play(self, "door", -5.0, randf_range(0.94, 1.06))
+	if shops.at_shop_index() >= 0:
+		player.teleport_on_foot(shops.interior_spawn_pos())
+		player.look_yaw = shops.interior_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.10
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Inside %s · Y at the counter to shop" % shops.active_name())
+	else:
+		player.teleport_on_foot(shops.last_outside_pos())
+		player.look_yaw = shops.last_outside_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.12
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Back on the street")
+
+
+func _on_robbery_changed() -> void:
+	if robberies == null or player == null:
+		return
+	Sfx.play(self, "door", -5.0, randf_range(0.94, 1.06))
+	if robberies.at_spot_index() >= 0:
+		player.teleport_on_foot(robberies.interior_spawn_pos())
+		player.look_yaw = robberies.interior_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.10
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Inside %s · aim your gun at the cashier to hold up the till" % robberies.active_name(), 3.4)
+	else:
+		player.teleport_on_foot(robberies.last_outside_pos())
+		player.look_yaw = robberies.last_outside_yaw()
+		player.facing_yaw = player.look_yaw
+		player.look_pitch = -0.12
+		_update_mode_targets()
+		if hud != null:
+			hud.show_toast("Back on the street")
 
 
 func _on_home_changed() -> void:
@@ -928,6 +1296,9 @@ func _advance_talk() -> void:
 
 
 func _end_talk() -> void:
+	# Any exit (shop, home, car, pause, map, death) also ends the mission chat.
+	if mission != null:
+		mission.end_talk()
 	if _talk_ped >= 0 and people != null:
 		people.end_talk(_talk_ped)
 	_talk_ped = -1
@@ -983,7 +1354,7 @@ func _add_heat(points: float, reason: String) -> void:
 func _on_crime(stars: int, reason: String) -> void:
 	if stars <= 0:
 		return
-	# PedestrianManager reports in old star units; 1 unit = 10 heat points.
+		# PedestrianManager reports in old star units; 1 unit = 10 heat points.
 	_add_heat(float(stars) * 10.0, reason)
 
 
@@ -994,6 +1365,8 @@ func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
 	if people != null:
 		people.alert_robbery(pos, 38.0)
 	_add_heat(22.0, "Robbery")
+	if mission != null:
+		mission.notify_robbed(amount, spot_name, pos)
 	if hud != null:
 		hud.show_toast("Robbed $%d from %s - witnesses called police" % [amount, spot_name])
 
@@ -1031,7 +1404,7 @@ func _update_wanted(delta: float) -> void:
 	if police == null:
 		return
 	police.in_vehicle = in_vehicle
-	police.use_fallback = not in_vehicle and home != null and home.at_home
+	police.use_fallback = not in_vehicle and ((home != null and home.at_home) or (shops != null and shops.at_shop_index() >= 0) or (robberies != null and robberies.at_spot_index() >= 0))
 	if home != null:
 		police.fallback_target = home.house_center() + HomeManager.OUT_NORMAL * 10.0
 	if wanted_stars <= 0:
@@ -1039,6 +1412,11 @@ func _update_wanted(delta: float) -> void:
 		return
 	if _dying_active:
 		return
+	# The police fallback target while Liam is indoors is that building's door.
+	if shops != null and shops.at_shop_index() >= 0:
+		police.fallback_target = shops.active_door_pos()
+	elif robberies != null and robberies.at_spot_index() >= 0:
+		police.fallback_target = robberies.active_door_pos()
 	# Police only spawn after a dispatch delay. Once they are out, avoiding
 	# their line of sight for 4 s starts dropping stars, one every 3.5 s.
 	if police.active_count() > 0 and not police.any_sees():
@@ -1080,8 +1458,10 @@ func _on_player_knocked_out() -> void:
 	_death_bill = mini(player.cash, 100)
 	player.cash = maxi(0, player.cash - _death_bill)
 	_clear_wanted_state()
+	if mission != null:
+		mission.end_talk()
 	touch_controls.reset_inputs()
-	phone_ui.visible = false
+	_close_phone()
 	player.close_wheel(false)
 	if death_overlay != null:
 		death_overlay.show_death(_death_bill)
@@ -1095,6 +1475,10 @@ func _finish_death_respawn() -> void:
 		death_overlay.hide_death()
 	if home != null:
 		home.at_home = false
+	if shops != null:
+		shops.force_leave()
+	if robberies != null:
+		robberies.force_leave()
 	if in_vehicle:
 		if home != null:
 			car.set_spawn(home.drive_spawn_transform())
@@ -1112,6 +1496,68 @@ func _finish_death_respawn() -> void:
 	_update_mode_targets()
 	if hud != null:
 		hud.show_toast("Liam woke up at 139 Cruikshank St · medical bill $%d" % _death_bill)
+
+
+## First mission (Finn & Oscar at GYG): per-frame state and HUD text.
+func _update_mission(delta: float) -> void:
+	if mission == null:
+		return
+	var on_foot: bool = (not in_vehicle) and player != null and player.active_on_foot
+	mission.update(delta, on_foot, wanted_stars)
+	if mission.talking and on_foot and player != null:
+		# Walk away from Finn & Oscar and the chat ends by itself.
+		var mp: Vector3 = mission.gyg_meet_pos()
+		if Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(mp.x, mp.z)) > 8.0:
+			mission.end_talk()
+	if hud != null:
+		var want_title: String = mission.mission_title()
+		var want_text: String = mission.mission_text()
+		if hud.mission_title_text() != want_title or hud.mission_text() != want_text:
+			hud.set_mission(want_title, want_text)
+
+
+func _sync_mission_ui() -> void:
+	if map_screen != null and mission != null:
+		if mission.has_objective():
+			map_screen.set_objective(mission.objective_pos(), mission.objective_label())
+		else:
+			map_screen.clear_objective()
+	if hud != null and mission != null:
+		hud.set_mission(mission.mission_title(), mission.mission_text())
+
+
+func _on_mission_objective_changed() -> void:
+	_sync_mission_ui()
+
+
+func _on_mission_dialogue(speaker: String, text: String) -> void:
+	if hud != null:
+		hud.set_dialogue(speaker, text)
+
+
+func _on_mission_dialogue_ended() -> void:
+	if hud != null:
+		hud.clear_dialogue()
+
+
+func _on_mission_reward(amount: int) -> void:
+	if player != null:
+		player.cash += amount
+
+
+func _on_radio_line(text: String) -> void:
+	if hud != null:
+		# Keep the subtitle up while the voice reads the whole line.
+		var words: int = text.split(" ", false).size()
+		hud.show_radio_line(text, clampf(2.8 + float(words) * 0.38, 3.6, 9.5))
+
+
+## Every gunshot can hit a robbery cashier and is heard by the police radio.
+func _on_player_shot_fired(from_pos: Vector3, dir: Vector3, max_dist: float, damage: float) -> void:
+	if robberies != null:
+		robberies.shot_at(from_pos, dir, max_dist, damage)
+	if police != null:
+		police.notify_gunfire(from_pos)
 
 
 func _on_car_crashed(strength: float) -> void:
@@ -1259,9 +1705,12 @@ func _selftest_tick(delta: float) -> void:
 		1:
 			if _selftest_time > 2.3:
 				_next_selftest_stage(2)
-				print("SELFTEST settled pos=%s chunks=%d tris=%d colliders_ok=%s" % [
+				var home_spawn: Vector3 = home.drive_spawn_transform().origin if home != null else Vector3.ZERO
+				_selftest_spawn_home_ok = home != null and car.global_position.distance_to(home_spawn) < 6.0
+				print("SELFTEST settled pos=%s chunks=%d tris=%d colliders_ok=%s spawn_home=%s" % [
 					car.global_position, chunk_manager.loaded_chunk_count(), chunk_manager.built_triangles,
-					str(WorldData.nearest_road(Vector2(car.global_position.x, car.global_position.z), 60.0) != {})
+					str(WorldData.nearest_road(Vector2(car.global_position.x, car.global_position.z), 60.0) != {}),
+					str(_selftest_spawn_home_ok)
 				])
 				_selftest_rain_wetness = sky_controller.wetness
 				sky_controller.cycle_weather()
@@ -1384,8 +1833,100 @@ func _selftest_tick(delta: float) -> void:
 				Input.action_press("ui_accept")
 				map_screen._process(0.016)
 				Input.action_release("ui_accept")
-				var map_ctrl_ok: bool = panned_ok and cursor_ok and edge_ok and map_screen.has_waypoint() \
-					and map_screen.waypoint_world().distance_to(map_screen.cursor_world()) < 0.5
+				var accept_ok: bool = map_screen.has_waypoint() and map_screen.waypoint_world().distance_to(map_screen.aim_world()) < 0.05
+				# LT / RT analog zoom: RT zooms in, LT zooms back out.
+				var zoom_before: float = map_screen.radius_now()
+				Input.action_press("map_zoom_in")
+				map_screen._process(0.25)
+				Input.action_release("map_zoom_in")
+				var zoom_in_r: float = map_screen.radius_now()
+				var zoom_in_ok: bool = zoom_in_r < zoom_before - 5.0
+				Input.action_press("map_zoom_out")
+				map_screen._process(0.25)
+				Input.action_release("map_zoom_out")
+				var zoom_out_ok: bool = map_screen.radius_now() > zoom_in_r + 5.0
+				# Touch screens: two fingers pinch to zoom and drag to pan.
+				var pinch_r0: float = map_screen.radius_now()
+				var pinch_c0: Vector2 = map_screen.center_world()
+				var t1: InputEventScreenTouch = InputEventScreenTouch.new()
+				t1.index = 0
+				t1.position = Vector2(560.0, 420.0)
+				t1.pressed = true
+				map_screen._gui_input(t1)
+				var t2: InputEventScreenTouch = InputEventScreenTouch.new()
+				t2.index = 1
+				t2.position = Vector2(660.0, 420.0)
+				t2.pressed = true
+				map_screen._gui_input(t2)
+				var d1: InputEventScreenDrag = InputEventScreenDrag.new()
+				d1.index = 0
+				d1.position = Vector2(520.0, 380.0)
+				d1.relative = Vector2(-40.0, -40.0)
+				map_screen._gui_input(d1)
+				var d2: InputEventScreenDrag = InputEventScreenDrag.new()
+				d2.index = 1
+				d2.position = Vector2(700.0, 380.0)
+				d2.relative = Vector2(40.0, -40.0)
+				map_screen._gui_input(d2)
+				var pinch_ok: bool = map_screen.radius_now() < pinch_r0 - 5.0 \
+					and map_screen.center_world().distance_to(pinch_c0) > 0.5
+				for idx: int in [0, 1]:
+					var up: InputEventScreenTouch = InputEventScreenTouch.new()
+					up.index = idx
+					up.position = Vector2(520.0, 380.0)
+					up.pressed = false
+					map_screen._gui_input(up)
+				pinch_ok = pinch_ok and not map_screen._pinch_active and map_screen._touches.is_empty()
+				# the cursor locks onto nearby points of interest
+				map_screen.move_cursor_to(home.house_center() + Vector2(8.0, -6.0))
+				map_screen._process(0.016)
+				var lock_ok: bool = map_screen.has_poi_lock() and map_screen.locked_poi_name() == "139 Cruikshank St" \
+					and map_screen.aim_world().distance_to(home.house_center()) < 0.01
+				Input.action_press("ui_accept")
+				map_screen._process(0.016)
+				Input.action_release("ui_accept")
+				lock_ok = lock_ok and map_screen.has_waypoint() and map_screen.waypoint_world().distance_to(home.house_center()) < 0.05 \
+					and map_screen.waypoint_street() == "139 Cruikshank St"
+				# Real named places from OSM are on the map and can be locked onto.
+				var places_ok: bool = WorldData.pois.size() >= 100 and map_screen.poi_count() >= WorldData.pois.size()
+				var real_lock_ok: bool = false
+				var town_hall: Vector2 = Vector2.ZERO
+				for entry_v: Variant in WorldData.pois:
+					var entry: Dictionary = entry_v as Dictionary
+					if String(entry["name"]) == "Port Melbourne Town Hall":
+						var tpos: Vector2 = entry["pos"] as Vector2
+						town_hall = tpos
+						map_screen.move_cursor_to(tpos + Vector2(4.0, 3.0))
+						real_lock_ok = map_screen.has_poi_lock() and map_screen.locked_poi_name() == "Port Melbourne Town Hall" \
+							and map_screen.aim_world().distance_to(tpos) < 0.01
+						Input.action_press("ui_accept")
+						map_screen._process(0.016)
+						Input.action_release("ui_accept")
+						real_lock_ok = real_lock_ok and map_screen.has_waypoint() \
+							and map_screen.waypoint_world().distance_to(tpos) < 0.05 \
+							and map_screen.waypoint_street() == "Port Melbourne Town Hall"
+						break
+				# GPS route along real roads to the locked destination (Town Hall).
+				map_screen._process(0.05)
+				var route_ok: bool = map_screen.route_points().size() >= 2
+				# Routing must work from every direction around the house (stub
+				# roads next to the start must never leave the GPS line blank).
+				var route_near_ok: bool = true
+				if town_hall != Vector2.ZERO and home != null:
+					var probe: RoutePlanner = RoutePlanner.new()
+					var hc: Vector2 = home.house_center()
+					for k: int in range(8):
+						var ang: float = float(k) * TAU / 8.0
+						var fp: Vector2 = hc + Vector2(cos(ang), sin(ang)) * 40.0
+						if probe.plan(fp, town_hall).size() < 2:
+							route_near_ok = false
+				route_ok = route_ok and route_near_ok
+				var map_ctrl_ok: bool = panned_ok and cursor_ok and edge_ok and accept_ok and zoom_in_ok and zoom_out_ok and pinch_ok \
+					and lock_ok and places_ok and real_lock_ok and route_ok and map_screen.poi_count() >= 8
+				print("SELFTEST mapctrl pan=%s cur=%s edge=%s acc=%s zin=%s zout=%s pinch=%s lock=%s places=%s real=%s route=%s near=%s(%d) poi=%d" % [
+					str(panned_ok), str(cursor_ok), str(edge_ok), str(accept_ok), str(zoom_in_ok), str(zoom_out_ok), str(pinch_ok),
+					str(lock_ok), str(places_ok), str(real_lock_ok), str(route_ok), str(route_near_ok), map_screen.route_points().size(), map_screen.poi_count()
+				])
 				var wp: Vector2 = Vector2(car.global_position.x + 120.0, car.global_position.z + 80.0)
 				map_screen.set_waypoint_at(wp)
 				_close_map()
@@ -1417,29 +1958,168 @@ func _selftest_tick(delta: float) -> void:
 				var rearm_ok: bool = player.active_weapon() != null and player.slot_for_equipped() == saved_slot
 				var help_hidden_ok: bool = not hud.is_help_visible()
 				var map_close_ok: bool = _action_has_button(&"map_close", 1) and _action_has_button(&"drink_zombik", 12)
+				# Touch controls default OFF and toggle from the pause menu.
+				var touch_ok: bool = (not _touch_on) and (not touch_controls.is_enabled()) and pause_menu.touch_button_text() == "TOUCH CONTROLS: OFF"
+				_toggle_touch_controls()
+				touch_ok = touch_ok and _touch_on and touch_controls.is_enabled() and pause_menu.touch_button_text() == "TOUCH CONTROLS: ON"
+				_toggle_touch_controls()
+				touch_ok = touch_ok and (not _touch_on) and (not touch_controls.is_enabled()) and pause_menu.touch_button_text() == "TOUCH CONTROLS: OFF"
+				# Touch layout: the driving buttons lift the speedometer above the
+				# steering pad, and the phone moves to the top centre clear of the
+				# walking buttons.
+				touch_controls._drive_root.visible = true
+				hud._process(0.016)
+				var speedo_ok: bool = hud._speedo.offset_top < -500.0 and hud._speedo.offset_bottom < -180.0
+				touch_controls._drive_root.visible = false
+				hud._process(0.016)
+				speedo_ok = speedo_ok and is_equal_approx(hud._speedo.offset_top, -334.0) and is_equal_approx(hud._speedo.offset_bottom, -14.0)
+				var old_hint: bool = phone_ui.touch_hint
+				phone_ui.touch_hint = false
+				var p_right: Vector2 = phone_ui._panel_origin()
+				phone_ui.touch_hint = true
+				var p_touch: Vector2 = phone_ui._panel_origin()
+				phone_ui.touch_hint = old_hint
+				var pv: Vector2 = phone_ui.size
+				var phone_ok: bool = pv.x > 900.0 and p_touch.y < 90.0 and p_touch.x > 200.0 \
+					and p_touch.x < p_right.x - 100.0 and p_right.x > pv.x - 360.0 \
+					and p_touch.x + 310.0 < pv.x - 380.0
+				touch_ok = touch_ok and speedo_ok and phone_ok
+				_selftest_touch_ok = touch_ok
+				# Police radio voices exist and the HUD has a subtitle for them.
+				var radio_ok: bool = police != null and police.radio != null and hud.has_method("show_radio_line") and _on_radio_text_ok()
 				var home_ok: bool = home != null and home.excluded_index() >= 0 and not home.at_home and home.foot_spawn_pos() != Vector3.ZERO
 				var shops_n: int = shops.shop_count() if shops != null else 0
 				var shops_ok: bool = shops != null and shops.supermarket_count() >= 1 and shops.gun_shop_count() >= 1
+				var enter_ok: bool = _selftest_enterables()
 				var heat_ok: bool = _stars_for_heat(10.0) == 0 and _stars_for_heat(22.0) == 1 and _stars_for_heat(104.0) == 5
 				_apply_quality(true)
-				var low_ok: bool = not sun.shadow_enabled and not world_environment.environment.glow_enabled and not _post_rect.visible and chunk_manager.build_radius < 1000.0 and traffic.max_cars == 8 and get_viewport().scaling_3d_scale < 0.9 and hud.quality_label == "LOW" and weather_effects.quality_low()
+				var low_ok: bool = not sun.shadow_enabled and not world_environment.environment.glow_enabled and not _post_rect.visible and chunk_manager.build_radius < 1000.0 and chunk_manager.shadow_radius == 0.0 and traffic.max_cars == TrafficManager.LOW_CARS and get_viewport().scaling_3d_scale < 0.9 and WorldMaterials.low_detail() and hud.quality_label == "LOW" and weather_effects.quality_low()
+				# 30 FPS governor trim step: shorter view, fewer cars, people and colliders.
+				_perf_trim = 2
+				_apply_trim()
+				var trim_ok: bool = chunk_manager.build_radius <= 360.0 and chunk_manager.collider_radius <= 120.0 and chunk_manager.build_interval == 2 and traffic.max_cars == TRIM_CARS[2] and people.max_civilians == TRIM_PEDS[2]
 				_apply_quality(false)
-				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not hud.fps_text().is_empty()
-				var quality_ok: bool = low_ok and high_ok
+				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and people.max_civilians == PedestrianManager.MAX_CIVILIANS and chunk_manager.build_radius > 700.0 and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not WorldMaterials.low_detail() and not hud.fps_text().is_empty()
+				var quality_ok: bool = low_ok and high_ok and trim_ok
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and map_ctrl_ok and home_ok and shops_ok and heat_ok and quality_ok and door_ok and steal_ok
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
 					robberies.spot_count(), str(rob_ok)
 				])
-				print("SELFTEST upgrade shops=%d home_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s heat_ok=%s quality_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
-					shops_n, str(home_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
-					str(help_hidden_ok), str(map_close_ok), str(map_ctrl_ok), str(heat_ok), str(quality_ok), hud.fps_text(), str(new_ok), str(extra_ok)
+				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
+					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
+					str(help_hidden_ok), str(map_close_ok), str(map_ctrl_ok), str(places_ok), str(real_lock_ok), str(heat_ok), str(quality_ok), str(trim_ok), hud.fps_text(), str(new_ok), str(extra_ok)
 				])
-				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and extra_ok)
+				_selftest_extra_ok = extra_ok
+				# ---- staged tests on real physics frames: enter the house, stay
+				# inside, leave, close the phone with B, play the mission, traffic --
+				if in_vehicle and car.speed_kmh <= 12.0:
+					_try_exit_vehicle()
+				shops.force_leave()
+				robberies.force_leave()
+				home.at_home = false
+				player.teleport_on_foot(home.door_pos())
+				_selftest_mission_cash_before = player.cash
+				_selftest_mission_setup_ok = mission != null and mission.step == MissionManager.STEP_MEET \
+					and mission.actors_ready() and people.actor_exists("finn") and people.actor_exists("oscar") \
+					and mission.gyg_built() and mission.meet_clear_of_road() \
+					and map_screen.has_objective() and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05 \
+					and mission.gyg_pos().distance_to(home.house_center()) > 50.0
+				print("SELFTEST mission gyg=%s gyg_home=%.0fm built=%s clear=%s" % [
+					mission.gyg_pos(), mission.gyg_pos().distance_to(home.house_center()), str(mission.gyg_built()), str(mission.meet_clear_of_road())
+				])
+				_interact_pressed()
+				_selftest_home_enter_ok = home.at_home and (not in_vehicle) and player.active_on_foot
+				_next_selftest_stage(13)
+		13:
+			if _selftest_stage_time > 1.5:
+				_selftest_home_inside_ok = _selftest_home_enter_ok and home.at_home and (not in_vehicle) and player.active_on_foot \
+					and player.global_position.distance_to(home.interior_spawn_pos()) < 1.2 \
+					and not WorldData.is_water(Vector2(player.global_position.x, player.global_position.z))
+				# Leave through the inside door: back on Cruikshank St.
+				player.teleport_on_foot(home.interior_spawn_pos())
+				_interact_pressed()
+				_selftest_home_leave_ok = (not home.at_home) and player.active_on_foot \
+					and player.global_position.distance_to(home.foot_spawn_pos()) < 0.8
+				# Phone: D-pad up opens it, B (map_close) puts it away.
+				_toggle_phone()
+				var phone_open_ok: bool = phone_ui.visible and player.phone_open
+				var b_event: InputEventAction = InputEventAction.new()
+				b_event.action = &"map_close"
+				b_event.pressed = true
+				_input(b_event)
+				_selftest_phone_ok = phone_open_ok and (not phone_ui.visible) and (not player.phone_open)
+				_close_phone()
+				# First mission: meet Finn & Oscar -> rob -> return -> passed.
+				var cash0: int = player.cash
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				_interact_pressed()
+				var talk_ok: bool = mission.talking and hud.dialogue_visible() and mission.dialogue_speaker() == "Finn"
+				var guard: int = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var step_rob_ok: bool = (not mission.talking) and mission.step == MissionManager.STEP_ROB \
+					and (not hud.dialogue_visible()) and map_screen.has_objective() \
+					and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05 \
+					and hud.mission_text().begins_with("Hold up the cashier")
+				var ridx: int = mission.rob_target_spot()
+				step_rob_ok = step_rob_ok and ridx >= 0 and ridx < robberies.spot_count() \
+					and not bool((robberies.spots()[ridx] as Dictionary)["robbed"])
+				# The robbery result goes through the real handler (cash, heat, mission).
+				_on_robbed(450, "Test store", player.global_position)
+				var step_ret_ok: bool = mission.step == MissionManager.STEP_RETURN and wanted_stars >= 1 \
+					and map_screen.has_objective() and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05
+				_clear_wanted_state()
+				mission.update(0.0, true, 0)
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				_interact_pressed()
+				var ret_talk: bool = mission.talking and mission.dialogue_speaker() == "Finn"
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var done_ok: bool = mission.completed and mission.step == MissionManager.STEP_DONE \
+					and (not map_screen.has_objective()) \
+					and player.cash == cash0 + 450 + MissionManager.REWARD_CASH \
+					and hud.mission_text().begins_with("Mission passed")
+				_selftest_mission_flow_ok = talk_ok and step_rob_ok and step_ret_ok and ret_talk and done_ok
+				player.cash = _selftest_mission_cash_before
+				# Traffic must be out on the roads and driving.
+				var ts: Dictionary = traffic.debug_stats()
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
+				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
+				_interact_pressed()
+				var back_ok: bool = in_vehicle
+				var final_extra: bool = _selftest_extra_ok and _selftest_spawn_home_ok and _selftest_home_enter_ok \
+					and _selftest_home_inside_ok and _selftest_home_leave_ok and _selftest_phone_ok and _selftest_touch_ok \
+					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok
+				print("SELFTEST final spawn_home=%s home_enter=%s home_inside=%s home_leave=%s phone_b=%s touch=%s mission_setup=%s mission_flow=%s traffic_cars=%d traffic_moving=%d traffic_on_road=%d back_in_car=%s final_ok=%s" % [
+					str(_selftest_spawn_home_ok), str(_selftest_home_enter_ok), str(_selftest_home_inside_ok), str(_selftest_home_leave_ok),
+					str(_selftest_phone_ok), str(_selftest_touch_ok), str(_selftest_mission_setup_ok), str(_selftest_mission_flow_ok),
+					int(ts.get("cars", 0)), int(ts.get("moving", 0)), int(ts.get("valid_on_road", 0)), str(back_ok), str(final_extra)
+				])
+				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and final_extra)
+
+
+## Small side-effect-free check that the radio subtitle reaches the HUD and
+## stays up for the whole spoken line.
+func _on_radio_text_ok() -> bool:
+	if hud == null or police == null or police.radio == null:
+		return false
+	var line: String = "All units, armed robbery in progress near Bay Street. Code three."
+	var voice_s: float = float(police.radio._tts_seconds(line))
+	var garble_s: float = float(police.radio._estimate_seconds(line))
+	_on_radio_line(line)
+	var ok: bool = hud.radio_text().begins_with("POLICE RADIO") and hud._radio_timer > 3.5 \
+		and voice_s > garble_s * 1.15
+	hud._radio_timer = 0.0
+	hud._radio_label.modulate.a = 0.0
+	return ok
 
 
 func _selftest_finish(travelled: float, brake_ok: bool, foot_ok: bool = true) -> void:
@@ -1512,4 +2192,157 @@ func _controller_ok() -> bool:
 		return false
 	if not _action_has_button(&"map_close", 1) or not _action_has_button(&"drink_zombik", 12):
 		return false
+	# Map zoom: LT (axis 4) zooms out, RT (axis 5) zooms in.
+	if not _action_has_axis(&"map_zoom_in", 5, 1.0) or not _action_has_axis(&"map_zoom_out", 4, 1.0):
+		return false
+	# Menus: A confirms, B goes back (built-in UI actions have no joypad by default).
+	if not _action_has_button(&"ui_accept", 0) or not _action_has_button(&"ui_cancel", 1):
+		return false
 	return true
+
+
+## Enterable shops and robbery shops: in real buildings, walk in at the door,
+## use the counter, walk out again. Robbery shops: hold up the cashier at
+## gunpoint or shoot them and open the register. Leaves the game state as it
+## found it as far as possible.
+func _selftest_enterables() -> bool:
+	if shops == null or robberies == null or shops.shop_count() < 2 or robberies.spot_count() < 2:
+		return false
+	var in_buildings: bool = true
+	for spot: Dictionary in shops.spots():
+		var bi: int = int(spot["building"])
+		if bi < 0 or not WorldData.excluded_buildings.has(bi):
+			in_buildings = false
+		if not ShopSite.clear_of_road(spot["pos"] as Vector2, 0.8):
+			in_buildings = false
+	for spot2: Dictionary in robberies.spots():
+		var bi2: int = int(spot2["building"])
+		if bi2 < 0 or not WorldData.excluded_buildings.has(bi2):
+			in_buildings = false
+		if not ShopSite.clear_of_road(spot2["pos"] as Vector2, 0.8):
+			in_buildings = false
+
+	# shop: door -> interior -> counter -> leave (no player needed)
+	var shop_flow_ok: bool = false
+	var s0: Dictionary = shops.spots()[0]
+	var s_out: Vector3 = s0["outside_pos"] as Vector3
+	if shops.try_interact(s0["door_pos"] as Vector3) == 1 and shops.at_shop_index() == 0:
+		var interior: ShopInterior = s0["interior"] as ShopInterior
+		var inside_ok: bool = shops.interior_spawn_pos().x < -8000.0 and not WorldData.is_water(Vector2(shops.interior_spawn_pos().x, shops.interior_spawn_pos().z))
+		var visible_ok: bool = interior.visible and shops.stream_anchor() != null
+		var counter_ok: bool = shops.try_interact(s0["counter_pos"] as Vector3) == 2
+		var hints_ok: bool = shops.hint_at(s0["counter_pos"] as Vector3).begins_with("Y") and shops.hint_at(s0["door_inside"] as Vector3).begins_with("Y")
+		var leave_ok: bool = shops.try_interact(s0["door_inside"] as Vector3) == 1 and shops.at_shop_index() == -1 \
+			and shops.last_outside_pos().distance_to(s_out) < 0.05 and not interior.visible and shops.hint_at(s_out).begins_with("Y")
+		shop_flow_ok = inside_ok and visible_ok and counter_ok and hints_ok and leave_ok
+		shops.force_leave()
+
+	# Everything else runs on foot.
+	if in_vehicle and is_instance_valid(car) and car.speed_kmh <= 12.0 and not _dying_active:
+		_try_exit_vehicle()
+	if in_vehicle or not player.active_on_foot:
+		return false
+	var armed_ok: bool = player.active_weapon() != null and player.equipped_id != "unarmed"
+	if not armed_ok:
+		return false
+
+	# robbery shop without robbing: door -> interior -> cashier + register hints -> leave
+	var rob_flow_ok: bool = false
+	var r0: Dictionary = robberies.spots()[0]
+	player.teleport_on_foot(r0["outside_pos"] as Vector3)
+	_interact_pressed()
+	var in_r0_ok: bool = robberies.at_spot_index() == 0
+	player.teleport_on_foot(r0["counter_pos"] as Vector3)
+	var r_aim_hint: String = robberies.hint_at(player.global_position)
+	var r_door_hint: String = robberies.hint_at(r0["door_inside"] as Vector3)
+	var r_interior: ShopInterior = r0["interior"] as ShopInterior
+	if in_r0_ok and not bool(r0["robbed"]):
+		var r_cashier_ok: bool = bool(r0["cashier_alive"]) and String(robberies.cashier_state()) == "alive" and String(robberies.register_state()) == "closed"
+		var r_hint_ok: bool = r_aim_hint.begins_with("Aim") and r_door_hint.begins_with("Y")
+		# Y at the counter must NOT rob a live cashier any more.
+		_interact_pressed()
+		var no_y_rob: bool = not bool(r0["robbed"])
+		player.teleport_on_foot(r0["door_inside"] as Vector3)
+		_interact_pressed()
+		var r_leave_ok: bool = robberies.at_spot_index() == -1 and player.global_position.distance_to(r0["outside_pos"] as Vector3) < 0.6 and not r_interior.visible
+		rob_flow_ok = r_cashier_ok and r_hint_ok and no_y_rob and r_leave_ok
+	robberies.force_leave()
+
+	# full game flow: shop menu in/out, then hold-up at spot 0, then shoot + register at spot 1.
+	var glue_ok: bool = false
+	var cash_before: int = player.cash
+	var g_shop: Dictionary = shops.spots()[1]
+	player.teleport_on_foot(g_shop["outside_pos"] as Vector3)
+	_interact_pressed()
+	var in_shop_ok: bool = shops.at_shop_index() == 1 and player.global_position.distance_to(g_shop["inside_spawn"] as Vector3) < 0.6
+	player.teleport_on_foot(g_shop["counter_pos"] as Vector3)
+	_interact_pressed()
+	var menu_ok: bool = _shop_open and shop_ui != null and shop_ui.is_open() and get_tree().paused
+	_close_shop()
+	var closed_ok: bool = not _shop_open and not get_tree().paused and (shop_ui == null or not shop_ui.is_open())
+	player.teleport_on_foot(g_shop["door_inside"] as Vector3)
+	_interact_pressed()
+	var out_shop_ok: bool = shops.at_shop_index() == -1 and player.global_position.distance_to(g_shop["outside_pos"] as Vector3) < 0.6
+
+	# hold-up: enter, stand at the counter, aim at the cashier, keep aiming.
+	var g_rob: Dictionary = robberies.spots()[0]
+	player.teleport_on_foot(g_rob["outside_pos"] as Vector3)
+	_interact_pressed()
+	var in_rob_ok: bool = robberies.at_spot_index() == 0
+	player.teleport_on_foot(g_rob["counter_pos"] as Vector3)
+	var cpos: Vector3 = robberies.active_cashier_pos()
+	var ppos: Vector3 = player.global_position
+	player.look_yaw = atan2(-(cpos.x - ppos.x), -(cpos.z - ppos.z))
+	player.facing_yaw = player.look_yaw
+	player.set_touch_aim(true)
+	var mid_progress: float = 0.0
+	for i in range(30):
+		robberies._process(0.05)
+		if i == 13:
+			mid_progress = robberies.hold_up_progress()
+	player.set_touch_aim(false)
+	var robbed_ok: bool = bool(g_rob["robbed"]) and player.cash > cash_before
+	var holdup_ok: bool = bool(g_rob["robbed"]) and String(robberies.register_state()) == "empty" \
+		and String(robberies.cashier_state()) == "robbed" and mid_progress > 0.4
+	player.teleport_on_foot(g_rob["door_inside"] as Vector3)
+	_interact_pressed()
+	var out_rob_ok: bool = robberies.at_spot_index() == -1 and player.global_position.distance_to(g_rob["outside_pos"] as Vector3) < 0.6
+
+	# shoot path on spot 1: shoot the cashier, then Y at the register.
+	var shot_ok: bool = false
+	var g_rob2: Dictionary = robberies.spots()[1]
+	var cash1: int = player.cash
+	player.teleport_on_foot(g_rob2["outside_pos"] as Vector3)
+	_interact_pressed()
+	var in_rob2_ok: bool = robberies.at_spot_index() == 1
+	if in_rob2_ok:
+		player.teleport_on_foot(g_rob2["counter_pos"] as Vector3)
+		var c2: Vector3 = robberies.active_cashier_pos()
+		var p2: Vector3 = player.global_position
+		var from2: Vector3 = Vector3(p2.x, p2.y + 1.35, p2.z)
+		var to2: Vector3 = Vector3(c2.x, c2.y + 1.15, c2.z)
+		var dir2: Vector3 = (to2 - from2).normalized()
+		var shot_hit: bool = robberies.shot_at(from2, dir2, from2.distance_to(to2) + 1.5, 20.0)
+		var cashier_down: bool = String(robberies.cashier_state()) == "down" and not bool(g_rob2["robbed"])
+		var reg_hint: String = robberies.hint_at(player.global_position)
+		_interact_pressed()
+		shot_ok = shot_hit and cashier_down and reg_hint.begins_with("Y") and bool(g_rob2["robbed"]) \
+			and player.cash > cash1 and String(robberies.register_state()) == "empty"
+		player.teleport_on_foot(g_rob2["door_inside"] as Vector3)
+		_interact_pressed()
+	shot_ok = shot_ok and robberies.at_spot_index() == -1
+
+	# restore state and get back in the car
+	player.set_touch_aim(false)
+	player.cash = cash_before
+	_clear_wanted_state()
+	shops.force_leave()
+	robberies.force_leave()
+	player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
+	_interact_pressed()
+	glue_ok = in_shop_ok and menu_ok and closed_ok and out_shop_ok and in_rob_ok and robbed_ok and holdup_ok and out_rob_ok and shot_ok and in_vehicle
+	print("SELFTEST enterables buildings=%s shop=%s rob=%s glue=%s in_shop=%s menu=%s out_shop=%s in_rob=%s hold=%s out_rob=%s shot=%s cashier_hint=%s" % [
+		str(in_buildings), str(shop_flow_ok), str(rob_flow_ok), str(glue_ok), str(in_shop_ok), str(menu_ok),
+		str(out_shop_ok), str(in_rob_ok), str(robbed_ok and holdup_ok), str(out_rob_ok), str(shot_ok), r_aim_hint
+	])
+	return in_buildings and shop_flow_ok and rob_flow_ok and glue_ok

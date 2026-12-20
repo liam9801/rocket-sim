@@ -1,7 +1,11 @@
 class_name Sfx
 extends RefCounted
-## Tiny procedural sound bank (gunshots, crashes, punches, door, till, slurp,
-## police siren). Generated once at runtime as 16-bit mono WAV, then cached.
+## Procedural sound bank (gunshots, crashes, punches, door, till, slurp, horn,
+## police siren, footsteps, reload clicks, radio squelch and a fallback radio
+## voice). Every sound is generated once at runtime as 16-bit mono WAV and
+## cached, so the project ships no audio files.
+
+const RATE: int = 22050
 
 static var _streams: Dictionary = {}
 
@@ -28,72 +32,80 @@ static func play(parent: Node, kind: String, volume_db: float = -8.0, pitch: flo
 
 
 static func _build(kind: String) -> AudioStreamWAV:
-	var rate: int = 22050
-	var loop: bool = kind == "siren"
-	var duration: float = 1.6 if loop else 0.25
 	match kind:
-		"crash": duration = 0.46
-		"shotgun": duration = 0.52
-		"rifle": duration = 0.22
-		"smg": duration = 0.16
-		"pistol": duration = 0.24
-		"punch": duration = 0.13
-		"door": duration = 0.30
-		"cash": duration = 0.34
-		"slurp": duration = 0.48
-		"horn": duration = 0.5
-		"thump": duration = 0.22
-	var count: int = int(float(rate) * duration)
+		"pistol", "smg", "shotgun", "rifle":
+			return _build_gun(kind)
+		"crash":
+			return _build_crash()
+		"punch":
+			return _build_punch()
+		"door":
+			return _build_door()
+		"cash":
+			return _build_cash()
+		"slurp":
+			return _build_slurp()
+		"horn":
+			return _build_horn()
+		"thump":
+			return _build_thump()
+		"siren":
+			return _build_siren()
+		"step":
+			return _build_step()
+		"reload":
+			return _build_reload()
+		"shell":
+			return _build_shell()
+		"tyre":
+			return _build_tyre()
+		"radio_on":
+			return _build_radio_on()
+		"radio_off":
+			return _build_radio_off()
+		"radio_garble":
+			return _build_garble()
+		"hit":
+			return _build_hit()
+		"holster":
+			return _build_holster()
+		"splash":
+			return _build_splash()
+	return _build_default()
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+static func _make_out(duration: float) -> PackedFloat32Array:
+	var out: PackedFloat32Array = PackedFloat32Array()
+	out.resize(int(float(RATE) * duration))
+	return out
+
+
+## Normalise to a target peak, convert to 16-bit samples and wrap in a WAV.
+static func _finish(samples: PackedFloat32Array, peak: float, loop: bool = false) -> AudioStreamWAV:
+	var count: int = samples.size()
+	var loudest: float = 0.00001
+	for i in range(count):
+		var a: float = absf(samples[i])
+		if a > loudest:
+			loudest = a
+	var gain: float = peak / loudest
 	var data: PackedByteArray = PackedByteArray()
 	data.resize(count * 2)
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = hash(kind)
-	var phase: float = 0.0
 	for i in range(count):
-		var t: float = float(i) / float(rate)
-		var s: float = 0.0
-		match kind:
-			"crash":
-				var env: float = exp(-t * 11.0)
-				var thump: float = sin(TAU * 62.0 * t) * exp(-t * 16.0) * 0.85
-				var crunch: float = rng.randf_range(-1.0, 1.0) * exp(-t * 26.0) * 0.55
-				var metal: float = sin(TAU * 410.0 * t + 2.0) * exp(-t * 32.0) * 0.3
-				s = thump + crunch + metal
-			"shotgun":
-				s = (rng.randf_range(-1.0, 1.0) * exp(-t * 12.0) * 0.9) + sin(TAU * 78.0 * t) * exp(-t * 9.0) * 0.8
-			"rifle":
-				s = (rng.randf_range(-1.0, 1.0) * exp(-t * 30.0) * 0.8) + sin(TAU * 150.0 * t) * exp(-t * 22.0) * 0.55
-			"pistol":
-				s = (rng.randf_range(-1.0, 1.0) * exp(-t * 19.0) * 0.7) + sin(TAU * 125.0 * t) * exp(-t * 19.0) * 0.6
-			"smg":
-				s = (rng.randf_range(-1.0, 1.0) * exp(-t * 30.0) * 0.65) + sin(TAU * 185.0 * t) * exp(-t * 30.0) * 0.55
-			"punch":
-				s = sin(TAU * 95.0 * t) * exp(-t * 26.0) * 0.7 + rng.randf_range(-1.0, 1.0) * exp(-t * 40.0) * 0.4
-			"door":
-				s = sin(TAU * 70.0 * t) * exp(-t * 18.0) * 0.6 + rng.randf_range(-1.0, 1.0) * exp(-t * 30.0) * 0.22
-			"cash":
-				var beep: float = 1250.0 if t < 0.12 else 1720.0
-				s = sin(TAU * beep * t) * exp(-fmod(t, 0.16) * 14.0) * 0.45
-			"slurp":
-				var env2: float = sin(clampf(t / duration, 0.0, 1.0) * PI)
-				phase += (420.0 + 520.0 * sin(t * 21.0)) / float(rate)
-				s = (sin(TAU * phase) * 0.35 + rng.randf_range(-1.0, 1.0) * 0.25) * env2
-			"horn":
-				s = (sin(TAU * 392.0 * t) + sin(TAU * 494.0 * t) * 0.7) * 0.35 * minf(1.0, t * 30.0) * minf(1.0, (duration - t) * 12.0)
-			"siren":
-				# classic wail: 6 siren sweeps across the loop
-				var sweep: float = fmod(t * 1.75, 1.0)
-				var freq: float = 640.0 + 560.0 * (0.5 - 0.5 * cos(sweep * TAU))
-				phase += freq / float(rate)
-				var sq: float = 1.0 if sin(TAU * phase) >= 0.0 else -1.0
-				s = (sin(TAU * phase) * 0.6 + sq * 0.14) * 0.5
-			"thump":
-				s = sin(TAU * 58.0 * t) * exp(-t * 20.0) * 0.8 + rng.randf_range(-1.0, 1.0) * exp(-t * 45.0) * 0.3
-		var sample: int = int(clampf(s, -1.0, 1.0) * 27000.0)
-		data.encode_s16(i * 2, sample)
+		var v: float = samples[i] * gain
+		# soft knee keeps hard transients from sounding like digital clipping
+		if v > 0.85:
+			v = 0.85 + (v - 0.85) * 0.45
+		elif v < -0.85:
+			v = -0.85 + (v + 0.85) * 0.45
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 31000.0))
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
+	wav.mix_rate = RATE
 	wav.stereo = false
 	wav.data = data
 	if loop:
@@ -101,3 +113,655 @@ static func _build(kind: String) -> AudioStreamWAV:
 		wav.loop_begin = 0
 		wav.loop_end = count
 	return wav
+
+
+static func _add_ping(out: PackedFloat32Array, at: float, amp: float, freq: float, decay: float, second_harmonic: float = 0.0) -> void:
+	var count: int = out.size()
+	var start: int = maxi(0, int(at * float(RATE)))
+	var end: int = mini(count, start + int(decay * 7.0 * float(RATE)) + 8)
+	var ph: float = 0.0
+	for i in range(start, end):
+		var t: float = float(i - start) / float(RATE)
+		var env: float = exp(-t / decay) * minf(1.0, t * 1400.0)
+		ph += freq / float(RATE)
+		var s: float = sin(ph * TAU) + second_harmonic * sin(ph * TAU * 2.01 + 0.4)
+		out[i] += s * amp * env
+
+
+static func _add_click(out: PackedFloat32Array, at: float, amp: float, freq: float, decay: float, rng: RandomNumberGenerator) -> void:
+	var count: int = out.size()
+	var start: int = maxi(0, int(at * float(RATE)))
+	var end: int = mini(count, start + int(decay * 7.0 * float(RATE)) + 8)
+	var ph: float = 0.0
+	var lp: float = 0.0
+	for i in range(start, end):
+		var t: float = float(i - start) / float(RATE)
+		var env: float = exp(-t / decay) * minf(1.0, t * 1600.0)
+		ph += freq / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.5)
+		out[i] += (sin(ph * TAU) * 0.55 + (white - lp) * 0.6 + lp * 0.2) * amp * env
+
+
+# ---------------------------------------------------------------------------
+# Gunshots: transient crack + mid body + pitch-dropping thump + noisy tail,
+# with a simple feedback echo for an outdoor slap-back.
+# ---------------------------------------------------------------------------
+
+static func _build_gun(id: String) -> AudioStreamWAV:
+	var duration: float = 0.44
+	var crack_amp: float = 1.0
+	var crack_decay: float = 0.020
+	var body_amp: float = 1.0
+	var body_decay: float = 0.055
+	var low_from: float = 210.0
+	var low_to: float = 72.0
+	var low_amp: float = 0.85
+	var low_decay: float = 0.070
+	var tail_amp: float = 0.40
+	var tail_decay: float = 0.14
+	var tail_lp: float = 0.11
+	var echo_gain: float = 0.26
+	var echo_time: float = 0.068
+	var zing_amp: float = 0.0
+	var zing_from: float = 3600.0
+	var pump_t1: float = -1.0
+	var pump_t2: float = -1.0
+	var peak: float = 0.96
+	match id:
+		"pistol":
+			crack_amp = 1.0
+			crack_decay = 0.019
+			body_amp = 1.0
+			body_decay = 0.055
+			low_from = 215.0
+			low_to = 74.0
+			low_amp = 0.85
+			low_decay = 0.068
+			tail_amp = 0.38
+			tail_decay = 0.150
+			echo_gain = 0.25
+			echo_time = 0.070
+		"smg":
+			duration = 0.25
+			crack_amp = 1.05
+			crack_decay = 0.011
+			body_amp = 0.9
+			body_decay = 0.030
+			low_from = 245.0
+			low_to = 92.0
+			low_amp = 0.62
+			low_decay = 0.044
+			tail_amp = 0.22
+			tail_decay = 0.075
+			tail_lp = 0.18
+			echo_gain = 0.16
+			echo_time = 0.045
+			peak = 0.9
+		"shotgun":
+			duration = 0.66
+			crack_amp = 0.85
+			crack_decay = 0.046
+			body_amp = 1.25
+			body_decay = 0.115
+			low_from = 112.0
+			low_to = 36.0
+			low_amp = 1.15
+			low_decay = 0.150
+			tail_amp = 0.62
+			tail_decay = 0.230
+			tail_lp = 0.065
+			echo_gain = 0.30
+			echo_time = 0.088
+			pump_t1 = 0.40
+			pump_t2 = 0.52
+			peak = 0.98
+		"rifle":
+			duration = 0.54
+			crack_amp = 1.2
+			crack_decay = 0.009
+			body_amp = 0.95
+			body_decay = 0.036
+			low_from = 170.0
+			low_to = 54.0
+			low_amp = 0.9
+			low_decay = 0.072
+			tail_amp = 0.52
+			tail_decay = 0.210
+			tail_lp = 0.09
+			echo_gain = 0.32
+			echo_time = 0.078
+			zing_amp = 0.42
+			zing_from = 3900.0
+			peak = 0.97
+	var out: PackedFloat32Array = _make_out(duration)
+	var count: int = out.size()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = hash(id) & 0x7fffffff
+	var lp_body: float = 0.0
+	var lp_body2: float = 0.0
+	var lp_tail: float = 0.0
+	var lp_crack: float = 0.0
+	var lp_zing: float = 0.0
+	var phase_low: float = 0.0
+	var phase_zing: float = 0.0
+	for i in range(count):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		# crack: high-passed noise with a very fast decay
+		lp_crack = lerpf(lp_crack, white, 0.30)
+		var crack: float = (white - lp_crack) * crack_amp * exp(-t / crack_decay)
+		# body: band-ish noise (difference of two low passes)
+		lp_body = lerpf(lp_body, white, 0.42)
+		lp_body2 = lerpf(lp_body2, lp_body, 0.09)
+		var body: float = (lp_body - lp_body2) * body_amp * exp(-t / body_decay) * 2.6
+		# low thump sweeping down
+		var low_f: float = low_to + (low_from - low_to) * exp(-t / maxf(low_decay * 0.65, 0.005))
+		phase_low += low_f / float(RATE)
+		var low: float = sin(phase_low * TAU) * low_amp * exp(-t / low_decay) * minf(1.0, t * 2500.0)
+		# noisy outdoor tail
+		lp_tail = lerpf(lp_tail, white, tail_lp)
+		var tail: float = lp_tail * tail_amp * exp(-t / tail_decay) * 2.4
+		var s: float = crack + body + low + tail
+		if zing_amp > 0.0:
+			var zf: float = 650.0 + zing_from * exp(-t / 0.024)
+			phase_zing += zf / float(RATE)
+			lp_zing = lerpf(lp_zing, white, 0.6)
+			s += sin(phase_zing * TAU) * zing_amp * exp(-t / 0.030)
+		out[i] = s
+	# slap-back echo
+	var delay: int = maxi(1, int(echo_time * float(RATE)))
+	for i in range(delay, count):
+		out[i] += out[i - delay] * echo_gain * 0.55
+	if pump_t1 > 0.0:
+		_add_click(out, pump_t1, 0.30, 760.0, 0.014, rng)
+		_add_click(out, pump_t1 + 0.035, 0.22, 1900.0, 0.010, rng)
+	if pump_t2 > 0.0:
+		_add_click(out, pump_t2, 0.26, 620.0, 0.016, rng)
+		_add_click(out, pump_t2 + 0.03, 0.24, 2300.0, 0.009, rng)
+	return _finish(out, peak)
+
+
+# ---------------------------------------------------------------------------
+# Crash: low impact boom, metallic crunch, body rumble and glass tinkle.
+# ---------------------------------------------------------------------------
+
+static func _build_crash() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.68)
+	var count: int = out.size()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x0c4a51
+	var lp_crunch: float = 0.0
+	var lp_crunch2: float = 0.0
+	var lp_rumble: float = 0.0
+	var gate: float = 0.5
+	var phase_low: float = 0.0
+	var phase_metal: float = 0.0
+	for i in range(count):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		# impact boom
+		var lf: float = 34.0 + 62.0 * exp(-t / 0.060)
+		phase_low += lf / float(RATE)
+		var boom: float = sin(phase_low * TAU) * 1.0 * exp(-t / 0.095) * minf(1.0, t * 1800.0)
+		# crunch: band noise whose level flutters like tearing metal
+		lp_crunch = lerpf(lp_crunch, white, 0.46)
+		lp_crunch2 = lerpf(lp_crunch2, lp_crunch, 0.11)
+		gate = lerpf(gate, absf(rng.randf() * 2.0 - 1.0), 0.035)
+		var crunch: float = (lp_crunch - lp_crunch2) * (0.35 + 1.3 * gate) * exp(-t / 0.085) * 2.4
+		# body rumble
+		lp_rumble = lerpf(lp_rumble, white, 0.045)
+		var rumble: float = lp_rumble * 2.8 * exp(-t / 0.24)
+		# metal groan partials
+		phase_metal += (430.0 - 90.0 * t) / float(RATE)
+		var metal: float = (sin(phase_metal * TAU) + 0.5 * sin(phase_metal * TAU * 2.37)) * 0.22 * exp(-t / 0.15)
+		# first-contact click
+		var snap: float = white * 0.7 * exp(-t / 0.0045)
+		out[i] = boom + crunch + rumble + metal + snap
+	# glass tinkle scattered through the first quarter second
+	for k in range(11):
+		var at: float = rng.randf_range(0.025, 0.26)
+		var f: float = rng.randf_range(1750.0, 4900.0)
+		var d: float = rng.randf_range(0.022, 0.060)
+		_add_ping(out, at, rng.randf_range(0.10, 0.26), f, d, 0.25)
+	for k in range(3):
+		_add_ping(out, rng.randf_range(0.01, 0.07), 0.20, rng.randf_range(520.0, 1250.0), 0.09, 0.5)
+	return _finish(out, 0.93)
+
+
+# ---------------------------------------------------------------------------
+# Small foley sounds
+# ---------------------------------------------------------------------------
+
+static func _build_punch() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.17)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x9911
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.22)
+		phase += (58.0 + 70.0 * exp(-t / 0.035)) / float(RATE)
+		var body: float = sin(phase * TAU) * exp(-t / 0.055) * minf(1.0, t * 2200.0)
+		var slap: float = lp * 2.2 * exp(-t / 0.024) + white * 0.25 * exp(-t / 0.007)
+		out[i] = body * 0.95 + slap
+	return _finish(out, 0.82)
+
+
+static func _build_door() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.36)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x4401
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.10)
+		phase += (52.0 + 34.0 * exp(-t / 0.04)) / float(RATE)
+		var thud: float = sin(phase * TAU) * exp(-t / 0.066) * minf(1.0, t * 1500.0)
+		var wood: float = lp * 2.4 * exp(-t / 0.055)
+		out[i] = thud * 0.9 + wood * 0.7 + white * 0.3 * exp(-t / 0.006)
+	_add_click(out, 0.035, 0.35, 1150.0, 0.012, rng)
+	_add_click(out, 0.23, 0.42, 780.0, 0.016, rng)
+	return _finish(out, 0.72)
+
+
+static func _build_cash() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.52)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0xca54
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.5)
+		lp2 = lerpf(lp2, lp, 0.2)
+		# till drawer sliding out, then the clunk of it stopping
+		var slide_env: float = 0.0
+		if t < 0.11:
+			slide_env = sin(clampf(t / 0.11, 0.0, 1.0) * PI) * 0.34
+		var slide: float = (lp - lp2) * slide_env * 2.2
+		var clunk: float = sin(TAU * 64.0 * t) * exp(-maxf(t - 0.09, 0.0) / 0.035) * (1.0 if t >= 0.09 else 0.0) * 0.6
+		out[i] = slide + clunk
+	# bright register bell: two pings a few tens of ms apart, with shimmer
+	_add_ping(out, 0.105, 0.55, 2093.0, 0.16, 0.42)
+	_add_ping(out, 0.118, 0.32, 3136.0, 0.12, 0.30)
+	_add_ping(out, 0.135, 0.26, 4186.0, 0.09, 0.0)
+	_add_click(out, 0.10, 0.35, 880.0, 0.012, rng)
+	return _finish(out, 0.74)
+
+
+static func _build_slurp() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.52)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x51a2
+	var phase: float = 0.0
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var u: float = t / 0.52
+		var env: float = sin(clampf(u, 0.0, 1.0) * PI)
+		var gurgle: float = 0.55 + 0.45 * sin(t * 44.0 + sin(t * 17.0) * 1.5)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.35 + 0.25 * gurgle)
+		lp2 = lerpf(lp2, lp, 0.25)
+		phase += (230.0 + 190.0 * gurgle + 240.0 * u) / float(RATE)
+		var tone: float = sin(phase * TAU) * 0.42 + sin(phase * TAU * 2.02) * 0.14
+		var bubbles: float = (lp - lp2) * 2.4 * gurgle + lp * 0.5
+		out[i] = (tone + bubbles) * env
+	# last little straw pop
+	_add_ping(out, 0.47, 0.35, 520.0, 0.02, 0.3)
+	return _finish(out, 0.6)
+
+
+static func _build_horn() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.52)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x4011
+	var p1: float = 0.0
+	var p2: float = 0.0
+	var p3: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = minf(1.0, t * 55.0) * minf(1.0, (0.52 - t) * 16.0)
+		var vib: float = 1.0 + 0.002 * sin(t * 38.0)
+		p1 += 392.0 * vib / float(RATE)
+		p2 += 494.0 * vib / float(RATE)
+		p3 += 587.0 * vib / float(RATE)
+		var a: float = sin(p1 * TAU) + 0.42 * sin(p1 * TAU * 2.0) + 0.24 * sin(p1 * TAU * 3.0) + 0.10 * sin(p1 * TAU * 4.0)
+		var b: float = sin(p2 * TAU) + 0.42 * sin(p2 * TAU * 2.0) + 0.24 * sin(p2 * TAU * 3.0) + 0.10 * sin(p2 * TAU * 4.0)
+		var c: float = sin(p3 * TAU) * 0.3
+		var grit: float = (rng.randf() * 2.0 - 1.0) * 0.04
+		out[i] = (a * 0.5 + b * 0.42 + c + grit) * env
+	return _finish(out, 0.82)
+
+
+static func _build_thump() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.26)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x7a11
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.16)
+		phase += (44.0 + 52.0 * exp(-t / 0.045)) / float(RATE)
+		var body: float = sin(phase * TAU) * exp(-t / 0.085) * minf(1.0, t * 1800.0)
+		out[i] = body + lp * 1.6 * exp(-t / 0.045) + white * 0.3 * exp(-t / 0.008)
+	return _finish(out, 0.84)
+
+
+static func _build_step() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.15)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x57e9
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.30)
+		lp2 = lerpf(lp2, lp, 0.20)
+		# heel, then toe a few ms later
+		var heel: float = exp(-t / 0.018) * minf(1.0, t * 900.0)
+		var toe_t: float = t - 0.055
+		var toe: float = exp(-toe_t / 0.020) * minf(1.0, toe_t * 900.0) if toe_t > 0.0 else 0.0
+		var scuff: float = (lp - lp2) * 1.6 * heel + lp * 0.9 * (heel * 0.7 + toe * 0.5)
+		var knock: float = sin(TAU * 135.0 * t) * exp(-t / 0.016) * 0.35
+		out[i] = scuff + knock
+	return _finish(out, 0.5)
+
+
+static func _build_reload() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.40)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x4e10
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.55)
+		lp2 = lerpf(lp2, lp, 0.12)
+		# magazine sliding out and back in
+		var slide: float = 0.0
+		if t > 0.02 and t < 0.11:
+			slide = (lp - lp2) * sin((t - 0.02) / 0.09 * PI) * 0.55
+		elif t > 0.15 and t < 0.24:
+			slide = (lp - lp2) * sin((t - 0.15) / 0.09 * PI) * 0.65
+		out[i] = slide
+	_add_click(out, 0.015, 0.45, 1500.0, 0.008, rng)
+	_add_click(out, 0.175, 0.7, 430.0, 0.018, rng)
+	_add_click(out, 0.195, 0.45, 1300.0, 0.009, rng)
+	_add_click(out, 0.275, 0.55, 900.0, 0.010, rng)
+	_add_click(out, 0.315, 0.65, 1500.0, 0.011, rng)
+	return _finish(out, 0.58)
+
+
+static func _build_shell() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.22)
+	_add_ping(out, 0.0, 0.6, 3840.0, 0.040, 0.4)
+	_add_ping(out, 0.0, 0.35, 5720.0, 0.028, 0.0)
+	_add_ping(out, 0.085, 0.3, 4210.0, 0.026, 0.3)
+	_add_ping(out, 0.135, 0.18, 4980.0, 0.020, 0.0)
+	return _finish(out, 0.36)
+
+
+static func _build_tyre() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.42)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x7a2e
+	var phase: float = 0.0
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var u: float = t / 0.42
+		var env: float = sin(clampf(u, 0.0, 1.0) * PI)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.42)
+		lp2 = lerpf(lp2, lp, 0.18)
+		var f: float = 1420.0 - 260.0 * u + 60.0 * sin(t * 46.0)
+		phase += f / float(RATE)
+		var squeal: float = sin(phase * TAU) + 0.30 * sin(phase * TAU * 2.0 + 0.5) + 0.12 * sin(phase * TAU * 3.0)
+		out[i] = (squeal * 0.42 + (lp - lp2) * 1.4) * env
+	return _finish(out, 0.6)
+
+
+static func _build_hit() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.14)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x4817
+	var lp: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.07)
+		var tick: float = white * 0.8 * exp(-t / 0.0035) + (white - lp) * 0.5 * exp(-t / 0.015)
+		out[i] = tick + lp * 1.6 * exp(-t / 0.035) + sin(TAU * 260.0 * t) * 0.35 * exp(-t / 0.018)
+	_add_ping(out, 0.008, 0.22, 2100.0, 0.04, 0.6)
+	return _finish(out, 0.78)
+
+
+static func _build_holster() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.26)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x4015
+	_add_click(out, 0.0, 0.5, 1750.0, 0.008, rng)
+	_add_click(out, 0.07, 0.65, 520.0, 0.014, rng)
+	_add_click(out, 0.16, 0.4, 1250.0, 0.009, rng)
+	return _finish(out, 0.5)
+
+
+static func _build_splash() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.55)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x59a5
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = minf(1.0, t * 180.0) * exp(-t / 0.16)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.34)
+		lp2 = lerpf(lp2, lp, 0.08)
+		out[i] = ((lp - lp2) * 2.0 + lp * 0.9) * env
+	for k in range(5):
+		_add_ping(out, rng.randf_range(0.03, 0.2), 0.14, rng.randf_range(420.0, 980.0), 0.025, 0.3)
+	return _finish(out, 0.6)
+
+
+# ---------------------------------------------------------------------------
+# Radio: squelch bursts, beeps and a formant-synthesised fallback voice.
+# ---------------------------------------------------------------------------
+
+static func _build_radio_on() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.26)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x0a11
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var ph: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		# key-up beep: two short tones
+		var beep_env: float = 0.0
+		if t < 0.035:
+			beep_env = minf(1.0, t * 400.0) * minf(1.0, (0.035 - t) * 300.0)
+		elif t > 0.045 and t < 0.075:
+			beep_env = minf(1.0, (t - 0.045) * 400.0) * minf(1.0, (0.075 - t) * 300.0)
+		ph += 1480.0 / float(RATE)
+		var beep: float = sin(ph * TAU) * beep_env * 0.5
+		# squelch burst after the beep
+		var sq_env: float = 0.0
+		if t > 0.075:
+			sq_env = exp(-(t - 0.075) / 0.050) * minf(1.0, (t - 0.075) * 500.0)
+		lp = lerpf(lp, white, 0.38)
+		hp = lerpf(hp, white, 0.9)
+		var radio_band: float = (lp - hp) * 2.4 + lp * 0.8
+		var crackle: float = 1.0 if rng.randf() > 0.22 else rng.randf_range(-1.2, 1.2)
+		out[i] = beep + radio_band * crackle * sq_env * 0.8
+	return _finish(out, 0.5)
+
+
+static func _build_radio_off() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.2)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x0ff1
+	var lp: float = 0.0
+	var hp: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var white: float = rng.randf() * 2.0 - 1.0
+		lp = lerpf(lp, white, 0.40)
+		hp = lerpf(hp, white, 0.92)
+		var env: float = exp(-t / 0.038) * minf(1.0, t * 900.0)
+		var crackle: float = 1.0 if rng.randf() > 0.25 else rng.randf_range(-1.4, 1.4)
+		var click: float = white * 0.8 * exp(-t / 0.003)
+		out[i] = ((lp - hp) * 2.6 + lp * 0.9) * crackle * env * 0.85 + click
+	return _finish(out, 0.48)
+
+
+## Unintelligible police-radio babble: glottal pulse train through two moving
+## formant band-passes (state-variable filters), chopped into syllables and
+## band-limited like a car radio speaker. Used when OS text-to-speech is not
+## available.
+static func _build_garble() -> AudioStreamWAV:
+	var duration: float = 0.82
+	var out: PackedFloat32Array = _make_out(duration)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0x1ad10
+	var f0: float = rng.randf_range(104.0, 124.0)
+	var glot_phase: float = 0.0
+	var syll_left: float = 0.0
+	var syll_len: float = 0.1
+	var pause_left: float = 0.0
+	var syll_since_pause: int = 0
+	var f1: float = 620.0
+	var f2: float = 1400.0
+	var f1_target: float = 620.0
+	var f2_target: float = 1400.0
+	var band1: float = 0.0
+	var band2: float = 0.0
+	var low1: float = 0.0
+	var low2: float = 0.0
+	var radio_hp: float = 0.0
+	var radio_lp: float = 0.0
+	var dt: float = 1.0 / float(RATE)
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		# syllable / gap sequencing with a breath pause every few syllables
+		if syll_left > 0.0:
+			syll_left -= dt
+		elif pause_left > 0.0:
+			pause_left -= dt
+		elif t < duration - 0.14:
+			if syll_since_pause >= rng.randi_range(4, 7):
+				pause_left = rng.randf_range(0.055, 0.095)
+				syll_since_pause = 0
+			else:
+				syll_len = rng.randf_range(0.058, 0.120)
+				syll_left = syll_len
+				syll_since_pause += 1
+				# vowel targets (approximate F1/F2 for a range of vowels)
+				match rng.randi_range(0, 5):
+					0:
+						f1_target = 730.0
+						f2_target = 1090.0
+					1:
+						f1_target = 530.0
+						f2_target = 1840.0
+					2:
+						f1_target = 390.0
+						f2_target = 1990.0
+					3:
+						f1_target = 570.0
+						f2_target = 840.0
+					4:
+						f1_target = 440.0
+						f2_target = 1020.0
+					_:
+						f1_target = 660.0
+						f2_target = 1720.0
+				if rng.randf() < 0.16:
+					# fricative-like hiss instead of a vowel
+					f1_target = 1900.0
+					f2_target = 2800.0
+					syll_left = minf(rng.randf_range(0.035, 0.060), syll_len)
+					syll_len = syll_left
+		# quick attack and release inside each syllable
+		var env: float = 0.0
+		if syll_left > 0.0:
+			var elapsed: float = syll_len - syll_left
+			env = minf(1.0, elapsed / 0.014) * minf(1.0, syll_left / 0.026)
+		f1 = lerpf(f1, f1_target, 0.0030)
+		f2 = lerpf(f2, f2_target, 0.0038)
+		# glottal source: band-limited pulse train with slight pitch movement
+		var pitch: float = f0 * (1.0 + 0.06 * sin(t * 9.0) + 0.04 * sin(t * 23.0))
+		glot_phase += pitch / float(RATE)
+		if glot_phase >= 1.0:
+			glot_phase -= 1.0
+		var g: float = glot_phase * TAU
+		var source: float = sin(g) * 0.62 + sin(g * 2.0) * 0.34 + sin(g * 3.0) * 0.22 + sin(g * 4.0) * 0.14 + sin(g * 5.0) * 0.08
+		source += (rng.randf() * 2.0 - 1.0) * 0.24
+		# state-variable band-passes at F1 and F2 (formants)
+		var fc1: float = 2.0 * sin(PI * clampf(f1, 180.0, 3000.0) / float(RATE))
+		var fc2: float = 2.0 * sin(PI * clampf(f2, 300.0, 3200.0) / float(RATE))
+		low1 += fc1 * band1
+		var high1: float = source - low1 - 0.30 * band1
+		band1 += fc1 * high1
+		low2 += fc2 * band2
+		var high2: float = source - low2 - 0.22 * band2
+		band2 += fc2 * high2
+		var voiced: float = band1 * 0.85 + band2 * 0.50 + source * 0.05
+		# radio speaker band-limit (cut lows, roll off highs) + soft overdrive
+		radio_hp = lerpf(radio_hp, voiced, 0.10)
+		radio_lp = lerpf(radio_lp, voiced - radio_hp, 0.52)
+		var radio: float = clampf((radio_lp * 2.2 + radio_hp * 0.3) * 1.5, -1.25, 1.25)
+		var hiss: float = (rng.randf() * 2.0 - 1.0) * 0.035
+		out[i] = radio * env + hiss * (0.35 + 0.65 * env)
+	# fade in/out to avoid clicks
+	var fade: int = int(0.012 * float(RATE))
+	for i in range(fade):
+		var k: float = float(i) / float(fade)
+		out[i] *= k
+		out[out.size() - 1 - i] *= k
+	return _finish(out, 0.55)
+
+
+# ---------------------------------------------------------------------------
+# Siren: looping wail (3.0 s = two 1.5 s sweeps), rich horn harmonics.
+# ---------------------------------------------------------------------------
+
+static func _build_siren() -> AudioStreamWAV:
+	# 3.0 s = two 1.5 s wail sweeps. The mean frequency is 930 Hz, so each
+	# sweep holds exactly 1395 cycles: the phase lands back on zero at the loop.
+	var duration: float = 3.0
+	var out: PackedFloat32Array = _make_out(duration)
+	var phase: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var sweep: float = fposmod(t / 1.5, 1.0)
+		var freq: float = 650.0 + 560.0 * (0.5 - 0.5 * cos(sweep * TAU))
+		phase += freq / float(RATE)
+		# soft horn harmonics from a shaped phase
+		var s: float = sin(phase * TAU) * 0.58 + sin(phase * TAU * 2.0) * 0.22 + sin(phase * TAU * 3.0) * 0.12 + sin(phase * TAU * 4.0) * 0.06
+		# slow swell so the wail breathes like a real siren rotor
+		var swell: float = 0.86 + 0.14 * sin(sweep * TAU * 2.0 + 0.6)
+		out[i] = s * swell
+	return _finish(out, 0.7, true)
+
+
+static func _build_default() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.12)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 0xdefa
+	_add_click(out, 0.0, 0.5, 900.0, 0.012, rng)
+	return _finish(out, 0.5)

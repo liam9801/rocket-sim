@@ -255,16 +255,11 @@ func _add_box_collider(body: StaticBody3D, size: Vector3, center: Vector3) -> vo
 # ---------------------------------------------------------------------------
 
 func _pick_interior_anchor() -> Vector2:
-	var candidates: Array[Vector2] = [
-		Vector2(1700.0, 900.0), Vector2(1500.0, 900.0), Vector2(1900.0, 1000.0),
-		Vector2(2100.0, 800.0), Vector2(1300.0, 700.0),
-	]
-	for c: Vector2 in candidates:
-		if WorldData.is_water(c):
-			continue
-		if WorldData.nearest_road(c, 150.0).is_empty():
-			return c
-	return candidates[0]
+	# Interiors are built far outside the baked world, the same way the shops
+	# are. That ground is flat, there are no chunks to stream there and the
+	# water check can never fire: the old anchors (1700, 900) etc. sat in the
+	# bay, so the "back on dry land" reset teleported Liam straight back out.
+	return Vector2(-12000.0, 12000.0)
 
 
 func _build_interior() -> void:

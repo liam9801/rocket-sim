@@ -82,6 +82,12 @@ const WHEEL_LOCAL: Array[Vector3] = [
 	Vector3(0.85, WHEEL_MOUNT_Y, 1.32),
 ]
 
+const CRASH_MIN_IMPACT: float = 3.6
+const CRASH_COOLDOWN: float = 0.35
+const DAMAGE_BUCKET: float = 12.0
+const LIGHT_DAMAGE: float = 65.0
+const MAX_FX: int = 44
+
 var paint_color: Color = Color(0.62, 0.07, 0.08)
 
 var throttle: float = 0.0
@@ -144,6 +150,20 @@ var _door_cavity: MeshInstance3D = null
 var _door_open: float = 0.0
 var _door_target: float = 0.0
 var _door_hold: float = 0.0
+var _body_instance: MeshInstance3D = null
+var _damage_bucket: int = 0
+var _contact_impact: float = 0.0
+var _contact_point: Vector3 = Vector3.ZERO
+var _contact_normal: Vector3 = Vector3.UP
+var _fx: Array[Dictionary] = []
+var _fx_spark_mat: StandardMaterial3D = null
+var _fx_smoke_mat: StandardMaterial3D = null
+var _fx_dust_mat: StandardMaterial3D = null
+var _fx_engine_mat: StandardMaterial3D = null
+var _fx_spark_mesh: BoxMesh = null
+var _fx_puff_mesh: SphereMesh = null
+var _smoke_timer: float = 0.0
+var _tyre_smoke_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -158,7 +178,8 @@ func _ready() -> void:
 	angular_damp = 0.05
 	continuous_cd = true
 	can_sleep = false
-	contact_monitor = false
+	contact_monitor = true
+	max_contacts_reported = 8
 
 	var lower_shape: BoxShape3D = BoxShape3D.new()
 	lower_shape.size = Vector3(1.86, 0.58, 4.26)
@@ -179,12 +200,13 @@ func _ready() -> void:
 	physics_material.bounce = 0.05
 	physics_material_override = physics_material
 
-	var body_instance: MeshInstance3D = MeshInstance3D.new()
-	body_instance.name = "Body"
-	body_instance.mesh = CarMesh.build_body(paint_color)
-	body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(body_instance)
+	_body_instance = MeshInstance3D.new()
+	_body_instance.name = "Body"
+	_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+	_body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(_body_instance)
 	_build_door()
+	_build_fx()
 
 	_brake_material = CarMesh.lamp_material(Color(0.35, 0.02, 0.02), Color(1.0, 0.06, 0.03))
 	var brake_instance: MeshInstance3D = MeshInstance3D.new()
@@ -265,6 +287,13 @@ func respawn() -> void:
 		_door_cavity.visible = false
 	_prev_velocity = Vector3.ZERO
 	_crash_cd = 0.0
+	_contact_impact = 0.0
+	_contact_point = Vector3.ZERO
+	_contact_normal = Vector3.UP
+	_smoke_timer = 0.0
+	_tyre_smoke_timer = 0.0
+	_clear_fx()
+	_refresh_damage_state(true)
 	for i in range(4):
 		_compression[i] = 0.0
 		_prev_compression[i] = 0.0
@@ -321,27 +350,81 @@ func _physics_process(delta: float) -> void:
 	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
+	_update_fx(delta)
+	_update_tyre_fx(delta)
+	_update_damage_fx(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
 		_audio.set_rain(road_wetness)
 
 
-## Detect sudden velocity changes from hitting buildings, poles or other cars:
-## add body damage, play a crunch and let the camera rig / HUD react.
+## Read real physics contacts for crash reporting. Collision forces still run
+## in the engine; here we only capture the strongest contact of this step.
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	var count: int = state.get_contact_count()
+	if count <= 0:
+		return
+	var inv_mass: float = 1.0 / maxf(mass, 1.0)
+	for i in range(count):
+		var other: Object = state.get_contact_collider_object(i)
+		if other == null or other == self:
+			continue
+		var normal: Vector3 = state.get_contact_local_normal(i)
+		if normal.length_squared() < 0.0001:
+			normal = Vector3.UP
+		else:
+			normal = normal.normalized()
+		var rel_vel: Vector3 = state.linear_velocity - state.get_contact_collider_velocity_at_position(i)
+		var closing: float = absf(rel_vel.dot(normal))
+		var impulse_speed: float = state.get_contact_impulse(i).length() * inv_mass
+		var severity: float = maxf(closing, impulse_speed)
+		if severity > _contact_impact:
+			_contact_impact = severity
+			_contact_point = state.transform * state.get_contact_local_position(i)
+			_contact_normal = normal
+
+
+## Detect sudden velocity changes and real physics contacts from hitting
+## buildings, fences, poles or other cars: add body damage, play a crunch and
+## let the camera rig / HUD react.
 func _update_crash(delta: float) -> void:
 	_crash_cd = maxf(0.0, _crash_cd - delta)
 	var v: Vector3 = linear_velocity
 	var dv: Vector3 = Vector3(v.x - _prev_velocity.x, 0.0, v.z - _prev_velocity.z)
-	var impact: float = dv.length()
+	var dv_impact: float = dv.length()
 	_prev_velocity = v
-	if _crash_cd > 0.0 or impact < 3.6 or not driver_inside:
+	var contact_impact: float = _contact_impact
+	var has_contact: bool = contact_impact > 0.001
+	var contact_point: Vector3 = _contact_point
+	var contact_normal: Vector3 = _contact_normal
+	_contact_impact = 0.0
+	if _crash_cd > 0.0 or not driver_inside:
 		return
-	_crash_cd = 0.35
-	damage = clampf(damage + impact * 0.85, 0.0, 100.0)
-	crashed.emit(impact)
-	if _crash_player != null and impact > 4.5:
+	var impact: float = dv_impact
+	var hit_point: Vector3 = Vector3.ZERO
+	var hit_normal: Vector3 = Vector3.UP
+	var used_contact: bool = false
+	if has_contact:
+		impact = maxf(impact * 0.90, contact_impact)
+		if contact_impact >= CRASH_MIN_IMPACT * 0.75:
+			hit_point = contact_point
+			hit_normal = contact_normal
+			used_contact = true
+	if impact < CRASH_MIN_IMPACT:
+		return
+	_crash_cd = CRASH_COOLDOWN
+	if not used_contact:
+		var dir: Vector3 = dv.normalized() if dv_impact > 0.001 else -global_transform.basis.z
+		hit_normal = dir
+		hit_point = global_position - dir * 2.0 + global_transform.basis.y * 0.55
+	var strength: float = clampf(impact, CRASH_MIN_IMPACT, 28.0)
+	damage = clampf(damage + strength * 0.85, 0.0, 100.0)
+	_refresh_damage_state()
+	_spawn_crash_fx(hit_point, hit_normal, strength)
+	crashed.emit(strength)
+	if _crash_player != null and strength > 4.5:
 		_crash_player.stream = Sfx.stream("crash")
-		_crash_player.volume_db = clampf(-15.0 + impact * 1.1, -14.0, -2.0)
+		_crash_player.volume_db = clampf(-15.0 + strength * 1.1, -14.0, -2.0)
 		_crash_player.pitch_scale = randf_range(0.86, 1.12)
 		_crash_player.play()
 
@@ -350,6 +433,30 @@ func power_factor() -> float:
 	if flooded:
 		return 0.0
 	return clampf(1.0 - damage * 0.0035, 0.62, 1.0)
+
+
+## Apply damage consequences: rebuild the crumpled mesh only on coarse damage
+## buckets, and repair the lights when the car is clean again.
+func _refresh_damage_state(force: bool = false) -> void:
+	_refresh_body_damage(force)
+	if headlights_on:
+		set_headlights(true)
+
+
+func _refresh_body_damage(force: bool = false) -> void:
+	var bucket: int = clampi(int(floor(damage / DAMAGE_BUCKET)), 0, 8)
+	if not force and bucket == _damage_bucket:
+		return
+	_damage_bucket = bucket
+	if _body_instance != null and is_instance_valid(_body_instance):
+		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+
+
+func _steering_pull() -> float:
+	if damage < 30.0:
+		return 0.0
+	var severity: float = clampf((damage - 30.0) / 70.0, 0.0, 1.0)
+	return 0.055 * severity
 
 
 # ---------------------------------------------------------------------------
@@ -407,18 +514,14 @@ func _update_door(delta: float) -> void:
 
 func set_paint(color: Color) -> void:
 	paint_color = color
-	var body: MeshInstance3D = get_node_or_null("Body") as MeshInstance3D
-	if body != null:
-		body.mesh = CarMesh.build_body(paint_color)
+	damage = 0.0
+	_refresh_damage_state(true)
 	_build_door()
 
 
 ## Take over a stolen traffic / police car: same physics car, new paint and spot.
 func adopt_stolen(spawn_t: Transform3D, new_paint: Color) -> void:
 	paint_color = new_paint
-	var body: MeshInstance3D = get_node_or_null("Body") as MeshInstance3D
-	if body != null:
-		body.mesh = CarMesh.build_body(paint_color)
 	_spawn = spawn_t
 	respawn()
 	global_transform = spawn_t
@@ -488,7 +591,9 @@ func _read_input(delta: float) -> void:
 	var steer_rate: float = lerpf(STEER_RATE_LOW, STEER_RATE_HIGH, clampf(speed_abs / 38.0, 0.0, 1.0))
 	if absf(steer_input) < 0.08:
 		steer_rate *= STEER_CENTRE_BOOST
-	_steer_angle = lerpf(_steer_angle, max_steer * steer_input, 1.0 - exp(-steer_rate * delta))
+	var pull: float = _steering_pull() * clampf(speed_abs / 12.0, 0.0, 1.0)
+	var target_steer: float = clampf(max_steer * steer_input + pull, -max_steer, max_steer)
+	_steer_angle = lerpf(_steer_angle, target_steer, 1.0 - exp(-steer_rate * delta))
 
 
 func _update_drivetrain(delta: float) -> void:
@@ -803,6 +908,12 @@ func _update_aero() -> void:
 	var forward_speed: float = linear_velocity.dot(-global_transform.basis.z)
 	var speed_norm: float = clampf(absf(forward_speed) / 60.0, 0.0, 1.0)
 	apply_central_force(-global_transform.basis.y * speed_norm * speed_norm * DOWNFORCE_COEFF * 3600.0)
+	# Mild high-speed lateral damping keeps fast lane changes settled while
+	# leaving low-speed turn-in and handbrake drifts untouched.
+	var lateral_speed: float = linear_velocity.dot(global_transform.basis.x)
+	if absf(lateral_speed) > 0.15 and absf(forward_speed) > 16.0:
+		var lateral_damp: float = clampf((absf(forward_speed) - 16.0) / 18.0, 0.0, 1.0)
+		apply_central_force(-global_transform.basis.x * lateral_speed * lateral_damp * 140.0)
 
 
 static func _tyre_curve(slip: float, peak: float, slide: float) -> float:
@@ -849,8 +960,12 @@ func _update_wheel_visuals() -> void:
 
 func set_headlights(enabled: bool) -> void:
 	headlights_on = enabled
-	for light: SpotLight3D in _headlights:
-		light.visible = enabled
+	var dim: float = lerpf(1.0, 0.45, clampf((damage - 35.0) / 65.0, 0.0, 1.0))
+	for i in range(_headlights.size()):
+		var light: SpotLight3D = _headlights[i]
+		var broken: bool = damage >= LIGHT_DAMAGE and i == 0
+		light.visible = enabled and not broken
+		light.light_energy = 3.0 * dim
 
 
 func toggle_headlights() -> void:
@@ -871,6 +986,168 @@ func reset_to_road() -> void:
 		Vector3(point.x, WorldData.driving_surface_height(point) + 0.12, point.y)
 	)
 	respawn()
+
+
+# ---------------------------------------------------------------------------
+# Lightweight crash, damage and tyre effects (capped; no particle systems)
+# ---------------------------------------------------------------------------
+
+func _build_fx() -> void:
+	_fx_spark_mat = _fx_material(Color(1.0, 0.72, 0.25), 1.0)
+	_fx_smoke_mat = _fx_material(Color(0.62, 0.63, 0.64), 0.42)
+	_fx_dust_mat = _fx_material(Color(0.55, 0.48, 0.36), 0.38)
+	_fx_engine_mat = _fx_material(Color(0.20, 0.20, 0.21), 0.52)
+	_fx_spark_mesh = BoxMesh.new()
+	_fx_spark_mesh.size = Vector3(0.045, 0.045, 0.17)
+	_fx_puff_mesh = SphereMesh.new()
+	_fx_puff_mesh.radius = 0.22
+	_fx_puff_mesh.height = 0.44
+	_fx_puff_mesh.radial_segments = 6
+	_fx_puff_mesh.rings = 3
+
+
+func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(color.r, color.g, color.b, alpha)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if alpha < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	return mat
+
+
+func _add_fx_node(node: Node3D, pos: Vector3, ttl: float, velocity: Vector3, gravity: float, grow: float, spin: Vector3, drag: float) -> void:
+	if _fx.size() >= MAX_FX:
+		var oldest: Dictionary = _fx.pop_front() as Dictionary
+		var old_node: Node3D = oldest.get("node") as Node3D
+		if old_node != null and is_instance_valid(old_node):
+			old_node.queue_free()
+	var parent: Node = get_parent()
+	if parent == null:
+		parent = self
+	parent.add_child(node)
+	node.top_level = true
+	node.global_position = pos
+	_fx.append({
+		"node": node, "ttl": ttl, "life": ttl, "vel": velocity,
+		"gravity": gravity, "grow": grow, "spin": spin, "drag": drag,
+		"base_scale": node.scale,
+	})
+
+
+func _spawn_smoke_puff(pos: Vector3, velocity: Vector3, scale: float, material: StandardMaterial3D, ttl: float, grow: float) -> void:
+	if _fx_puff_mesh == null:
+		return
+	var puff: MeshInstance3D = MeshInstance3D.new()
+	puff.mesh = _fx_puff_mesh
+	puff.material_override = material
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	puff.scale = Vector3.ONE * scale
+	_add_fx_node(puff, pos, ttl, velocity, -0.55, grow, Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)), 1.4)
+
+
+func _spawn_spark(pos: Vector3, velocity: Vector3, scale: float, ttl: float) -> void:
+	if _fx_spark_mesh == null:
+		return
+	var spark: MeshInstance3D = MeshInstance3D.new()
+	spark.mesh = _fx_spark_mesh
+	spark.material_override = _fx_spark_mat
+	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spark.scale = Vector3.ONE * scale
+	spark.rotation = Vector3(randf_range(0.0, TAU), randf_range(0.0, TAU), randf_range(0.0, TAU))
+	_add_fx_node(spark, pos, ttl, velocity, 9.0, 0.0, Vector3(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0), randf_range(-12.0, 12.0)), 0.4)
+
+
+func _spawn_crash_fx(point: Vector3, normal: Vector3, strength: float) -> void:
+	var power: float = clampf(strength / 18.0, 0.25, 1.5)
+	var sparks: int = clampi(int(round(3.0 + power * 4.0)), 3, 8)
+	var origin: Vector3 = point + normal * 0.08
+	for i in range(sparks):
+		var spread: Vector3 = Vector3(randf_range(-1.0, 1.0), randf_range(0.15, 1.15), randf_range(-1.0, 1.0))
+		var dir: Vector3 = (normal * 0.65 + spread).normalized()
+		_spawn_spark(origin, dir * randf_range(2.5, 5.5 + power * 4.0), randf_range(0.65, 1.25), randf_range(0.20, 0.42))
+	var puffs: int = clampi(int(round(1.0 + power * 1.6)), 1, 4)
+	for i in range(puffs):
+		var dust: bool = strength < 10.0 or i % 2 == 1
+		var mat: StandardMaterial3D = _fx_dust_mat if dust else _fx_smoke_mat
+		var vel: Vector3 = normal * randf_range(0.4, 1.3) + Vector3(randf_range(-0.7, 0.7), randf_range(0.5, 1.2), randf_range(-0.7, 0.7))
+		_spawn_smoke_puff(origin + Vector3(randf_range(-0.25, 0.25), randf_range(0.0, 0.25), randf_range(-0.25, 0.25)), vel, randf_range(0.65, 1.25), mat, randf_range(0.45, 0.80), 1.8)
+
+
+func _update_fx(delta: float) -> void:
+	for i in range(_fx.size() - 1, -1, -1):
+		var entry: Dictionary = _fx[i]
+		var node: Node3D = entry["node"] as Node3D
+		var ttl: float = float(entry["ttl"]) - delta
+		if ttl <= 0.0 or node == null or not is_instance_valid(node):
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+			_fx.remove_at(i)
+			continue
+		entry["ttl"] = ttl
+		var vel: Vector3 = entry["vel"] as Vector3
+		var drag: float = float(entry["drag"])
+		if drag > 0.0:
+			vel *= exp(-drag * delta)
+		vel.y -= float(entry["gravity"]) * delta
+		node.global_position += vel * delta
+		entry["vel"] = vel
+		var spin: Vector3 = entry["spin"] as Vector3
+		if spin != Vector3.ZERO:
+			node.rotation += spin * delta
+		var grow: float = float(entry["grow"])
+		if grow > 0.0:
+			var life: float = maxf(float(entry["life"]), 0.001)
+			var base: Vector3 = entry["base_scale"] as Vector3
+			node.scale = base * (1.0 + grow * (1.0 - ttl / life))
+		_fx[i] = entry
+
+
+func _clear_fx() -> void:
+	for entry: Dictionary in _fx:
+		var node: Node3D = entry.get("node") as Node3D
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_fx.clear()
+
+
+func _update_tyre_fx(delta: float) -> void:
+	_tyre_smoke_timer = maxf(0.0, _tyre_smoke_timer - delta)
+	if _tyre_smoke_timer > 0.0 or not driver_inside:
+		return
+	var sliding: bool = wheelspin > 0.32 or (slip_amount > 0.30 and absf(speed_mps) > 3.0)
+	if not sliding:
+		return
+	var wheel: int = -1
+	if _touching[2] and _wheel_load[2] > 20.0:
+		wheel = 2
+	elif _touching[3] and _wheel_load[3] > 20.0:
+		wheel = 3
+	if wheel < 0:
+		return
+	_tyre_smoke_timer = 0.085
+	var pos: Vector3 = global_position + _contact_offset[wheel] + Vector3(0.0, 0.10, 0.0)
+	var dust: bool = surface_label == "grass" or surface_label == "gravel" or surface_label == "concrete"
+	var mat: StandardMaterial3D = _fx_dust_mat if dust else _fx_smoke_mat
+	var vel: Vector3 = linear_velocity * 0.12 + Vector3(randf_range(-0.5, 0.5), randf_range(0.35, 0.85), randf_range(-0.5, 0.5))
+	_spawn_smoke_puff(pos, vel, randf_range(0.45, 0.75), mat, randf_range(0.40, 0.60), 2.0)
+
+
+func _update_damage_fx(delta: float) -> void:
+	if damage < 55.0 or flooded:
+		return
+	_smoke_timer = maxf(0.0, _smoke_timer - delta)
+	if _smoke_timer > 0.0:
+		return
+	var severity: float = clampf((damage - 55.0) / 45.0, 0.0, 1.0)
+	_smoke_timer = lerpf(0.24, 0.10, severity)
+	var pos: Vector3 = global_transform * Vector3(0.0, 0.88, -1.45)
+	var vel: Vector3 = global_transform.basis.y * randf_range(0.9, 1.5) + linear_velocity * 0.12 + Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.25, 0.25))
+	_spawn_smoke_puff(pos, vel, randf_range(0.40, 0.72), _fx_engine_mat, randf_range(0.55, 0.85), 2.1)
+
+
+func _exit_tree() -> void:
+	_clear_fx()
 
 
 func gear_label() -> String:

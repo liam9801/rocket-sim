@@ -1,13 +1,23 @@
 class_name ShopManager
 extends Node3D
 ## Supermarkets (selling Zombik energy drinks and snacks) and gun shops. Each
-## shop is a small shopfront on a footpath, with a glowing pad and a map marker.
+## shop sits in a real OSM building (the baked box is replaced by a custom
+## shopfront on the same footprint) and can be entered: press Y at the door to
+## walk into its interior, then press Y at the counter to open the shop menu.
 
-const INTERACT_RANGE: float = 3.4
+const INTERACT_RANGE: float = 2.9
+const COUNTER_RANGE: float = 2.1
+const INSIDE_DOOR_RANGE: float = 1.0
 const ZOMBIK_MAX: int = 8
+const HOME_ANCHOR: Vector2 = Vector2(1918.2, -484.3)
+
+var at_shop: int = -1
 
 var _spots: Array[Dictionary] = []
 var _avoid: Array[Vector2] = []
+var _last_outside_pos: Vector3 = Vector3.ZERO
+var _last_outside_yaw: float = 0.0
+var _last_name: String = ""
 
 
 func setup(origin: Vector3, avoid_points: Array[Vector2] = []) -> void:
@@ -15,226 +25,204 @@ func setup(origin: Vector3, avoid_points: Array[Vector2] = []) -> void:
 		return
 	_avoid = avoid_points.duplicate()
 	var origin2: Vector2 = Vector2(origin.x, origin.z)
-	var home_anchor: Vector2 = Vector2(1918.2, -484.3)
-	# 0: supermarket near spawn, 1: supermarket near home, 2: gun shop near
-	# home, 3: gun shop on the way across town.
-	_place_shop(0, "supermarket", "Garden City Market", origin2, 45.0, 190.0, 40.0)
-	_place_shop(1, "supermarket", "Cruikshank Corner Store", home_anchor, 30.0, 170.0, 40.0)
-	_place_shop(2, "gun_shop", "Cruikshank Firearms", home_anchor, 25.0, 190.0, 30.0)
-	_place_shop(3, "gun_shop", "Port Gun & Ammo", origin2, 120.0, 480.0, 40.0)
-
-
-func _place_shop(index: int, kind: String, shop_name: String, anchor: Vector2, min_d: float, max_d: float, min_gap: float) -> void:
-	var candidates: Array[int] = WorldData.roads_in_radius(anchor, max_d + 40.0, 700)
-	if candidates.is_empty():
-		return
-	# deterministic ordering: closest roads to the anchor first
-	var ranked: Array[Dictionary] = []
-	for idx: int in candidates:
-		var road: RoadData = WorldData.roads[idx]
-		if not road.is_drivable() or road.is_bridge:
+	var used_points: Array[Vector2] = _avoid.duplicate()
+	# index, kind, name, anchor, min_d, max_d, min_gap
+	var defs: Array[Array] = [
+		["supermarket", "Garden City Market", origin2, 40.0, 220.0, 45.0],
+		["supermarket", "Cruikshank Corner Store", HOME_ANCHOR, 35.0, 200.0, 45.0],
+		["gun_shop", "Cruikshank Firearms", HOME_ANCHOR, 35.0, 220.0, 40.0],
+		["gun_shop", "Port Gun & Ammo", origin2, 120.0, 520.0, 45.0],
+	]
+	for i in range(defs.size()):
+		var kind: String = String(defs[i][0])
+		var shop_name: String = String(defs[i][1])
+		var anchor: Vector2 = defs[i][2] as Vector2
+		var min_d: float = float(defs[i][3])
+		var max_d: float = float(defs[i][4])
+		var min_gap: float = float(defs[i][5])
+		var sites: Array[Dictionary] = ShopSite.pick_sites(anchor, min_d, max_d, 1, used_points, min_gap)
+		if sites.is_empty():
+			# Fall back to a wider search so a shop is never missing.
+			sites = ShopSite.pick_sites(anchor, min_d * 0.4, max_d * 1.7, 1, used_points, min_gap * 0.6)
+		if sites.is_empty():
 			continue
-		if road.road_class < 4 or road.road_class > 6 or road.length < 24.0:
-			continue
-		var hit: Dictionary = road.closest_point(anchor)
-		ranked.append({"idx": idx, "road": road, "dist": float(hit["distance"]), "offset": float(hit["offset"])})
-	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) < float(b["dist"]))
-	var chosen: Dictionary = {}
-	for pass_index in range(2):
-		for info: Dictionary in ranked:
-			var road: RoadData = info["road"] as RoadData
-			var offset: float = clampf(float(info["offset"]), 6.0, road.length - 6.0)
-			# try a few offsets around the closest point if the first is taken
-			var offsets: Array[float] = [offset, clampf(offset + 9.0, 6.0, road.length - 6.0), clampf(offset - 9.0, 6.0, road.length - 6.0)]
-			for off: float in offsets:
-				var point: Vector2 = road.point_at_offset(off)
-				var dir: Vector2 = road.direction_at_offset(off)
-				var right: Vector2 = Vector2(-dir.y, dir.x)
-				for side: float in [1.0, -1.0]:
-					var spot_pos: Vector2 = point + right * side * (road.width * 0.5 + 2.0)
-					if spot_pos.distance_to(anchor) < min_d or spot_pos.distance_to(anchor) > max_d:
-						continue
-					if WorldData.is_water(spot_pos) or WorldData.is_water(point):
-						continue
-					if _near_carriageway(spot_pos):
-						continue
-					if _blocked(spot_pos, min_gap if pass_index == 0 else 22.0):
-						continue
-					chosen = {"pos": spot_pos, "face": -right * side, "dir": dir}
-					break
-				if not chosen.is_empty():
-					break
-			if not chosen.is_empty():
-				break
-		if not chosen.is_empty():
-			break
-	if chosen.is_empty():
-		return
-	_create_shop(index, kind, shop_name, chosen["pos"] as Vector2, chosen["face"] as Vector2)
+		var site: Dictionary = sites[0]
+		used_points.append(site["door"] as Vector2)
+		used_points.append(site["center"] as Vector2)
+		WorldData.excluded_buildings[int(site["building"])] = true
+		_create_shop(_spots.size(), kind, shop_name, site)
 
 
-func _blocked(spot_pos: Vector2, gap: float) -> bool:
-	for spot: Dictionary in _spots:
-		if (spot["pos"] as Vector2).distance_to(spot_pos) < gap:
-			return true
-	for p: Vector2 in _avoid:
-		if p.distance_to(spot_pos) < 12.0:
-			return true
-	return false
-
-
-func _near_carriageway(p: Vector2) -> bool:
-	var nearby: Array[int] = WorldData.roads_in_radius(p, 16.0, 40)
-	for idx: int in nearby:
-		var r: RoadData = WorldData.roads[idx]
-		if not r.is_drivable():
-			continue
-		var hit: Dictionary = r.closest_point(p)
-		if float(hit["distance"]) <= r.width * 0.5 + 1.15:
-			return true
-	return false
-
-
-func _create_shop(index: int, kind: String, shop_name: String, pos: Vector2, face_dir: Vector2) -> void:
-	var gy: float = WorldData.driving_surface_height(pos)
-	var root: Node3D = Node3D.new()
-	root.name = "Shop_%d_%s" % [index, kind]
-	add_child(root)
-	root.position = Vector3(pos.x, gy, pos.y)
-	var yaw: float = atan2(-face_dir.x, -face_dir.y)
-	root.rotation.y = yaw
-
+func _create_shop(index: int, kind: String, shop_name: String, site: Dictionary) -> void:
 	var supermarket: bool = kind == "supermarket"
-	var kit: MeshKit = MeshKit.new()
-	var wall: Color = Color(0.80, 0.78, 0.70) if supermarket else Color(0.26, 0.25, 0.25)
-	var fascia: Color = Color(0.05, 0.27, 0.17) if supermarket else Color(0.07, 0.07, 0.08)
-	var stripe: Color = Color(0.55, 0.82, 0.20) if supermarket else Color(0.95, 0.52, 0.12)
-	var glass: Color = Color(0.07, 0.12, 0.15) if supermarket else Color(0.05, 0.07, 0.09)
-	var frame: Color = Color(0.09, 0.10, 0.11)
-	var door_col: Color = Color(0.12, 0.14, 0.16)
-	var shelf_a: Color = Color(0.95, 0.72, 0.16)
-	var shelf_b: Color = Color(0.30, 0.62, 0.85)
-	var shelf_c: Color = Color(0.80, 0.26, 0.20)
+	var style: Dictionary = {
+		"node_name": "Shop_%d_%s" % [index, kind],
+		"name": shop_name,
+		"marker": shop_name.to_upper() + ("  ·  Z" if supermarket else "  ·  G"),
+		"marker_color": Color(0.62, 0.95, 0.50) if supermarket else Color(1.0, 0.74, 0.30),
+		"wall_upper": Color(0.80, 0.77, 0.70) if supermarket else Color(0.36, 0.35, 0.35),
+		"ground_wall": Color(0.88, 0.86, 0.80) if supermarket else Color(0.24, 0.24, 0.25),
+		"fascia": Color(0.04, 0.30, 0.18) if supermarket else Color(0.06, 0.06, 0.07),
+		"stripe": Color(0.55, 0.82, 0.20) if supermarket else Color(0.95, 0.52, 0.12),
+		"glass": Color(0.08, 0.16, 0.18) if supermarket else Color(0.05, 0.08, 0.10),
+		"door": Color(0.10, 0.12, 0.14) if supermarket else Color(0.10, 0.10, 0.11),
+		"ring_color": Color(0.22, 0.75, 0.42, 0.6) if supermarket else Color(1.0, 0.55, 0.16, 0.6),
+		"sign_color": Color(0.97, 0.98, 0.92) if supermarket else Color(1.0, 0.86, 0.62),
+		"goods": Color(0.95, 0.72, 0.16) if supermarket else Color(1.0, 0.55, 0.16),
+		"palette": 0 if supermarket else 3,
+	}
+	var built: Dictionary = ShopSite.build_shopfront(site, style)
+	var root: Node3D = built["root"] as Node3D
+	add_child(root)
 
-	# building shell
-	kit.box(Vector3(4.4, 3.0, 2.0), Vector3(0.0, 1.50, 0.0), wall)
-	kit.box(Vector3(4.6, 0.72, 2.16), Vector3(0.0, 3.16, 0.0), fascia)
-	kit.box(Vector3(4.62, 0.14, 2.18), Vector3(0.0, 2.78, 0.0), stripe)
-	kit.box(Vector3(4.68, 0.14, 2.24), Vector3(0.0, 3.56, 0.0), Color(0.14, 0.15, 0.16))
-	# front glazing on local -Z
-	kit.box(Vector3(2.55, 1.62, 0.08), Vector3(-0.80, 1.62, -1.02), frame)
-	kit.box(Vector3(2.37, 1.46, 0.10), Vector3(-0.80, 1.62, -1.03), glass)
-	# window display / posters
-	if supermarket:
-		kit.box(Vector3(0.62, 1.12, 0.04), Vector3(-1.65, 1.62, -1.09), Color(0.06, 0.16, 0.09))
-		kit.box(Vector3(0.50, 0.22, 0.05), Vector3(-1.65, 1.95, -1.10), Color(0.45, 0.90, 0.25))
-		kit.box(Vector3(0.50, 0.30, 0.05), Vector3(-1.65, 1.72, -1.10), Color(0.86, 0.92, 0.84))
-		for sx: float in [-0.85, 0.0]:
-			kit.box(Vector3(0.70, 0.16, 0.05), Vector3(sx, 1.18, -1.09), shelf_a if sx < -0.4 else shelf_b)
-			kit.box(Vector3(0.70, 0.16, 0.05), Vector3(sx, 1.44, -1.09), shelf_c if sx < -0.4 else shelf_a)
-			kit.box(Vector3(0.70, 0.16, 0.05), Vector3(sx, 1.70, -1.09), shelf_b if sx < -0.4 else shelf_c)
-	else:
-		# barred gun-shop window with a couple of display rifle silhouettes
-		for bx: float in [-1.98, -1.28, -0.62, 0.0]:
-			kit.box(Vector3(0.05, 1.50, 0.06), Vector3(bx, 1.62, -1.10), frame)
-		kit.box(Vector3(1.25, 0.12, 0.05), Vector3(-0.82, 1.72, -1.09), Color(0.22, 0.23, 0.25))
-		kit.box(Vector3(0.60, 0.08, 0.05), Vector3(-0.82, 1.38, -1.09), Color(0.22, 0.23, 0.25))
-		kit.box(Vector3(0.60, 1.12, 0.04), Vector3(-1.65, 1.62, -1.11), Color(0.80, 0.42, 0.10))
-		kit.box(Vector3(0.50, 0.24, 0.05), Vector3(-1.65, 1.88, -1.12), Color(0.10, 0.08, 0.06))
-	# door
-	kit.box(Vector3(1.02, 2.22, 0.08), Vector3(1.55, 1.26, -1.02), frame)
-	kit.box(Vector3(0.88, 2.10, 0.10), Vector3(1.55, 1.24, -1.03), door_col)
-	kit.box(Vector3(0.56, 0.90, 0.04), Vector3(1.55, 1.70, -1.09), glass)
-	kit.box(Vector3(0.05, 0.30, 0.05), Vector3(1.24, 1.12, -1.10), Color(0.78, 0.80, 0.82))
-	# side awning
-	kit.box(Vector3(4.7, 0.08, 0.85), Vector3(0.0, 2.72, -1.42), stripe)
-	kit.commit(root, 0.74, 0.05, true, "ShopMesh")
+	var interior: ShopInterior = ShopInterior.new()
+	add_child(interior)
+	var accent: Color = Color(0.30, 0.72, 0.28) if supermarket else Color(0.95, 0.52, 0.12)
+	interior.build(index, kind, shop_name, accent, "Zombik · Hot pies · Drinks" if supermarket else "Firearms · Ammunition")
+	interior.visible = false
 
-	# lit fascia signs
-	var sign_a: Label3D = Label3D.new()
-	sign_a.text = "SUPERMARKET" if supermarket else "GUN SHOP"
-	sign_a.font_size = 58
-	sign_a.pixel_size = 0.006
-	sign_a.outline_size = 12
-	sign_a.modulate = Color(0.96, 0.98, 0.90) if supermarket else Color(1.0, 0.74, 0.30)
-	sign_a.outline_modulate = Color(0.02, 0.06, 0.03) if supermarket else Color(0.06, 0.03, 0.01)
-	sign_a.position = Vector3(0.0, 3.18, -1.16)
-	root.add_child(sign_a)
-	var sign_b: Label3D = Label3D.new()
-	sign_b.text = "ZOMBIK" if supermarket else "AMMO · FIREARMS"
-	sign_b.font_size = 54 if supermarket else 32
-	sign_b.pixel_size = 0.0065 if supermarket else 0.0052
-	sign_b.outline_size = 12
-	sign_b.modulate = Color(0.55, 0.95, 0.30) if supermarket else Color(0.92, 0.92, 0.94)
-	sign_b.outline_modulate = Color(0.02, 0.05, 0.02) if supermarket else Color(0.04, 0.04, 0.05)
-	sign_b.position = Vector3(0.0, 3.92, -1.16)
-	root.add_child(sign_b)
-	var shop_label: Label3D = Label3D.new()
-	shop_label.text = shop_name.to_upper()
-	shop_label.font_size = 34
-	shop_label.pixel_size = 0.0052
-	shop_label.outline_size = 10
-	shop_label.modulate = Color(0.94, 0.96, 0.98)
-	shop_label.outline_modulate = Color(0.03, 0.04, 0.05)
-	shop_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	shop_label.no_depth_test = true
-	shop_label.position = Vector3(0.0, 4.65, -0.4)
-	root.add_child(shop_label)
-
-	# glowing pad on the footpath
-	var ring: MeshInstance3D = MeshInstance3D.new()
-	var ring_mesh: CylinderMesh = CylinderMesh.new()
-	ring_mesh.top_radius = 1.25
-	ring_mesh.bottom_radius = 1.25
-	ring_mesh.height = 0.05
-	ring_mesh.radial_segments = 24
-	ring.mesh = ring_mesh
-	ring.material_override = MeshKit.glow_material(Color(0.22, 0.75, 0.42, 0.55) if supermarket else Color(1.0, 0.55, 0.16, 0.55), 1.2)
-	ring.position = Vector3(0.0, 0.04, -1.85)
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(ring)
-
-	# soft shop light
-	var light: OmniLight3D = OmniLight3D.new()
-	light.light_color = Color(0.55, 0.95, 0.62) if supermarket else Color(1.0, 0.62, 0.30)
-	light.light_energy = 1.2
-	light.omni_range = 7.0
-	light.position = Vector3(0.0, 2.4, -1.4)
-	light.shadow_enabled = false
-	root.add_child(light)
-
-	# collider for the shop body
-	var body: StaticBody3D = StaticBody3D.new()
-	body.collision_layer = 1
-	body.collision_mask = 0
-	var shape: BoxShape3D = BoxShape3D.new()
-	shape.size = Vector3(4.5, 3.4, 2.1)
-	var cs: CollisionShape3D = CollisionShape3D.new()
-	cs.shape = shape
-	cs.position = Vector3(0.0, 1.7, 0.05)
-	body.add_child(cs)
-	root.add_child(body)
-
-	var prompt_pos: Vector3 = root.to_global(Vector3(0.0, 0.04, -1.85))
-	var prompt_flat: Vector2 = Vector2(prompt_pos.x, prompt_pos.z)
+	var door_pos: Vector3 = built["door_pos"] as Vector3
 	_spots.append({
-		"index": index, "kind": kind, "name": shop_name, "pos": prompt_flat,
-		"node": root, "ring": ring,
+		"index": index,
+		"kind": kind,
+		"name": shop_name,
+		"pos": Vector2(door_pos.x, door_pos.z),
+		"building": int(site["building"]),
+		"center": site["center"] as Vector2,
+		"node": root,
+		"ring": built["ring"] as MeshInstance3D,
+		"billboard": built["billboard"] as Label3D,
+		"interior": interior,
+		"door_pos": door_pos,
+		"outside_pos": built["outside_pos"] as Vector3,
+		"outside_yaw": float(built["outside_yaw"]),
+		"inside_spawn": interior.spawn_pos,
+		"counter_pos": interior.counter_point,
+		"door_inside": interior.door_point,
+		"stream": built["stream"] as Node3D,
 	})
 
 
 # ---------------------------------------------------------------------------
-# Interaction and shop stock
+# Entering, leaving and interaction hints
 # ---------------------------------------------------------------------------
 
-func hint_at(pos: Vector3) -> String:
-	var idx: int = nearest_shop(pos)
-	if idx < 0:
+func at_shop_index() -> int:
+	return at_shop
+
+
+func _enter_shop(index: int) -> void:
+	if index < 0 or index >= _spots.size():
+		return
+	at_shop = index
+	var interior: ShopInterior = _spots[index]["interior"] as ShopInterior
+	interior.visible = true
+
+
+func _leave_shop() -> void:
+	if at_shop >= 0 and at_shop < _spots.size():
+		var spot: Dictionary = _spots[at_shop]
+		_last_outside_pos = spot["outside_pos"] as Vector3
+		_last_outside_yaw = float(spot["outside_yaw"])
+		_last_name = String(spot["name"])
+		var interior: ShopInterior = spot["interior"] as ShopInterior
+		interior.visible = false
+	at_shop = -1
+
+
+func last_outside_pos() -> Vector3:
+	return _last_outside_pos
+
+
+func last_outside_yaw() -> float:
+	return _last_outside_yaw
+
+
+func last_name() -> String:
+	return _last_name
+
+
+## Leave without moving Liam (used on respawn / getting into the car).
+func force_leave() -> void:
+	_leave_shop()
+
+
+func interior_spawn_pos() -> Vector3:
+	if at_shop < 0 or at_shop >= _spots.size():
+		return Vector3.ZERO
+	return _spots[at_shop]["inside_spawn"] as Vector3
+
+
+func interior_yaw() -> float:
+	return PI
+
+
+func active_outside_pos() -> Vector3:
+	if at_shop < 0 or at_shop >= _spots.size():
+		return Vector3.ZERO
+	return _spots[at_shop]["outside_pos"] as Vector3
+
+
+func active_outside_yaw() -> float:
+	if at_shop < 0 or at_shop >= _spots.size():
+		return 0.0
+	return float(_spots[at_shop]["outside_yaw"])
+
+
+func active_door_pos() -> Vector2:
+	if at_shop < 0 or at_shop >= _spots.size():
+		return Vector2.ZERO
+	return _spots[at_shop]["pos"] as Vector2
+
+
+func active_name() -> String:
+	if at_shop < 0 or at_shop >= _spots.size():
 		return ""
-	var spot: Dictionary = _spots[idx]
-	if String(spot["kind"]) == "supermarket":
-		return "Y  Shop at %s" % String(spot["name"])
-	return "Y  Enter %s" % String(spot["name"])
+	return String(_spots[at_shop]["name"])
+
+
+func stream_anchor() -> Node3D:
+	if at_shop < 0 or at_shop >= _spots.size():
+		return null
+	return _spots[at_shop]["stream"] as Node3D
+
+
+func hint_at(pos: Vector3) -> String:
+	var flat: Vector2 = Vector2(pos.x, pos.z)
+	if at_shop >= 0 and at_shop < _spots.size():
+		var spot: Dictionary = _spots[at_shop]
+		if flat.distance_to(_flat(spot["counter_pos"] as Vector3)) < COUNTER_RANGE:
+			return "Y  Buy at %s" % String(spot["name"])
+		if flat.distance_to(_flat(spot["door_inside"] as Vector3)) < INSIDE_DOOR_RANGE:
+			return "Y  Leave %s" % String(spot["name"])
+		return ""
+	var idx: int = nearest_shop(pos)
+	if idx >= 0:
+		return "Y  Enter %s" % String(_spots[idx]["name"])
+	return ""
+
+
+## 0 = nothing, 1 = Liam walked in or out (caller moves him), 2 = open the shop
+## menu for the active shop.
+func try_interact(pos: Vector3) -> int:
+	var flat: Vector2 = Vector2(pos.x, pos.z)
+	if at_shop >= 0 and at_shop < _spots.size():
+		var spot: Dictionary = _spots[at_shop]
+		if flat.distance_to(_flat(spot["counter_pos"] as Vector3)) < COUNTER_RANGE:
+			return 2
+		if flat.distance_to(_flat(spot["door_inside"] as Vector3)) < INSIDE_DOOR_RANGE:
+			_leave_shop()
+			return 1
+		return 0
+	var idx: int = nearest_shop(pos)
+	if idx >= 0:
+		_enter_shop(idx)
+		return 1
+	return 0
+
+
+func _flat(v: Vector3) -> Vector2:
+	return Vector2(v.x, v.z)
 
 
 func nearest_shop(pos: Vector3) -> int:
@@ -248,10 +236,6 @@ func nearest_shop(pos: Vector3) -> int:
 			best_d = d
 			best = i
 	return best
-
-
-func try_interact(pos: Vector3) -> int:
-	return nearest_shop(pos)
 
 
 func spots() -> Array[Dictionary]:

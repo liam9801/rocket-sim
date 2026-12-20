@@ -3,6 +3,7 @@ extends RefCounted
 ## Shared, cached materials for the whole city.
 
 static var _cache: Dictionary = {}
+static var _low_detail: bool = false
 
 const ASPHALT: String = "res://shaders/asphalt.gdshader"
 const BUILDING: String = "res://shaders/building.gdshader"
@@ -33,6 +34,22 @@ static func ground() -> ShaderMaterial:
 
 static func water() -> ShaderMaterial:
 	return _shader_material("water", WATER)
+
+
+## Cheapest vertex-coloured material, used for pavements, parks, piers and
+## rails so a whole chunk needs only one surface for all of them.
+static func flat() -> StandardMaterial3D:
+	if _cache.has("flat"):
+		return _cache["flat"] as StandardMaterial3D
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color.WHITE
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.90
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.45
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_cache["flat"] = mat
+	return mat
 
 
 static func concrete() -> StandardMaterial3D:
@@ -66,8 +83,9 @@ static func rail() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color(0.20, 0.19, 0.18)
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.55
-	mat.metallic = 0.55
+	mat.roughness = 0.50
+	mat.metallic = 0.60
+	mat.metallic_specular = 0.55
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_cache["rail"] = mat
 	return mat
@@ -92,6 +110,7 @@ static func green() -> StandardMaterial3D:
 	mat.albedo_color = Color.WHITE
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.95
+	mat.metallic_specular = 0.25
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_cache["green"] = mat
 	return mat
@@ -100,7 +119,23 @@ static func green() -> StandardMaterial3D:
 static func set_night(amount: float) -> void:
 	building().set_shader_parameter("night", amount)
 	ground().set_shader_parameter("night", amount)
+	water().set_shader_parameter("night", amount)
 
 
 static func set_wetness(amount: float) -> void:
 	road().set_shader_parameter("wetness", amount)
+
+
+## Low quality switches the world shaders to their cheaper paths (fewer noise
+## lookups, no water ripples).
+static func set_low_detail(low: bool) -> void:
+	_low_detail = low
+	var value: float = 1.0 if low else 0.0
+	road().set_shader_parameter("low_detail", value)
+	building().set_shader_parameter("low_detail", value)
+	ground().set_shader_parameter("low_detail", value)
+	water().set_shader_parameter("low_detail", value)
+
+
+static func low_detail() -> bool:
+	return _low_detail

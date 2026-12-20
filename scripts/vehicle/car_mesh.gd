@@ -188,7 +188,7 @@ static func caliper_material() -> StandardMaterial3D:
 	return mat
 
 
-static func build_body(paint: Color) -> ArrayMesh:
+static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
 	var paint_st: SurfaceTool = SurfaceTool.new()
 	var glass_st: SurfaceTool = SurfaceTool.new()
 	var trim_st: SurfaceTool = SurfaceTool.new()
@@ -252,6 +252,7 @@ static func build_body(paint: Color) -> ArrayMesh:
 	_box(plate_st, Vector3(0.0, 0.31, -2.17), Vector3(0.42, 0.09, 0.02), Color(0.86, 0.87, 0.88))
 
 	var mesh: ArrayMesh = ArrayMesh.new()
+	var dmg: float = clampf(damage, 0.0, 100.0) / 100.0
 	var layers: Array = [
 		[paint_st, paint_material(paint)],
 		[glass_st, glass_material()],
@@ -263,9 +264,47 @@ static func build_body(paint: Color) -> ArrayMesh:
 	]
 	for layer: Variant in layers:
 		var st: SurfaceTool = layer[0] as SurfaceTool
-		st.set_material(layer[1] as Material)
-		st.commit(mesh)
+		var mat: Material = layer[1] as Material
+		var tmp: ArrayMesh = ArrayMesh.new()
+		st.commit(tmp)
+		var arrays: Array = tmp.surface_get_arrays(0) as Array
+		if dmg > 0.001:
+			_apply_crumple(arrays, dmg)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 	return mesh
+
+
+## Bend the body vertices in place: the nose and tail fold inward, the sides
+## pinch in and the corners dent. Every layer uses the same deformation so
+## glass, trim and lamps stay aligned with the paint.
+static func _apply_crumple(arrays: Array, dmg: float) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	for i in range(verts.size()):
+		verts[i] = _crumple_point(verts[i], dmg)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+
+
+static func _crumple_point(v: Vector3, dmg: float) -> Vector3:
+	var d: float = clampf(dmg, 0.0, 1.0)
+	var front: float = clampf((-v.z - 1.30) / 0.90, 0.0, 1.0)
+	var rear: float = clampf((v.z - 1.35) / 0.85, 0.0, 1.0)
+	var f: float = front * front * (3.0 - 2.0 * front)
+	var r: float = rear * rear * (3.0 - 2.0 * rear)
+	var wob: float = sin(v.x * 11.7 + v.y * 7.3 + v.z * 5.1) * 0.55 \
+		+ sin(v.x * 4.3 - v.y * 13.1 + v.z * 9.7) * 0.45
+	# Nose folds back toward the cabin; tail folds forward a little less.
+	v.z += f * 0.34 * d * (0.78 + 0.22 * wob)
+	v.z -= r * 0.22 * d * (0.78 + 0.22 * wob)
+	v.y += (f * 0.06 - r * 0.02) * d * (0.70 + 0.30 * wob)
+	v.x *= 1.0 - (f * 0.06 + r * 0.02) * d
+	# Side impacts pull the flanks and corners inward.
+	var side: float = clampf((absf(v.x) - 0.50) / 0.47, 0.0, 1.0)
+	var s: float = side * side * (3.0 - 2.0 * side)
+	v.x -= signf(v.x) * s * 0.06 * d * (0.65 + 0.35 * wob)
+	var corner: float = f * clampf(absf(v.x) / 0.95, 0.0, 1.0)
+	v.y -= corner * 0.04 * d * (0.5 + 0.5 * sin(v.x * 8.0 + 1.3))
+	return v
 
 
 ## Brake lamps (true) or reverse lamps (false) as a separate mesh so their

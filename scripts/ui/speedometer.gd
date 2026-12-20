@@ -22,7 +22,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_pulse = maxf(0.0, _pulse - delta * 3.0)
 	_redraw_acc += delta
-	if _redraw_acc >= 0.025:
+	if _redraw_acc >= 0.04:
 		_redraw_acc = 0.0
 		queue_redraw()
 

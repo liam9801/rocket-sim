@@ -2,14 +2,22 @@
 
 An open-world driving game built in **Godot 4.7** (GDScript only) set in a 1:1
 recreation of **Port Melbourne, Victoria**, generated from real map data:
-every street, laneway, building footprint, pier, rail line, park and the
-Hobsons Bay shoreline is the real thing, streamed in as you drive.
+every street, laneway, footpath, building footprint, fence, wall, hedge,
+pier, rail line, park and the Hobsons Bay shoreline is the real thing,
+streamed in as you drive. The real
+OpenStreetMap tags drive the look too: building heights and storey counts,
+wall colours, roof finishes, roof shapes, materials and the names of real
+places (pubs, cafes, shops, schools, the town hall, churches, tram stops,
+parks, piers and named buildings). Where a tag is missing, the game uses
+stylised defaults.
 
 You play as **Liam**. You can drive anywhere on the map: down Beach Street past
 Station Pier, through the Fishermans Bend warehouses, over the West Gate and
 Bolte bridge decks, and along the waterfront toward St Kilda. Get out and walk,
 rob the `$` shops, dodge or fight the people on the footpaths, and try to lose
-the police before they bust you. Boats cruise on the bay.
+the police before they bust you. You start each session in your car outside
+your house at 139 Cruikshank St, with a first job waiting at Guzman y Gomez
+on Bay Street. Boats cruise on the bay.
 
 ---
 
@@ -44,12 +52,21 @@ godot --path .
 ```
 
 A headless self-test runs the whole game logic without a renderer - it loads the
-world, streams chunks, settles the car on its suspension and drives it:
+world, streams chunks, settles the car on its suspension and drives it. It also
+checks the spawn at home, entering and staying in the house, shops and both
+robbery routes (hold-up and shoot-then-register), the phone closed with B, the
+touch-controls toggle, the first mission flow, the GPS route, the controller
+bindings and the traffic (cars moving, on the road):
 
 ```bash
 godot --headless --path . -- --selftest     # quick checks, quits by itself
 godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 ```
+
+The self-test and the soak use a fixed random seed, so traffic and people start
+in the same places on every run. A failed check then points at the game and
+not at random traffic. After new `class_name` scripts are added, run
+`godot --headless --path . --import` once so Godot registers them.
 
 ### Controls
 
@@ -72,7 +89,7 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Headlights | L | D-pad down |
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Map (move, set a waypoint) | N | View / Back |
-| In the map: pan / cursor / waypoint / zoom | Drag, click, wheel | Left stick pan, right stick cursor, A waypoint, LB / RB zoom |
+| In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
 | Close map | N or Backspace | B |
 | Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
@@ -94,14 +111,16 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Weapon wheel (hold) | Tab | RB |
 | Reload | V | B |
 | Combat (melee) | X | X |
-| Get in vehicle / take item / rob / enter home | F | Y |
-| Talk (hold Aim, then press Use) / next line | Hold RMB + F | Hold LT + Y |
+| Get in vehicle / take item / enter shop or home / open register | F | Y |
+| Talk to people (hold Aim, then Use) / talk to Finn & Oscar / next line | Hold RMB + F | Hold LT + Y |
 | End chat | - | B |
 | Drink a Zombik | G | touch: ZOMBIK |
-| Phone | M | D-pad up |
+| Phone (open / close) | M | D-pad up |
+| Close the phone (puts it away) | B, M or Y | B, D-pad up or Y |
 | Change weapon | Z / B | D-pad left / right |
+| Hold up the cashier | Aim (RMB) at them for 1.1 s | Hold LT on them for 1.1 s |
 | Map (move, set a waypoint) | N | View / Back |
-| In the map: pan / cursor / waypoint / zoom | Drag, click, wheel | Left stick pan, right stick cursor, A waypoint, LB / RB zoom |
+| In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
 | Close map | N or Backspace | B |
 | Steal a car / police car (stand beside it) | F | Y |
 | Tow a flooded car back to the road | R | Pause menu: RESET TO ROAD |
@@ -110,22 +129,39 @@ godot --headless --path . -- --soak         # 20 s drive with traffic and HUD
 | Pause menu | Esc or P | Menu / Start |
 
 The pause menu has Resume, Map, Camera, Time of Day, Weather, Quality
-(Low / High), Reset to Road, Help and Quit. Camera and Reset are only shown
-while driving; RESET TO ROAD also appears on foot when the car is flooded or
-in the water, to tow it back. **Help** opens a
-help page inside the pause menu (all controls, map, focus, police and Liam);
-press Back or B / Esc to go back to the main pause buttons.
+(Low / High), Touch Controls (On / Off), Reset to Road, Help and Quit. Camera
+and Reset are only shown while driving; RESET TO ROAD also appears on foot
+when the car is flooded or in the water, to tow it back. Every menu button
+works with the controller: D-pad or left stick moves, **A** presses, **B** goes
+back one level (help page to pause list, sub-menu to main list, pause to game).
+**Help** opens a help page inside the pause menu (all controls, map, mission,
+robberies, police and Liam); press Back or B / Esc to go back to the main pause
+buttons. **Touch Controls** switches the on-screen buttons On or Off; the
+choice is saved in `user://port_melbourne.cfg` and is **Off** by default.
 
-**Map (View / Back or N):** opens a full-screen street map. Click or tap
-anywhere to set a waypoint, drag to pan, mouse wheel to zoom. With a
-controller, push the **left stick** to move around the map, move the **right
-stick** to steer the cursor (it scrolls the map when it reaches the edge) and
-press **A** to set the waypoint there. **LB / RB** zoom, **X** clears the
-waypoint, **Y** centres on Liam and **B** closes the map. The view can pan
-across the whole map, from Port Melbourne to Albert Park Lake. The waypoint is a red pin on the map and on the
-minimap, with a dotted line and the distance on the HUD. The map also shows
-robbery shops (`$`), supermarkets (`Z`), gun shops (`G`), Liam's house (`H`)
-and flashing police cars. Press **B** (or **N** / **Backspace**) to close it.
+**Map (View / Back or N):** opens a full-screen street map. A small **circle
+in the middle of the map** (the reticle) is where a pin goes: click or tap
+anywhere to put a pin there, or with a controller push the **left stick** (or
+the right stick) to pan the map under the circle and press **A** to drop the
+pin at the circle. Clicking or tapping also sets a pin. **LT / RT** zoom
+smoothly out and in (on a touch screen, pinch with two fingers, or use the
+`ZOOM -` and `ZOOM +` buttons), **LB / RB**
+step zoom, **X** clears the pin, **Y** centres on Liam and **B** (or **N** /
+**Backspace**) closes the map. The circle locks onto points of interest: when
+the white ring turns gold and shows `LOCKED · name`, **A** or a click puts the
+pin exactly on that place (with a gold ring) and the HUD names it. Points of
+interest are the home (`H`), shops (`Z`, `G`), robbery shops (`$`), real named
+places from OpenStreetMap (small coloured dots) and landmarks (diamonds):
+Station Pier, Beach Street, Albert Park Lake, Lakeside Drive Grand Prix
+Circuit and West Gate Bridge. The pin is a red marker on the map and on the
+minimap. A **cyan line** shows the actual roads to follow from Liam to the pin
+(or to the current mission objective, a gold star), found by an A* search over
+the real street graph (inside its main connected road network, so snapping
+to a small side lane never leaves the line blank), with the distance on the HUD.
+The map also shows
+flashing police cars. On a touch screen, drag with one finger to pan, pinch
+with two fingers to zoom, and tap to drop a pin. The view can pan across the
+whole map, from Port Melbourne to Albert Park Lake.
 
 **Focus mode:** hold L3 and R3 down together (or hold the FOCUS touch button).
 Time and movement slow to 55 % while you hold them. Let go to go back to normal.
@@ -138,15 +174,24 @@ Slots you do not own yet are dimmed. D-pad left / right cycles Unarmed and the
 guns you own. The on-screen help card is hidden at startup; press H or open the
 pause menu to read it.
 
-On iPad/Xogot two on-screen button maps appear automatically. The driving map
-has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), FOCUS (hold), WHEEL (LB),
-FIRE (RB), RELOAD (X), EXIT (Y) and a top row (MENU, MAP, CAM, RAIN, RESET,
-LIGHTS). The walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A),
-SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (RB), RELOAD (B), COMBAT (X),
-USE (Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP, GFX); the driving
-row also has GFX; drag on empty screen
-space to look around. Pair a Bluetooth controller in iPad Settings, then press a
-button after the game opens so the game can find it.
+On iPad/Xogot the on-screen button maps are **off by default**. Pause >
+**TOUCH CONTROLS** switches them On or Off; the setting is saved in
+`user://port_melbourne.cfg`. With touch controls Off, a small **MENU** button
+in the bottom right corner stays on screen so a touch-only player can still
+pause and turn them back on. With touch controls On, two button maps appear: the driving
+map has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), FOCUS (hold), WHEEL
+(LB), FIRE (RB), RELOAD (X), EXIT (Y) and a top row (MENU, MAP, CAM, RAIN,
+RESET, LIGHTS). The walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A),
+SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (RB), RELOAD (B), COMBAT (X), USE
+(Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP, GFX); the
+driving row also has GFX; drag on empty screen space to look around. Pair a
+Bluetooth controller in iPad Settings, then press a button after the game opens
+so the game can find it. All controller menus use **A** to press and **B** to
+go back; **B** also closes the phone and the map. While the driving buttons
+are on, the speedometer dial sits higher on the left, above the steering pad,
+so the two do not cover each other. With the touch buttons on, the phone opens
+at the top centre of the screen so it leaves the buttons free; tap PHONE again
+(or USE) to put it away. The phone shows this hint.
 
 ---
 
@@ -156,12 +201,63 @@ button after the game opens so the game can find it.
   1.5 km radius and unloaded behind you. Roads are clipped per chunk so there are
   no seams and no duplicated geometry. Nearby chunks also get building
   colliders (oriented boxes generated from the footprints).
-- **Roads** - real OSM ways with class, width and surface: motorway through
-  laneway, asphalt / concrete / gravel, lane markings generated in the shader
-  from road width, tyre-wear tracks, wet patches and puddles.
-- **Buildings** - 17,000 footprints extruded with parapets, a procedural facade
-  shader (window grid by floor height, shopfront glazing, roof gravel/metal) and
-  windows that light up after dark.
+- **Roads and footpaths** - real OSM ways with class, width and surface:
+  motorway through laneway, asphalt / concrete / gravel, lane markings
+  generated in the shader from road width, tyre-wear tracks, wet patches and
+  puddles. 17,716 walking paths (footways, paths, cycleways, steps and
+  pedestrian streets) are drawn as separate ribbons, so park and waterfront
+  paths are no longer bare grass.
+- **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
+  world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
+  metal fences / gates, each with its own height and colour variation. Timber
+  fences get posts and two broad rails, walls get a pale cap course, hedges
+  are stacked clipped boxes, guard rails get posts and a beam, and metal
+  fences get rails and vertical bars. All of it merges into the existing flat
+  chunk surface (no new draw calls or materials). Thin box colliders are
+  added near the player, so cars and Liam stop or crash into fences and walls
+  instead of driving through them.
+- **Surface and wall detail** - the ground shader draws mixed green grass with
+  dry patches, clover and dirt wear instead of flat colour sheets; the
+  asphalt shader adds resurfacing patches and hairline cracks on High; the
+  building shader adds vertical weather streaks on High. Low quality keeps the
+  cheaper shader paths.
+- **Buildings** - 41,372 real footprints. Where OpenStreetMap has tags, the
+  game uses them: `height` and `building:levels` set the real height (15,550 of
+  the 41,372 buildings have a real height or storey count: 14,306 levels tags,
+  2,954 height tags);
+  `building:colour` sets the wall colour, and `roof:colour` picks the closest
+  roof finish from the roof palette; `roof:shape` picks a gabled (with closed
+  gable-end walls), flat, hipped or pyramidal roof when the footprint suits a
+  pitched roof (gambrel gives a gable roof; skillion and other shapes stay
+  flat); and `building:material` picks a matching wall palette (brick,
+  render/concrete, weatherboard, metal, glass, stone). Untagged buildings fall
+  back to the palettes. Low houses get pitched hip roofs in terracotta, slate,
+  brown, charcoal or pale metal (some with a brick chimney); other buildings
+  keep flat roofs in membrane, charcoal, slate or pale metal. Every building
+  picks a wall colour from a palette for its type, so each street has its own
+  mix of paint jobs. The facade shader draws framed windows
+  with sills and glazing bars, blinds, brick courses on houses, front doors,
+  glazed shopfronts with a sign band and door, metal roller doors on
+  warehouses and sheds, and balconies (concrete slab, shadow line, railing or
+  glass panel) on apartment blocks 11 m or taller. Windows light up after dark
+  and shop windows glow warm at night.
+  Extra 3D detail is built in code, like GTA-style assets but without files:
+  - Flat roofs get a small parapet wall, a plant room on large roofs, and up
+    to four pieces of roof clutter: air-conditioning boxes, vent stacks,
+    skylights, roof hatches, round water tanks and antenna masts on tall
+    buildings.
+  - Street-facing shops (retail, civic and corner shops) get striped awnings
+    over 58 % of their bays and small hanging blade signs over another 26 %.
+  - All of it is merged into the same two chunk surfaces (buildings and flat
+    vertex colours), so there are no extra draw calls, no new materials and no
+    asset files.
+- **Parks, grass and trees** - park and garden ground is painted by the grass
+  shader and dressed with low-poly 3D grass tufts and wildflowers, shrubs, and
+  round or conifer trees (some with a second crown lobe) up to 28 per chunk.
+  Street trees are planted along footpaths, up to 5 per chunk. Positions come
+  from a fixed world grid, so the same park always has the same trees. Tufts
+  (36), shrubs (3), park trees (28) and street trees (5) are capped per chunk
+  to keep the triangle count and build time low.
 - **Bridges** - OSM `bridge=yes` ways get a raised deck with ramps so the West
   Gate and Bolte bridges are drivable rather than painted on.
 - **Harbour** - the Port Phillip Bay and inland lakes are rasterised into a
@@ -181,7 +277,14 @@ button after the game opens so the game can find it.
   gravity, stiffer front and rear anti-roll bars for flatter cornering, a
   little more tyre grip, stronger brakes, a fuller low-end torque curve and
   quicker manual/automatic gear shifts. Grass, gravel and wet roads have less grip, standing water can
-  aquaplane the tyres, and the bay will swallow you.
+  aquaplane the tyres, and the bay will swallow you. Crashes use real physics
+  contacts: hitting a wall, fence, pole or another car adds damage, crumples
+  the nose, tail, sides and corners of the body mesh, and plays a crunch,
+  sparks, dust or smoke and camera shake. Damage rebuilds the body mesh only
+  every 12 damage points. Above 30 damage the car pulls to one side, above 35
+  the lights dim, above 55 the engine smokes and loses power, and at 65 one
+  headlight breaks. Tyre smoke, crash sparks and engine smoke use a capped
+  pool of 44 simple meshes (no particle systems).
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
@@ -191,25 +294,55 @@ button after the game opens so the game can find it.
   house or takes pickups near the start, and RB also fires from the car window
   while driving. Liam's name, health bar and state (DRIVING / ON FOOT / FOCUS /
   HURT) are top left; his health slowly recovers after 5 s.
+- **Gun animations and shooting** - armed Liam holds his gun in a two-handed
+  pose. Pistol and rifle slides, the SMG bolt, the shotgun pump and each
+  magazine move as separate parts: they kick back on every shot, the shotgun
+  pumps, and reloads tilt the gun, drop the magazine, insert a new one and
+  pump. Shots add spring-damped arm and gun recoil, small camera kick, growing
+  shot spread while firing fast, a multi-spike muzzle flash with a short
+  point light, muzzle smoke, spinning brass casings that bounce on the ground,
+  a tracer and impact sparks with dust. All shot effects share a pool capped
+  at 56 nodes so rapid SMG fire cannot flood the scene.
 - **Dying and waking up** - when Liam's health hits zero he plays a dying
   animation, the screen fades to a dark red WASTED overlay with a medical bill
-  (up to $100), and after three seconds he wakes up outside his house on
+  (up to $100), and after three seconds he wakes up back at his house on
   Cruikshank St with full health and no wanted stars.
 - **Shops and Zombik** - two supermarkets (Garden City Market and Cruikshank
   Corner Store) sell Zombik energy drink ($6, 4-pack $20, restores 35 HP and
   gives a speed boost; drink with G or the ZOMBIK touch button) and hot meat
   pies ($5, +25 HP). Two gun shops (Cruikshank Firearms and Port Gun & Ammo)
-  sell a pump shotgun ($1200), a rifle ($2500) and ammo. Walk up to the glowing
-  pad and press Y to open the shop menu; buy with A / click, close with B /
-  Esc. Supermarkets are marked `Z` and gun shops `G` on the map and minimap.
-- **139 Cruikshank St** - Liam's two-storey brick townhouse sits on its real
-  OpenStreetMap footprint (the baked building is replaced at runtime), with a
-  front yard, fence, porch and bins. The front door opens with Y into a small
-  furnished interior (living room, kitchen, bedroom, lights and colliders);
-  walking into it heals Liam and the city keeps streaming around the house.
-  Leave through the door to step back onto Cruikshank St. The house is marked
-  `H` on the map. The facade is an assumed Port Melbourne townhouse style,
-  because no public photos or plans of the real house were available.
+  sell a pump shotgun ($1200), a rifle ($2500) and ammo. All four shops stand
+  inside real houses: each one is a real OpenStreetMap house remade at runtime
+  as a two-storey shopfront with windows, a striped awning, a sign and a lit
+  doorstep. Stand on the doorstep and press Y to walk in; there is a shop
+  interior with shelves and a counter. Press Y at the counter to open the shop
+  menu; buy with A / click, close with B / Esc. Press Y at the inside of the
+  door to go back onto the street. The city keeps running outside while you
+  are inside. Supermarkets are marked `Z` and gun shops `G` on the map and
+  minimap.
+- **139 Cruikshank St (home)** - Liam's two-storey brick townhouse sits on its
+  real OpenStreetMap footprint (the baked building is replaced at runtime),
+  with a front yard, fence, porch and bins. Every session starts with Liam in
+  his car parked at the kerb outside the house. The front door opens with Y
+  into a furnished interior (living room, kitchen, bedroom, lights and
+  colliders); walking into it heals Liam and the city keeps streaming around
+  the house. Leave through the inside door to step back onto Cruikshank St.
+  The interior sits at a far-off anchor on dry ground away from the bay, so the
+  water rescue check can no longer mistake the inside of the house for the sea
+  and throw Liam back outside (that was the bug that kicked him out about a
+  second after going in). The house is marked `H` on the map. The facade is an
+  assumed Port Melbourne townhouse style, because no public photos or plans of
+  the real house were available.
+- **First mission: First Day** - a three-step story mission starts as soon as
+  the game loads. **Finn** and **Oscar** stand outside **Guzman y Gomez
+  (GYG)** on Bay Street, a new black, yellow and red shopfront built into a
+  real building about 250 m from the house, with outdoor tables. A gold star
+  on the map, the minimap and the HUD, a cyan route line and the phone's
+  mission card all point the way. Drive there, press **Y** to talk (Y advances
+  each line, B ends the chat), then hold up or shoot a `$` cashier, lose the
+  police, and bring the cash back to Finn and Oscar for a **$600** reward.
+  Walking away from them also ends a chat. The HUD shows the mission title
+  and current goal at all times.
 - **Talking (LT + Y)** - hold LT (or right mouse) near a pedestrian to see
   `Y Talk to <name>`, then press Y to chat. Y advances the dialogue and B ends it.
 - **Water and a flooded engine** - driving into the bay or Albert Park Lake
@@ -225,10 +358,19 @@ button after the game opens so the game can find it.
   driveable car takes over its paint, heading and spot, and Liam drives away
   in it. Stealing adds a little heat so police only react if it adds up.
 - **People** - 16 civilians walk the footpaths beside local streets (never in
-  the middle of the road), follow the street graph, step aside for Liam on foot,
-  dodge a car that is about to hit them, flee from gunfire and may fight back
-  (chase and punch) if shot or punched. Run one over and you get a crime. Hold
-  LT near a walker and press Y to talk. Each ped is now 5 merged mesh parts.
+  the middle of the road), follow the street graph, pause at corners, stay on the footpath round bends and corners
+  (they pick the road side that is clear of traffic), step aside for Liam on foot, dodge a car that is about to hit them, flee from
+  gunfire and may fight back (chase and punch) if shot or punched. They really
+  walk now: a bug where walkers were put back on their spawn point every frame
+  was fixed, so the whole crowd moves around all the time. Run one over and you
+  get a crime. Hold LT near a walker and press Y to talk. Each ped is 5 merged
+  mesh parts and has a **face**: eyes with coloured irises and pupils,
+  eyebrows, nose, mouth with lips, ears, optional beard, glasses, lipstick and
+  hair style, plus differences in height, build and outfit: plain clothes, a
+  backpack, a hi-vis work shirt with reflective bands, a baseball cap, or
+  (police) a peaked cap. Peds show idle, walking, talking, hands-up surrender
+  and knocked-down poses. Finn and Oscar are named actors from the same
+  system.
 - **Cops and wanted stars (1-5)** - crimes add heat points (10 per old star:
   shooting, hitting people, gunfire in public; a robbery adds 22), and stars
   appear only when heat passes 12 / 32 / 56 / 80 / 104, shown top right.
@@ -240,36 +382,88 @@ button after the game opens so the game can find it.
   losing a star every 3.5 s until the heat is gone. On foot, officers get out
   and shoot; in a car, stay still next to them for about 2.6 s and you are
   busted (fine, back to the road, stars cleared).
-- **Robberies** - four shops near the start (Corner store $450, Bottle shop $650,
-  Fish and chips $800, Servo $1000) sit on footpaths, marked by a glowing pad, a
-  `ROB $...` sign and a `$` marker on the map. Stand on the pad on foot and press
-  Y to rob it: you get the cash and two wanted stars, and nearby people flee.
-- **Traffic** - ambient cars cruise the actual street graph, turn at real
-  junctions and respect one-way tags. Every car has a visible driver (right-hand
-  drive) and often a passenger. Traffic brakes and swerves to the side of the
-  road to dodge Liam's car. Hit a car hard and it gets shoved and spun sideways,
-  is stunned for a moment, then rejoins the nearest road. Hard crashes play a
-  crunch sound, shake the camera, add damage to Liam's car and cut its engine
-  power until it is reset. Any of these cars can be stolen on foot.
+- **Police radio voices** - dispatchers and officers talk on a GTA-style police
+  scanner as the scene plays out: a wanted call with the street name, backup
+  requests, "unit is ten seven on scene", "visual on suspect, on foot",
+  "failing to stop, pursuit in progress", "suspect lost, search the area",
+  "shots fired!", "suspect in custody" and "stand down". Robberies, car
+  thefts, gunfire and wanted level changes feed the radio. Lines are spoken
+  with the device's built-in text-to-speech voices when available (iPadOS
+  AVSpeechSynthesizer, Windows SAPI, macOS, Linux speech-dispatcher, Android),
+  choosing English voices with Australian first, and alternate low dispatcher
+  and higher officer pitch; when there is no voice, a procedural garbled
+  radio-voice fallback plays instead, so there is always chatter. Radio
+  squelch clicks open and close each call, lines queue (at most 3) with a gap
+  so they never spam, and every call shows as a subtitle on the HUD
+  (`POLICE RADIO · ...`), timed to stay up while the voice reads the line.
+- **Robberies** - four shops near the house (Corner store $450, Bottle shop
+  $650, Fish and chips $800, Servo $1000) stand in real houses as shopfronts,
+  marked by a lit doorstep, a `ROB $...` sign, a door prompt and a `$` marker on
+  the map. On foot, press Y at the door to go inside. A cashier waits behind
+  the counter and the register sits closed beside them. **Hold-up:** draw a gun
+  (not Unarmed), aim **LT** (or right mouse) at the cashier and hold it on them
+  for about 1.1 seconds; a progress prompt fills, the cashier puts their hands
+  up and hands over the cash. **Shoot-then-open:** or shoot the cashier down,
+  then the hint changes to `Y Open the register`; press Y at the register and
+  the register drawer opens and you take the cash. Y at the counter does
+  nothing to a live cashier any more. Either way the till is left empty, you
+  get the cash and wanted heat (two stars, or more if you shot someone), and
+  nearby people flee. Press Y at the inside of the door to leave. A robbed
+  till cannot be robbed twice.
+- **Traffic** - ambient cars cruise the actual street graph, keep to the left
+  lane, follow the car in front and turn at real junctions using one-way
+  rules. Cars spawn on road links 34-270 m from Liam (weighted towards nearby
+  streets) and are recycled once they are 330 m away, so there is always
+  traffic around him. Dead-end turns were fixed so cars no longer get stuck
+  pointing the wrong way or stopped forever, and a false crash alarm between
+  cars was removed. Cars come in four body styles (sedan, hatchback, SUV /
+  wagon with roof rails, and ute with a tray) and 12 paint colours, with
+  bumpers, grille, plates, mirrors, hub caps and lights. Every car has a visible
+  driver (right-hand drive) and often a passenger. Traffic brakes and swerves
+  to the side of the road to dodge Liam's car. Hit a car hard and it gets
+  shoved and spun sideways, is stunned for a moment, then rejoins the nearest
+  road. Hard crashes play a crunch sound, shake the camera, add damage to
+  Liam's car and cut its engine power until it is reset. Building, fence and
+  wall hits use the same contact crash logic. Any of these cars can be stolen
+  on foot.
 - **Boats** - nine boats (speedboats, yachts, sailboats, a ferry, a cargo ship
   and a tug) cruise and bob on the bay south of Port Melbourne, turn away from
   the shore and piers, stay on water and leave a wake.
-- **Map** - full-screen map with water, parks, piers, the real street network
-  with road names, shops, police, Liam's marker, a free cursor and waypoints.
-  The world now reaches east past Albert Park: you can drive the streets
-  around Albert Park Lake (Lakeside Drive, Aughtie Drive, Albert Road, Queens
-  Road, Canterbury Road) and lap the Grand Prix circuit roads. The lake itself
-  is in the water mask, so you cannot drive on it.
+- **Map, reticle and GPS route** - full-screen map with water, parks, piers,
+  the real street network with road names, shops, police, Liam's marker and
+  pins. A small white **circle in the middle** of the map is the pin reticle:
+  pan the map under it and press A to drop a pin, or click / tap to put one
+  there. The reticle locks onto points of interest (home, shops, robbery shops,
+  landmarks and the real named places from OpenStreetMap: pubs, cafes,
+  restaurants, schools, civic buildings, churches, theatres, hotels, tram
+  stops, parks, sport places, piers and named buildings), shows a gold ring
+  and `LOCKED · name`, and the pin lands exactly on the place when dropped. Up
+  to 26 name labels nearest the map centre are shown and skip each other. LT /
+  RT zoom smoothly (LB / RB step, or pinch with two fingers on a touch
+  screen), X clears the pin, Y centres on Liam and B
+  closes. A **cyan route line** follows the real roads from Liam to the pin or
+  to the current mission objective, using an A* search over the road graph
+  (`scripts/world/route_planner.gd`, cached), drawn on both the map and the
+  minimap with the distance to go. The world reaches east past Albert Park:
+  you can drive the streets around Albert Park Lake (Lakeside Drive, Aughtie
+  Drive, Albert Road, Queens Road, Canterbury Road) and lap the Grand Prix
+  circuit roads. The lake itself is in the water mask, so you cannot drive on
+  it.
 - **Beach and shoreline** - the ground shader paints a sandy beach band along
   the baked shoreline (dry sand fading to wet sand at the water) and the water
   shader blurs the shoreline distance so the waterline is soft instead of a
   hard line. The sea now continues to the horizon.
 - **FPS counter and graphics quality** - top left under the street name and
-  waypoint shows `FPS 60 · HIGH` (green, amber under 50, red under 28). Pause
-  menu > QUALITY or the GFX touch button switches **Low** (shadows off, glow
-  off, 82 % 3D render scale, shorter view distance and fewer colliders, 8
-  traffic cars, lighter rain, speed post pass off) and **High** (full shadows,
-  glow, view, 14 cars). The setting is saved in `user://port_melbourne.cfg`.
+  waypoint shows `FPS 60 · HIGH` (green at 29 or more, amber 24-28, red under
+  24). Pause menu > QUALITY or the GFX touch button switches **Low** (shadows
+  off, glow off, 55 % 3D render scale, 520 m view, lighter rain, 6 traffic
+  cars, simpler shaders, speed post pass off) and **High** (near shadows out
+  to 230 m, glow, 800 m view, 80 % render scale on touch / 100 % on desktop,
+  10 cars). The game aims for a steady 30 FPS: it lowers resolution, view
+  distance, traffic, people and rain by itself when frames drop (see
+  Performance notes), and drops High to Low if High cannot hold it. The first
+  run on an iPad or phone starts on Low. The setting is saved in
+  `user://port_melbourne.cfg`.
 - **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
@@ -279,13 +473,30 @@ button after the game opens so the game can find it.
 - **HUD** - analogue speedo with rev ring and gear badge while driving, Liam's
   name and health card, wanted stars, waypoint distance, weapon and ammo
   readout, cash, interaction prompts, aiming crosshair, live minimap drawn from
-  the same road data (follows you on foot too) with the waypoint pin, street
-  name, clock, phone, weapon wheel with health bar, shop menu, dialogue panel,
-  WASTED death overlay and pause menu with help page. The help card is hidden
-  until you press H. The minimap, status card, stars and speedo redraw only
-  when needed instead of every frame.
-- **Audio** - engine, tyre squeal and wind are synthesised at runtime with
-  `AudioStreamGenerator`, so there are no audio assets to ship.
+  the same road data (follows you on foot too) with the pin and the cyan GPS
+  route line, street name, clock, phone (with a mission card showing the story
+  mission and reward), mission title and goal line, police radio subtitles,
+  weapon wheel with health bar, shop menu, dialogue panel, WASTED death overlay
+  and pause menu with help page. The help card is hidden until you press H. The
+  minimap, status card, stars and speedo redraw only when needed instead of
+  every frame.
+- **Audio** - engine, tyre squeal, wind and rain are synthesised at runtime
+  with `AudioStreamGenerator`; the engine now uses half-order firing pulses
+  with intake noise and a soft-clipped growl, and tyres mix airy wind, road
+  rumble and a wobbling squeal that rises with slip. All sound effects are
+  generated in code too (`scripts/core/sfx.gd`): crashes, gunshots per weapon,
+  reloads, shell casings, holster, hits, footsteps on foot, tyre scrub,
+  splashes, doors, cash, sirens, and radio squelch bursts. No audio files are
+  shipped.
+- **Look and sound polish** - the sky shader has a layered dome with horizon
+  haze, a warm sun halo, shaded cumulus, high cirrus, a moon, stars and a faint
+  city glow at night. Water gets analytic wave normals, fresnel sky tint,
+  sandy shallows, soft shoreline foam and shallows colour. Asphalt gets crisp
+  lane markings, tyre wear, resurfacing patches, hairline cracks, tar seams,
+  aggregate sparkle and wet sheen. Ground gets mixed grass, clover, dry
+  straw, dirt and gravel. Building glass gets sky reflection. The desktop look
+  pass adds a gentle filmic grade, cool shadows, warm highlights, fine grain
+  and a soft vignette. Every shader keeps a cheap Low path for iPad.
 
 ## Project layout
 
@@ -294,6 +505,11 @@ scripts/core/game.gd          bootstrap: environment, world, car, HUD, self-test
 scripts/core/mesh_kit.gd      merges coloured primitives into one vertex-coloured mesh
 scripts/core/sfx.gd           procedural sound effects (crash, guns, door, siren...)
 scripts/core/shop_manager.gd  supermarkets and gun shops
+scripts/core/shop_interior.gd shop / robbery interior room, counter, cashier, register, cash
+scripts/core/mission_manager.gd first mission "First Day": GYG shopfront, Finn & Oscar, steps
+scripts/core/police_radio.gd  TTS police scanner voices, squelch, garble fallback, lines
+scripts/world/shop_site.gd    picks real houses clear of the road as shop sites
+scripts/world/route_planner.gd  A* road routing for the map / minimap GPS line
 scripts/world/home_manager.gd 139 Cruikshank St exterior + interior
 scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
 scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
@@ -311,17 +527,19 @@ scripts/people/pedestrian_manager.gd  civilians and cops on foot
 scripts/people/ped_mesh.gd    procedural pedestrian / officer
 scripts/people/police_manager.gd  wanted 1-5 response, police cars, busting
 scripts/world/boat_manager.gd ambient boats on the bay
-scripts/core/robbery_manager.gd  four robbery shops on footpaths
+scripts/core/robbery_manager.gd  four enterable robbery shops in real houses
 scripts/ui/map_screen.gd      full-screen map and waypoints
 scripts/ui/player_status.gd   LIAM health / state card
 scripts/ui/wanted_stars.gd    wanted stars 1-5
 scripts/ui/                   HUD, speedometer, minimap, crosshair, touch maps,
                               weapon wheel, phone, pause menu, shop UI, death overlay
 shaders/                      sky, asphalt, building, ground, water, post
-world/port_melbourne.json     baked map (7 MB: Port Melbourne + Albert Park)
+world/port_melbourne.json     baked map (8.7 MB: Port Melbourne + Albert Park,
+                              real building tags, heights, 1,366 barriers,
+                              17,716 footpaths and 7,597 named places)
                               world/water_distance.png
-tools/convert_osm.py          OSM -> game world converter
-tools/fetch_world.sh          refetch the map from Overpass and rebuild
+tools/convert_osm.py          OSM -> game world converter (keeps real tags + places)
+tools/fetch_world.sh          refetch map, named places and bay from Overpass
 ```
 
 ## Rebuilding the map
@@ -330,24 +548,63 @@ tools/fetch_world.sh          refetch the map from Overpass and rebuild
 ./tools/fetch_world.sh
 ```
 
-This refetches the Port Melbourne extract and the Port Phillip Bay relation and
-rewrites `world/port_melbourne.json` plus the shoreline distance texture. To
+This refetches the Port Melbourne extract, the named-places extract, and the
+Port Phillip Bay relation, then rewrites `world/port_melbourne.json` plus the
+shoreline distance texture. To
 retarget the game to another suburb, change `BBOX` in the script and the
 projection origin (`LAT0` / `LON0`) in `tools/convert_osm.py`.
 
 ## Performance notes
 
-Tuning lives at the top of `scripts/world/chunk_manager.gd`:
-`BUILD_RADIUS` (1280 m High / 880 m Low), `UNLOAD_RADIUS` (1700 m / 1260 m),
-`COLLIDER_RADIUS` (540 m / 380 m) and `MAX_BUILDS_PER_FRAME` (1).
+The game was fill-rate bound on iPad (the full-screen sky, ground, water and
+asphalt shaders did too much work per pixel), so the big wins are there:
+
+- **Shorter view.** Tuning lives at the top of `scripts/world/chunk_manager.gd`:
+  `BUILD_RADIUS` (800 m High / 520 m Low), `UNLOAD_RADIUS` (1100 m / 760 m),
+  `COLLIDER_RADIUS` (320 m / 200 m), `SHADOW_RADIUS` (230 m / 0 m) and
+  `MAX_BUILDS_PER_FRAME` (1). Fog hides the far edge. This cut loaded chunks
+  at the spawn from 54 to 26 and triangles from 134,451 to 41,913. The later
+  realism pass (hip roofs, chimneys, trees) raised the 26-chunk count to 60,490,
+  and the building detail pass (parapets, awnings, signs, roof clutter) raised
+  it to 89,312. With the real-map tag pass the 26-chunk count was 93,882.
+  The footpath/fence pass gave 27 chunks and 116,238 triangles at the old
+  Beach Street start. The start now moved to home at 139 Cruikshank St (inland,
+  more buildings in view): 31 chunks and 168,628 triangles on High, while Low
+  keeps its shorter 520 m radius. The new faces, shopfronts and GYG add only a
+  little geometry (faces are part of each ped's existing 5 parts, GYG is one
+  merged mesh); the new 3D detail still has per-chunk caps. The 30 FPS governor
+  and the Low quality path are unchanged.
+- **Simpler pixels.** Sky, ground, water, asphalt and building shaders now
+  have a `low_detail` mode (set by the quality level) with far fewer noise
+  lookups. On Low the full-screen ground plane uses just two noise lookups
+  and skips dirt, fine grain and tarmac patches; water stops as soon as a
+  pixel is on land; rain is 320 / 900 drops; anisotropic filtering is 1x.
+- **Merged chunk meshes.** Each chunk draws only 3 surfaces (roads, flat
+  ground, buildings) instead of 5; the old chunk-edge parapet strips are gone
+  (flat roofs now carry their own small parapet walls where they fit).
+- **Fewer draws and lights.** Traffic is 6 cars on Low and 10 on High; chunk
+  shadow casting is only on near chunks; shadows are one 230 m split.
+- **30 FPS governor.** `_update_performance` in `scripts/core/game.gd` counts
+  real frames over 0.5 s windows (wall clock, so slow-motion moments do not
+  fool it) and ignores the first second after a quality change while chunks
+  stream in. Below 29 FPS it lowers the 3D render scale at once (drop is
+  `(30 - fps) * 0.012`, clamped to 0.05-0.16, floor 35 %). If Low is still
+  under 29 FPS at the floor, it steps through 3 trim levels: view 520 -> 430
+  -> 350 -> 280 m, colliders 200 -> 160 -> 120 -> 100 m, cars 6 -> 4 -> 3 ->
+  2, people 16 -> 11 -> 8 -> 6, rain 320 -> 220 -> 150 -> 90 drops, and Low
+  builds a chunk only every other frame. Between 29 and 42 FPS it holds the
+  current settings, so the frame rate stays steady. It climbs back only after
+  4 s above 42 FPS (8 s above 50 FPS to give back view distance). High at its
+  lowest scale for 3.5 s below 29 FPS switches itself to Low and says so.
+  Base 3D render scale is 55 % on Low, 80 % on iPad High and 100 % on desktop
+  High; MSAA stays off.
+- **Slower UI.** Minimap, speedometer, status card, crosshair and popups
+  redraw at 8-25 Hz instead of every frame, and the HUD text labels refresh
+  10 times a second instead of building new strings every frame.
+
 The in-game **QUALITY: HIGH / LOW** option (pause menu or GFX touch button)
-switches all of this at runtime, together with shadows, glow, 3D render scale
-(100 % / 82 %), rain particles and the traffic car count (14 / 8). Check the
-on-screen FPS counter to pick the level that suits the iPad. The renderer is the Mobile one with MSAA off,
-glow and depth fog on, and no volumetric effects. For speed: traffic cars,
-police cars, boats, Liam's house and shops are each merged into one
-vertex-coloured mesh per object (`MeshKit`); pedestrians use 5 merged parts
-with limb shadows off; the minimap only redraws when Liam moves or turns; and
-the status card, stars and speedo redraw at 10-40 Hz instead of every frame.
-If an iPad still struggles, lower `BUILD_RADIUS` to ~900 m and the shadow
-split distance in `scripts/core/game.gd`.
+switches all of this at runtime. An iPad or phone starts on Low the first time.
+The renderer is the Mobile one with MSAA off and no volumetric effects. For
+speed: traffic cars, police cars, boats, Liam's house and shops are each
+merged into one vertex-coloured mesh per object (`MeshKit`); pedestrians use
+5 merged parts with limb shadows off.

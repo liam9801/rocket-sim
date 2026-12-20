@@ -143,7 +143,7 @@ func _rebuild() -> void:
 	var supermarket: bool = kind == "supermarket"
 	_title.text = shop.spot_name(_shop_index).to_upper()
 	_title.add_theme_color_override("font_color", Color(0.62, 0.95, 0.5) if supermarket else Color(1.0, 0.72, 0.34))
-	_subtitle.text = ("SUPERMARKET  ·  Cold drinks, hot snacks" if supermarket else "GUN SHOP  ·  Firearms and ammunition") + "  ·  139 Cruikshank St is your home"
+	_subtitle.text = ("SUPERMARKET  ·  Cold drinks, hot snacks" if supermarket else "GUN SHOP  ·  Firearms and ammunition") + "  ·  Y at the door to leave"
 	_cash.text = "LIAM'S CASH  $%d" % player.cash
 	var stock: Array[Dictionary] = shop.items(_shop_index)
 	for item: Dictionary in stock:

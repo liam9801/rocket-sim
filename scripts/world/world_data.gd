@@ -22,14 +22,24 @@ var buildings: Array[BuildingData] = []
 var water_polygons: Array[PackedVector2Array] = []
 var piers: Array[PackedVector2Array] = []
 var pier_bounds: Array[Rect2] = []
+## Named real places from OpenStreetMap: { "pos": Vector2, "name": String,
+## "cat": int }. Category codes match tools/convert_osm.py POI_TAGS.
+var pois: Array[Dictionary] = []
 ## Baked shoreline: bitmask in decimetres plus a signed-distance description
 ## used by the water shader.
 var water_mask: Dictionary = {}
 var water_sdf: Dictionary = {}
 var green: Array[Dictionary] = []
 var rails: Array[PackedVector2Array] = []
+## Street furniture from OSM: { "poly": PackedVector2Array, "kind": int, "height": float }.
+## Kind codes: 0 timber fence, 1 masonry wall, 2 hedge, 3 guard rail, 4 metal fence.
+var barriers: Array[Dictionary] = []
+## Footways, cycleways, tracks and steps: { "poly": PackedVector2Array, "kind": int, "width": float }.
+## Kind codes: 0 footway, 1 earth track, 2 cycleway, 3 steps, 4 paved plaza.
+var paths: Array[Dictionary] = []
 ## Vector2i chunk -> { "roads": Array[int], "buildings": Array[int],
-##                     "green": Array[int], "piers": Array[int], "rails": Array[int] }
+##                     "green": Array[int], "piers": Array[int], "rails": Array[int],
+##                     "barriers": Array[int], "paths": Array[int] }
 var chunks: Dictionary = {}
 ## Vector2i node key -> Array[int] of connected road indices (traffic graph).
 var road_links: Dictionary = {}
@@ -115,7 +125,15 @@ func load_world() -> void:
 		if poly.size() < 3:
 			continue
 		var b: BuildingData = BuildingData.new()
-		b.setup(poly, maxf(2.5, float(e.get("h", 90)) * 0.1), int(e.get("k", 0)))
+		b.setup(
+			poly,
+			maxf(2.5, float(e.get("h", 90)) * 0.1),
+			int(e.get("k", 0)),
+			int(e.get("bc", -1)),
+			int(e.get("rc", -1)),
+			int(e.get("rs", 0)),
+			int(e.get("bm", 0))
+		)
 		buildings.append(b)
 
 	water_polygons.clear()
@@ -158,13 +176,91 @@ func load_world() -> void:
 			pts.append(Vector2(float(flat[i]) * 0.1, float(flat[i + 1]) * 0.1))
 		rails.append(pts)
 
+	barriers.clear()
+	for entry: Variant in data.get("barriers", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var pts: PackedVector2Array = _to_polygon(e.get("p", []) as Array)
+		if pts.size() < 2:
+			continue
+		barriers.append({
+			"poly": pts,
+			"kind": int(e.get("k", 0)),
+			"height": maxf(0.0, float(e.get("h", 0)) * 0.1),
+		})
+
+	paths.clear()
+	for entry: Variant in data.get("paths", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var pts: PackedVector2Array = _to_polygon(e.get("p", []) as Array)
+		if pts.size() < 2:
+			continue
+		paths.append({
+			"poly": pts,
+			"kind": int(e.get("k", 0)),
+			"width": maxf(1.0, float(e.get("w", 18)) * 0.1),
+		})
+
+	pois.clear()
+	for entry: Variant in data.get("pois", []) as Array:
+		var e: Dictionary = entry as Dictionary
+		var flat: Array = e.get("p", []) as Array
+		var poi_name: String = String(e.get("n", ""))
+		if flat.size() < 2 or poi_name.is_empty():
+			continue
+		pois.append({
+			"pos": Vector2(float(flat[0]) * 0.1, float(flat[1]) * 0.1),
+			"name": poi_name,
+			"cat": int(e.get("c", 0)),
+		})
+
 	_build_traffic_graph()
 	_build_chunks()
 	load_ms = Time.get_ticks_msec() - started
 	loaded = true
-	print("WorldData: %d roads, %d buildings, %d water polygons, %d ms" % [
-		roads.size(), buildings.size(), water_polygons.size(), load_ms
+	print("WorldData: %d roads, %d buildings, %d water polygons, %d places, %d barriers, %d paths, %d ms" % [
+		roads.size(), buildings.size(), water_polygons.size(), pois.size(), barriers.size(), paths.size(), load_ms
 	])
+
+
+## Colour used for one real-place category on the map (codes from the converter).
+static func poi_color(cat: int) -> Color:
+	match cat:
+		1, 2:
+			return Color(0.95, 0.62, 0.26)  # pub / bar
+		3:
+			return Color(0.96, 0.50, 0.38)  # restaurant
+		4:
+			return Color(0.92, 0.80, 0.56)  # cafe
+		5:
+			return Color(0.46, 0.84, 0.54)  # shop
+		6:
+			return Color(0.66, 0.64, 0.94)  # school / college
+		7:
+			return Color(0.55, 0.80, 0.95)  # civic / library / town hall
+		8:
+			return Color(0.82, 0.72, 0.95)  # place of worship
+		9:
+			return Color(0.94, 0.56, 0.82)  # arts / museum / theatre
+		10:
+			return Color(0.96, 0.72, 0.42)  # hotel / hostel
+		11:
+			return Color(0.60, 0.86, 0.96)  # historic / artwork
+		12:
+			return Color(0.42, 0.78, 0.62)  # tram / train stop
+		13:
+			return Color(0.30, 0.88, 0.92)  # ferry
+		14:
+			return Color(0.44, 0.78, 0.40)  # park / reserve
+		15:
+			return Color(0.36, 0.76, 0.72)  # sport / marina
+		16:
+			return Color(0.96, 0.50, 0.52)  # health
+		17:
+			return Color(0.98, 0.56, 0.30)  # fuel
+		18:
+			return Color(0.72, 0.78, 0.86)  # named building
+		_:
+			return Color(0.55, 0.86, 0.96)  # landmark
 
 
 ## Hide a baked OSM building whose centre is closest to `center`, so a custom
@@ -240,6 +336,14 @@ func _build_chunks() -> void:
 	for i in range(rails.size()):
 		var rect: Rect2 = _polygon_bounds(rails[i]).grow(1.0)
 		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["rails"].append(i))
+	for i in range(barriers.size()):
+		var poly: PackedVector2Array = (barriers[i] as Dictionary)["poly"] as PackedVector2Array
+		var rect: Rect2 = _polygon_bounds(poly).grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["barriers"].append(i))
+	for i in range(paths.size()):
+		var poly: PackedVector2Array = (paths[i] as Dictionary)["poly"] as PackedVector2Array
+		var rect: Rect2 = _polygon_bounds(poly).grow(1.0)
+		_for_each_chunk(rect, func(key: Vector2i) -> void: _chunk(key)["paths"].append(i))
 
 
 func _for_each_chunk(rect: Rect2, callback: Callable) -> void:
@@ -258,6 +362,8 @@ func _chunk(key: Vector2i) -> Dictionary:
 			"green": [] as Array[int],
 			"piers": [] as Array[int],
 			"rails": [] as Array[int],
+			"barriers": [] as Array[int],
+			"paths": [] as Array[int],
 		}
 	return chunks[key] as Dictionary
 
@@ -333,14 +439,40 @@ func surface_at(p: Vector2) -> Dictionary:
 					result = {"grip": 0.99, "label": "asphalt"}
 				_grip_cache[key] = result
 				return result
-		for idx: Variant in data["green"] as Array:
+		for idx: Variant in data.get("paths", []) as Array:
+			var pe: Dictionary = paths[int(idx)]
+			var pp: PackedVector2Array = pe["poly"] as PackedVector2Array
+			if _polyline_near(p, pp, float(pe["width"]) * 0.5 + 0.35):
+				if int(pe["kind"]) == 1:
+					result = {"grip": 0.72, "label": "gravel"}
+				else:
+					result = {"grip": 0.95, "label": "concrete"}
+				_grip_cache[key] = result
+				return result
+		for idx: Variant in data.get("green", []) as Array:
 			var entry: Dictionary = green[int(idx)]
 			var poly: PackedVector2Array = entry["poly"] as PackedVector2Array
 			if Geometry2D.is_point_in_polygon(p, poly):
-				result = {"grip": 0.66, "label": "grass"}
+				var gkind: int = int(entry.get("kind", 7))
+				if gkind == 0 or gkind == 4 or gkind == 5 or gkind == 7:
+					result = {"grip": 0.66, "label": "grass"}
+				else:
+					result = {"grip": 0.90, "label": "concrete"}
 				break
 	_grip_cache[key] = result
 	return result
+
+
+func _polyline_near(p: Vector2, pts: PackedVector2Array, max_dist: float) -> bool:
+	var max_sq: float = max_dist * max_dist
+	for i in range(1, pts.size()):
+		var a: Vector2 = pts[i - 1]
+		var ab: Vector2 = pts[i] - a
+		var l2: float = ab.length_squared()
+		var t: float = clampf((p - a).dot(ab) / l2, 0.0, 1.0) if l2 > 0.000001 else 0.0
+		if p.distance_squared_to(a + ab * t) <= max_sq:
+			return true
+	return false
 
 
 func is_water(p: Vector2) -> bool:

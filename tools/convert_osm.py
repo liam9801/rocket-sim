@@ -3,13 +3,16 @@
 world description for Port Melbourne: Drive.
 
 Usage:
-    python3 tools/convert_osm.py <osm_raw.json> <osm_coast.json> <out.json>
+    python3 tools/convert_osm.py <osm_raw.json> <osm_coast.json> <out.json> [osm_pois.json]
 
-Input: Overpass `out geom;` JSON for highways, buildings, water, piers,
-railways and landuse (see tools/fetch_world.sh), plus a coastline extract.
-Output units: decimetres (int) in a local metric frame, +x east, +z south, y up.
+Input: Overpass `out geom;` JSON for highways, walking paths, barriers,
+buildings, water, piers, railways and landuse (see tools/fetch_world.sh), a coastline extract, and an
+optional `out tags center;` extract of named amenities, shops, tourism,
+historic, leisure, healthcare and transport places. Output units: decimetres
+(int) in a local metric frame,
++x east, +z south, y up.
 """
-import json, math, os, sys
+import json, math, os, re, sys
 
 LAT0 = -37.8415
 LON0 = 144.9260
@@ -36,6 +39,264 @@ ROAD_CLASS = {
 }
 DEFAULT_WIDTH = {0: 18.0, 1: 15.0, 2: 13.0, 3: 11.5, 4: 10.0, 5: 8.5, 6: 6.0, 7: 7.0, 8: 4.5}
 WATER = {"water", "reservoir", "basin", "dock", "river", "canal", "lake"}
+
+# Walking paths: 0 paved footway, 1 earth track, 2 cycleway, 3 steps, 4 paved plaza.
+PATH_KINDS = {"footway": 0, "path": 1, "cycleway": 2, "steps": 3, "pedestrian": 4, "bridleway": 1}
+PATH_WIDTH = {"footway": 1.8, "path": 1.5, "cycleway": 2.2, "steps": 2.0, "pedestrian": 3.2, "bridleway": 2.0}
+# Street barriers: 0 timber fence, 1 masonry wall, 2 hedge, 3 guard rail, 4 metal fence.
+BARRIER_KINDS = {
+    "fence": 0, "gate": 4, "yes": 0, "line": 0, "wall": 1, "retaining_wall": 1,
+    "hedge": 2, "planter": 2, "guard_rail": 3, "handrail": 3, "rope": 3, "chain": 4,
+}
+
+# Named colours used by OSM building:colour / roof:colour tags (keys are compact
+# lower-case, without spaces, dashes or underscores).
+NAMED_COLORS = {
+    "white": 0xF2F0EA, "offwhite": 0xEDE9DD, "ivory": 0xEEE8D8,
+    "black": 0x1C1C1E, "grey": 0x8A8C8E, "gray": 0x8A8C8E,
+    "lightgrey": 0xC8C9C9, "lightgray": 0xC8C9C9,
+    "darkgrey": 0x4A4C4E, "darkgray": 0x4A4C4E,
+    "silver": 0xC0C2C4, "charcoal": 0x36383A, "slate": 0x5E666E,
+    "brown": 0x7A5538, "darkbrown": 0x4A3222, "tan": 0xC2A27A,
+    "redbrick": 0x9A4A34, "brickred": 0x9A4A34, "brick": 0x9A4A34,
+    "red": 0xA33A2C, "darkred": 0x6E221C, "maroon": 0x5E2424,
+    "terracotta": 0xB85A38, "orange": 0xC97A3A, "rust": 0x8A4A2A,
+    "yellow": 0xD8B24A, "gold": 0xC9A54A, "cream": 0xE8DCC0,
+    "beige": 0xD6C6A8, "sandstone": 0xCBB590, "buff": 0xD2B98A,
+    "stone": 0xB6AD98, "concrete": 0xA8A6A0,
+    "blue": 0x5A7FA6, "lightblue": 0x9AB8D0, "darkblue": 0x334A66,
+    "navy": 0x2A3A52, "skyblue": 0x8FB6D2,
+    "green": 0x5A7A5A, "darkgreen": 0x3A5A42, "seagreen": 0x4A8A78,
+    "sage": 0x8A9A80, "pink": 0xD2A0A0, "purple": 0x7A6A8A,
+    "timber": 0x8A6A48, "wood": 0x8A6A48,
+}
+
+
+def parse_color(value):
+    """OSM colour tag -> 0xRRGGBB, or None when missing / not a colour."""
+    if not value:
+        return None
+    raw = str(value).strip().lower()
+    key = raw.replace(" ", "").replace("_", "").replace("-", "")
+    if key in ("glass", "transparent", "none", ""):
+        return None
+    if key in NAMED_COLORS:
+        return NAMED_COLORS[key]
+    h = raw.lstrip("#")
+    if len(h) == 3 and all(c in "0123456789abcdef" for c in h):
+        h = "".join(c * 2 for c in h)
+    if len(h) == 6 and all(c in "0123456789abcdef" for c in h):
+        return int(h, 16)
+    return None
+
+
+def material_code(tags):
+    raw = (tags.get("building:material") or "").strip().lower()
+    if not raw:
+        return 0
+    if "glass" in raw:
+        return 5
+    if "brick" in raw:
+        return 1
+    if any(w in raw for w in ("wood", "weatherboard", "timber", "board")):
+        return 3
+    if any(w in raw for w in ("metal", "steel", "iron", "alumin", "zinc", "clad")):
+        return 4
+    if any(w in raw for w in ("stone", "limestone", "sandstone", "bluestone", "slate")):
+        return 6
+    if any(w in raw for w in ("concrete", "render", "plaster", "masonry", "stucco", "cement")):
+        return 2
+    return 0
+
+
+def roof_shape_code(tags):
+    raw = (tags.get("roof:shape") or "").strip().lower()
+    if not raw:
+        return 0
+    if raw in ("flat", "skillion"):
+        return 6 if raw == "skillion" else 1
+    if raw in ("gabled", "saltbox", "double_saltbox", "gabled_row"):
+        return 2
+    if raw in ("hipped", "side_hipped", "hipped-and-gabled", "half-hipped"):
+        return 3
+    if raw == "pyramidal":
+        return 4
+    if raw == "gambrel":
+        return 5
+    if raw in ("round", "dome", "cone", "onion", "sawtooth"):
+        return 7
+    return 0
+
+
+def clean_name(value, limit=46):
+    if not value:
+        return ""
+    name = " ".join(str(value).split())
+    if len(name) > limit:
+        name = name[:limit].rstrip()
+    return name
+
+
+STREET_TYPES = {
+    "street", "st", "road", "rd", "avenue", "ave", "av", "parade", "pde",
+    "drive", "dr", "lane", "ln", "place", "pl", "court", "ct", "terrace",
+    "tce", "boulevard", "blvd", "highway", "hwy", "way", "crescent", "cres",
+    "close", "esplanade", "esp", "circuit", "cct", "grove", "square", "sq",
+    "quay", "mews", "walk", "row", "alley", "arcade",
+}
+DIRECTIONS = {"north", "south", "east", "west"}
+NUMBER_WORDS = {
+    "one", "two", "three", "four", "five", "six", "seven", "eight",
+    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+}
+
+
+def _name_words(value):
+    return " ".join(str(value).lower().replace(".", " ").split())
+
+
+def street_name_keys(names):
+    """Spaced and compact street names, with and without the street type."""
+    keys = set()
+    for value in names:
+        words = _name_words(value).split()
+        if not words:
+            continue
+        variants = [" ".join(words), "".join(words)]
+        if len(words) > 1 and words[-1] in STREET_TYPES:
+            variants += [" ".join(words[:-1]), "".join(words[:-1])]
+        keys.update(variants)
+    return keys
+
+
+def is_address_like(name, street_keys):
+    """True when a building name is only a street address, e.g. '101 Collins St'."""
+    raw = _name_words(name)
+    if raw.startswith("no "):
+        raw = raw[3:]
+    raw = re.sub(r"\s*\([^)]*\)\s*$", "", raw)
+    raw = re.sub(r"\s+(?:car\s?park|carpark)$", "", raw)
+    parts = raw.split()
+    if len(parts) < 2:
+        return False
+    lead = parts[0]
+    if lead not in NUMBER_WORDS and not re.match(r"^\d+[a-z]?(?:[-/]\d+[a-z]?)?$", lead):
+        return False
+    words = parts[1:]
+    if len(words) > 1 and words[-1] in DIRECTIONS:
+        words = words[:-1]
+    if words[-1] in STREET_TYPES:
+        return True
+    base = " ".join(words)
+    return base in street_keys or base.replace(" ", "") in street_keys
+
+
+# Real places from OSM: tag -> {value: POI code}. Codes are shared with
+# scripts/world/world_data.gd (0 landmark, 1 pub, 2 bar, 3 restaurant, 4 cafe,
+# 5 shop, 6 school, 7 civic, 8 worship, 9 arts, 10 hotel, 11 historic,
+# 12 tram/train stop, 13 ferry, 14 park, 15 sport, 16 health, 17 fuel,
+# 18 named building).
+POI_TAGS = {
+    "amenity": {
+        "pub": 1, "bar": 2, "biergarten": 2,
+        "restaurant": 3, "fast_food": 3, "food_court": 3,
+        "cafe": 4, "ice_cream": 4,
+        "school": 6, "university": 6, "college": 6, "kindergarten": 6, "childcare": 6,
+        "library": 7, "townhall": 7, "community_centre": 7, "police": 7,
+        "fire_station": 7, "post_office": 7, "social_facility": 7,
+        "place_of_worship": 8,
+        "theatre": 9, "cinema": 9, "arts_centre": 9,
+        "marketplace": 5, "ferry_terminal": 13,
+        "hospital": 16, "clinic": 16, "doctors": 16, "dentist": 16,
+        "fuel": 17,
+    },
+    "tourism": {
+        "hotel": 10, "hostel": 10, "motel": 10, "guest_house": 10,
+        "attraction": 0, "viewpoint": 0, "artwork": 11,
+        "museum": 9, "gallery": 9, "information": 7,
+    },
+    "historic": {"memorial": 11, "monument": 11, "landmark": 11, "ruins": 11},
+    "railway": {"station": 12, "halt": 12, "tram_stop": 12},
+    "public_transport": {"station": 12, "ferry_terminal": 13},
+    "leisure": {
+        "park": 14, "garden": 14, "nature_reserve": 14,
+        "marina": 15, "sports_centre": 15, "stadium": 15, "golf_course": 15,
+    },
+    "shop": {
+        "supermarket": 5, "convenience": 5, "bakery": 5, "alcohol": 5,
+        "deli": 5, "butcher": 5, "seafood": 5, "greengrocer": 5,
+        "grocery": 5, "pastry": 5, "confectionery": 5,
+        "department_store": 5, "mall": 5,
+    },
+    "healthcare": {"doctor": 16, "dentist": 16, "clinic": 16, "hospital": 16, "pharmacy": 16},
+}
+# Smaller wins when two places share a name close together (e.g. a pub that is
+# mapped both as a node and as its building way).
+POI_PRIORITY = {
+    13: 0, 12: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 14: 7, 15: 8, 16: 9, 17: 10,
+    11: 11, 0: 12, 1: 13, 2: 14, 3: 15, 4: 16, 5: 17, 18: 18,
+}
+
+
+def poi_lookup(tags):
+    for key in ("railway", "public_transport", "amenity", "tourism", "historic", "leisure", "shop", "healthcare"):
+        value = (tags.get(key) or "").strip().lower()
+        code = POI_TAGS.get(key, {}).get(value)
+        if code is not None:
+            return code, POI_PRIORITY[code]
+    return None
+
+
+def add_poi(rows, x, z, name, code, prio):
+    rows.append((x, z, name, code, prio))
+
+
+def build_pois(pois_path, named_piers, named_green, named_buildings):
+    """Named real places: POI extract + named piers, parks and buildings."""
+    rows = []
+    if pois_path and os.path.exists(pois_path):
+        try:
+            elements = read_elements(pois_path)
+        except Exception as exc:
+            print("pois: could not read %s: %s" % (pois_path, exc))
+            elements = []
+        for el in elements:
+            tags = el.get("tags") or {}
+            name = clean_name(tags.get("name"))
+            if not name:
+                continue
+            hit = poi_lookup(tags)
+            if hit is None:
+                continue
+            lat, lon = el.get("lat"), el.get("lon")
+            if lat is None or lon is None:
+                c = el.get("center") or {}
+                lat, lon = c.get("lat"), c.get("lon")
+            if lat is None or lon is None:
+                continue
+            x, z = project(lat, lon)
+            add_poi(rows, x, z, name, hit[0], hit[1])
+    for (x, z), name in named_piers:
+        add_poi(rows, x, z, name, 0, 0.5)
+    for (x, z), name in named_green:
+        add_poi(rows, x, z, name, 14, POI_PRIORITY[14])
+    for (x, z), name in named_buildings:
+        add_poi(rows, x, z, name, 18, POI_PRIORITY[18])
+    # Sort by priority first so smaller priority numbers win when two places
+    # share a name close together (e.g. a pub node and its building way).
+    rows.sort(key=lambda r: (r[4], r[2].lower(), r[0], r[1]))
+    kept, by_name = [], {}
+    for x, z, name, code, prio in rows:
+        key = name.lower()
+        if any(math.hypot(x - x2, z - z2) < 45.0 for x2, z2 in by_name.get(key, [])):
+            continue
+        kept.append((x, z, name, code, prio))
+        by_name.setdefault(key, []).append((x, z))
+    return [
+        {"p": [int(round(x * 10)), int(round(z * 10))], "n": name, "c": code}
+        for x, z, name, code, _prio in kept
+    ]
 
 
 def num(tag, default=None):
@@ -342,9 +603,13 @@ def main():
         print(__doc__)
         return 1
     raw_path, coast_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    pois_path = sys.argv[4] if len(sys.argv) > 4 else ""
     elements = read_elements(raw_path)
 
     roads, buildings, water, green, piers, rails = [], [], [], [], [], []
+    barriers, paths = [], []
+    named_piers, named_green, named_buildings = [], [], []
+    street_names = []
     land_pts = []
 
     for el in elements:
@@ -355,7 +620,19 @@ def main():
         pts = [project(g["lat"], g["lon"]) for g in geom]
 
         if "highway" in tags:
-            cls = ROAD_CLASS.get(tags["highway"])
+            hw = tags["highway"]
+            if hw in PATH_KINDS and tags.get("area") != "yes":
+                pkind = PATH_KINDS[hw]
+                if pkind == 1 and (tags.get("surface") or "").lower() in (
+                        "asphalt", "concrete", "paved", "sealed", "paving_stones"):
+                    pkind = 0
+                pw = num(tags.get("width"), PATH_WIDTH.get(hw, 1.8)) or PATH_WIDTH.get(hw, 1.8)
+                pw = max(1.0, min(6.0, pw))
+                flat = pack(pts, 1.0)
+                if len(flat) >= 4:
+                    paths.append({"p": flat, "w": int(round(pw * 10)), "k": pkind})
+                continue
+            cls = ROAD_CLASS.get(hw)
             if cls is None:
                 continue
             if num(tags.get("lanes")):
@@ -372,6 +649,9 @@ def main():
                 surf = 1
             elif surface in ("concrete", "concrete:plates"):
                 surf = 2
+            road_name = tags.get("name") or ""
+            if road_name:
+                street_names.append(road_name)
             roads.append({
                 "p": pack(pts, 0.7),
                 "w": int(round(w * 10)),
@@ -379,7 +659,7 @@ def main():
                 "s": surf,
                 "b": bridge,
                 "one": 1 if tags.get("oneway") in ("yes", "true", "1", "-1") else 0,
-                "n": (tags.get("name") or "")[:48],
+                "n": road_name[:48],
             })
             land_pts.extend(pts[::6])
         elif "building" in tags:
@@ -389,8 +669,33 @@ def main():
             flat = pack(pts, 0.45)
             if len(flat) < 8:
                 continue
-            buildings.append({"p": flat, "h": int(round(building_height(tags, kind) * 10)), "k": kind})
-            land_pts.append(poly_centroid(pts))
+            centroid = poly_centroid(pts)
+            b = {"p": flat, "h": int(round(building_height(tags, kind) * 10)), "k": kind}
+            # Real tags from OSM: wall and roof colour, roof shape and
+            # material. These drive the true-to-life look.
+            wall_col = parse_color(tags.get("building:colour"))
+            if wall_col is not None:
+                b["bc"] = wall_col
+            roof_col = parse_color(tags.get("roof:colour"))
+            if roof_col is not None:
+                b["rc"] = roof_col
+            shape = roof_shape_code(tags)
+            if shape:
+                b["rs"] = shape
+            mat = material_code(tags)
+            if mat:
+                b["bm"] = mat
+            addr_street = clean_name(tags.get("addr:street"), 80)
+            if addr_street:
+                street_names.append(addr_street)
+            bname = clean_name(tags.get("name"), 44)
+            if bname:
+                low = bname.lower()
+                generic = low.startswith("building ") or low in ("shed", "garage", "toilet", "shelter")
+                if len(bname) >= 3 and not generic:
+                    named_buildings.append((centroid, bname))
+            buildings.append(b)
+            land_pts.append(centroid)
         elif tags.get("natural") == "water" or tags.get("water") in WATER:
             flat = pack(pts, 0.9)
             if len(flat) >= 8:
@@ -398,8 +703,25 @@ def main():
         elif tags.get("man_made") == "pier":
             flat = pack(pts, 0.7)
             if len(flat) >= 8:
-                piers.append({"p": flat, "h": 20})
-                land_pts.append(poly_centroid(pts))
+                pier = {"p": flat, "h": 20}
+                pname = clean_name(tags.get("name"), 44)
+                centroid = poly_centroid(pts)
+                if pname:
+                    named_piers.append((centroid, pname))
+                piers.append(pier)
+                land_pts.append(centroid)
+        elif tags.get("barrier") in BARRIER_KINDS:
+            bkind = BARRIER_KINDS[tags["barrier"]]
+            mat = (tags.get("material") or tags.get("fence_type") or "").lower()
+            if bkind == 0 and any(w in mat for w in ("metal", "steel", "iron", "wire", "chain", "alumin")):
+                bkind = 4
+            flat = pack(pts, 0.9)
+            if len(flat) >= 4:
+                entry = {"p": flat, "k": bkind}
+                bh = num(tags.get("height"), 0.0) or 0.0
+                if 0.6 <= bh <= 3.5:
+                    entry["h"] = int(round(bh * 10))
+                barriers.append(entry)
         elif "landuse" in tags:
             codes = {"industrial": 1, "commercial": 2, "retail": 3, "residential": 4,
                      "port": 1, "railway": 6, "cemetery": 5, "grass": 7,
@@ -407,15 +729,29 @@ def main():
             if tags["landuse"] in codes:
                 flat = pack(pts, 1.2)
                 if len(flat) >= 8:
-                    green.append({"p": flat, "k": codes[tags["landuse"]]})
+                    gkind = codes[tags["landuse"]]
+                    entry = {"p": flat, "k": gkind}
+                    gname = clean_name(tags.get("name"), 44)
+                    if gname and gkind in (5, 7):
+                        named_green.append((poly_centroid(pts), gname))
+                    green.append(entry)
         elif "leisure" in tags and tags["leisure"] in (
                 "park", "garden", "golf_course", "pitch", "nature_reserve",
                 "recreation_ground", "playground"):
             flat = pack(pts, 1.2)
             if len(flat) >= 8:
-                green.append({"p": flat, "k": 7})
+                entry = {"p": flat, "k": 7}
+                gname = clean_name(tags.get("name"), 44)
+                if gname and tags["leisure"] in ("park", "garden", "nature_reserve", "golf_course"):
+                    named_green.append((poly_centroid(pts), gname))
+                green.append(entry)
         elif "railway" in tags and tags["railway"] in ("rail", "light_rail", "tram", "preserved"):
             rails.append(pack(pts, 0.9))
+
+    # Named buildings go on the map as places, but street-address-only names
+    # add no venue information, so leave them out.
+    street_keys = street_name_keys(street_names)
+    named_buildings = [(c, n) for c, n in named_buildings if not is_address_like(n, street_keys)]
 
     xs = [v for r in roads for v in r["p"][0::2]] or [0]
     zs = [v for r in roads for v in r["p"][1::2]] or [0]
@@ -425,6 +761,7 @@ def main():
     bay_count = read_water_relations(coast_path, clip_rect, water)
     water_mask, water_png, water_stats = bake_water(water, clip_rect)
     water_stats["bay_polygons"] = bay_count
+    pois = build_pois(pois_path, named_piers, named_green, named_buildings)
     out_dir = os.path.dirname(os.path.abspath(out_path))
     with open(os.path.join(out_dir, "water_distance.png"), "wb") as f:
         f.write(water_png)
@@ -437,7 +774,8 @@ def main():
             "attribution": "Map data (c) OpenStreetMap contributors, ODbL 1.0",
             "bounds": bbox,
             "counts": {"roads": len(roads), "buildings": len(buildings), "water": len(water),
-                       "green": len(green), "piers": len(piers), "rails": len(rails)},
+                       "green": len(green), "piers": len(piers), "rails": len(rails),
+                       "barriers": len(barriers), "paths": len(paths), "pois": len(pois)},
         },
         "water_mask": water_mask,
         "water_sdf": {
@@ -449,10 +787,13 @@ def main():
         },
         "roads": roads,
         "buildings": buildings,
+        "pois": pois,
         "water": water,
         "green": green,
         "piers": piers,
         "rails": rails,
+        "barriers": barriers,
+        "paths": paths,
     }
     with open(out_path, "w") as f:
         json.dump(out, f, separators=(",", ":"))
