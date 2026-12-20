@@ -53,10 +53,13 @@ godot --path .
 
 A headless self-test runs the whole game logic without a renderer - it loads the
 world, streams chunks, settles the car on its suspension and drives it. It also
-checks the spawn at home, entering and staying in the house, shops and both
-robbery routes (hold-up and shoot-then-register), the phone closed with B, the
-touch-controls toggle, the first mission flow, the GPS route, the controller
-bindings and the traffic (cars moving, on the road):
+checks the spawn at home, entering and staying in the house, the stairs and
+a family chat inside it, shops and both robbery routes (hold-up and
+shoot-then-register), the phone closed with B, the touch-controls toggle,
+the first mission flow, the GPS route, the controller bindings, the traffic
+(cars moving, on the road) and a real crash where Liam's car rams a traffic
+car (the traffic car must get shoved, and Liam's car must stay upright and
+on the road):
 
 ```bash
 godot --headless --path . -- --selftest     # quick checks, quits by itself
@@ -101,14 +104,14 @@ not at random traffic. After new `class_name` scripts are added, run
 | Action | Keyboard / mouse | Controller (Xbox-style) |
 | --- | --- | --- |
 | Move | WASD or arrows | Left stick |
-| Look | Mouse | Right stick |
+| Look | Mouse | Right stick (eases back to centre when released) |
 | Sprint (toggle) | Shift | L3 (press left stick) |
 | Jump | Space | A |
 | Cover (toggle, crouch) | C | R3 (press right stick) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Aim | Right mouse | LT |
 | Shoot | Left mouse | RT |
-| Weapon wheel (hold) | Tab | RB |
+| Weapon wheel (hold) | Tab | LB |
 | Reload | V | B |
 | Combat (melee) | X | X |
 | Get in vehicle / take item / enter shop or home / open register | F | Y |
@@ -159,14 +162,26 @@ minimap. A **cyan line** shows the actual roads to follow from Liam to the pin
 the real street graph (inside its main connected road network, so snapping
 to a small side lane never leaves the line blank), with the distance on the HUD.
 The map also shows
-flashing police cars. On a touch screen, drag with one finger to pan, pinch
+police cars as red and blue dots. The map only redraws when the view changes,
+and polygons outside the view are skipped, so panning and zooming stay quick
+on iPad. On a touch screen, drag with one finger to pan, pinch
 with two fingers to zoom, and tap to drop a pin. The view can pan across the
-whole map, from Port Melbourne to Albert Park Lake.
+whole map, from Port Melbourne to Albert Park Lake. To make it easy to see
+where Liam is, the road under him is drawn in bright blue, a header line
+reads `YOU ARE ON · <street> · <area>`, and his marker has a `YOU` tag and a
+bigger arrow. Up to 20 street names are labelled around him, his own street
+first. Area names (Port Melbourne, Albert Park, Fishermans Bend, South
+Melbourne, Garden City, Beacon Cove) show when zoomed out. A compass and a
+scale bar sit on the map, the legend is a two-line footer, and fewer place
+dots and labels are drawn when zoomed out. The minimap has a pill with the
+current street name at the bottom (`HOME · 139 CRUIKSHANK ST` inside the
+house). Inside the house or a shop, the minimap and the HUD street label use
+the real building in the city instead of the hidden interior room.
 
 **Focus mode:** hold L3 and R3 down together (or hold the FOCUS touch button).
 Time and movement slow to 55 % while you hold them. Let go to go back to normal.
 
-**Weapon wheel (hold RB / Tab):** GTA-style ring of 8 slots: Unarmed, Melee,
+**Weapon wheel (hold LB / Tab):** GTA-style ring of 8 slots: Unarmed, Melee,
 Pistol, SMG, Shotgun, Rifle, Heavy and Thrown. Pick with the right stick or a
 click and release the button to equip. Time slows to 28 % while the wheel is
 open, and Liam's health bar sits under it. **Unarmed** means no gun in hand.
@@ -182,7 +197,7 @@ pause and turn them back on. With touch controls On, two button maps appear: the
 map has steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), FOCUS (hold), WHEEL
 (LB), FIRE (RB), RELOAD (X), EXIT (Y) and a top row (MENU, MAP, CAM, RAIN,
 RESET, LIGHTS). The walking map has a move pad, AIM (LT), FIRE (RT), JUMP (A),
-SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (RB), RELOAD (B), COMBAT (X), USE
+SPRINT (L3), COVER (R3), FOCUS (hold), WHEEL (LB), RELOAD (B), COMBAT (X), USE
 (Y), PHONE (D-pad up), ZOMBIK (G) and a top row (MENU, MAP, HELP, GFX); the
 driving row also has GFX; drag on empty screen space to look around. Pair a
 Bluetooth controller in iPad Settings, then press a button after the game opens
@@ -206,7 +221,11 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   generated in the shader from road width, tyre-wear tracks, wet patches and
   puddles. 17,716 walking paths (footways, paths, cycleways, steps and
   pedestrian streets) are drawn as separate ribbons, so park and waterfront
-  paths are no longer bare grass.
+  paths are no longer bare grass. Asphalt is a little brighter, every road
+  wider than 3 m gets solid white edge lines, and dashed centre and lane
+  lines only appear on roads wider than 4.6 m, so it is easy to see the lane
+  edges at night and in the rain. Footpaths are pale concrete and kerb faces
+  are light, so the road edge reads clearly.
 - **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
   world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
   metal fences / gates, each with its own height and colour variation. Timber
@@ -215,7 +234,10 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   fences get rails and vertical bars. All of it merges into the existing flat
   chunk surface (no new draw calls or materials). Thin box colliders are
   added near the player, so cars and Liam stop or crash into fences and walls
-  instead of driving through them.
+  instead of driving through them. Barrier pieces that ran across a road
+  (fences, walls and hedges drawn over a carriageway in OpenStreetMap) are
+  dropped from both the visuals and the colliders, so roads are clear of
+  random clutter in the middle of a lane.
 - **Surface and wall detail** - the ground shader draws mixed green grass with
   dry patches, clover and dirt wear instead of flat colour sheets; the
   asphalt shader adds resurfacing patches and hairline cracks on High; the
@@ -257,7 +279,14 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   Street trees are planted along footpaths, up to 5 per chunk. Positions come
   from a fixed world grid, so the same park always has the same trees. Tufts
   (36), shrubs (3), park trees (28) and street trees (5) are capped per chunk
-  to keep the triangle count and build time low.
+  to keep the triangle count and build time low. Parks and gardens have a low
+  concrete kerb along their edge (open where a path enters the park and where
+  the edge meets water), so a car has to climb the kerb to get in. Park kerbs
+  are also dropped where they would run along a road, so no raised kerb line
+  cuts across a lane. Tree trunks
+  are solid: a car hits them, or drives between them when there is a gap. No
+  tree stands in the middle of a path, and road footpaths are raised to their
+  real pavement height for cars and people.
 - **Bridges** - OSM `bridge=yes` ways get a raised deck with ramps so the West
   Gate and Bolte bridges are drivable rather than painted on.
 - **Harbour** - the Port Phillip Bay and inland lakes are rasterised into a
@@ -284,12 +313,21 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   every 12 damage points. Above 30 damage the car pulls to one side, above 35
   the lights dim, above 55 the engine smokes and loses power, and at 65 one
   headlight breaks. Tyre smoke, crash sparks and engine smoke use a capped
-  pool of 44 simple meshes (no particle systems).
+  pool of 44 simple meshes (no particle systems). Crashes stay realistic: the
+  wheel ground height follows kerbs and footpaths as a short ramp instead of
+  a step, bump stops are softer, the body has heavy custom roll inertia, and
+  a stability assist damps roll and eases a tilted car back onto its wheels.
+  A crash now slides, scrapes and spins the car instead of flinging it into
+  the air or flipping it; only a car that ends up almost upside down is
+  respawned after 6 seconds, as before.
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
-  picked from the 8-slot GTA-style weapon wheel (hold RB; the wheel shows his
-  health bar) and swung in melee (X). An Unarmed slot leaves Liam with no gun
+  picked from the 8-slot GTA-style weapon wheel (hold LB; the wheel shows his
+  health bar) and swung in melee (X). Push the right stick (or drag on a touch
+  screen) to look around: when you let go, the view eases back to the centre
+  behind Liam after a short pause. Mouse look stays where you point it. An
+  Unarmed slot leaves Liam with no gun
   in hand (RT throws a punch). Y gets back in the car, robs a shop, enters his
   house or takes pickups near the start, and RB also fires from the car window
   while driving. Liam's name, health bar and state (DRIVING / ON FOOT / FOCUS /
@@ -324,19 +362,31 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   real OpenStreetMap footprint (the baked building is replaced at runtime),
   with a front yard, fence, porch and bins. Every session starts with Liam in
   his car parked at the kerb outside the house. The front door opens with Y
-  into a furnished interior (living room, kitchen, bedroom, lights and
-  colliders); walking into it heals Liam and the city keeps streaming around
-  the house. Leave through the inside door to step back onto Cruikshank St.
-  The interior sits at a far-off anchor on dry ground away from the bay, so the
-  water rescue check can no longer mistake the inside of the house for the sea
-  and throw Liam back outside (that was the bug that kicked him out about a
-  second after going in). The house is marked `H` on the map. The facade is an
-  assumed Port Melbourne townhouse style, because no public photos or plans of
-  the real house were available.
+  into the house, which is laid out from the real rental listing for 139
+  Cruikshank Street: entry straight into the front lounge with a gas wall log
+  fire and wall TV, a separate study with built-in desk and cupboard, a
+  laundry with washer, dryer, trough and drying cupboard, a guest powder
+  room, the kitchen (induction cooktop, wall oven and steam oven, dishwasher,
+  marble benches, island with stools, pendant lights) with a separate walk-in
+  pantry and dining table, a lock-up garage with the family car, and a rear
+  courtyard garden with paving, lawn, garden beds, a tree, an outdoor table,
+  clothes line, fences and a back gate. A staircase in the lounge leads
+  upstairs with Y: three double bedrooms, the main one with walk-in robe,
+  dresser and ensuite with shower, the central bathroom with bath and shower
+  over it, a linen store and the landing. Mum (Leah) is in the kitchen, Dad
+  (Mark) is in the lounge and sister Zara is in her upstairs bedroom; press Y
+  at any of them for a short chat (Y continues, B ends). Y at the inside
+  door leaves. Walking in heals Liam and the city keeps streaming around the
+  house. Both floors sit at far-off anchors on dry ground away from the bay,
+  so the water rescue check can no longer mistake the inside of the house for
+  the sea. The house is marked `H` on the map. No public photos or plans were
+  available, so furniture colours and the facade are a typical renovated Port
+  Melbourne townhouse.
 - **First mission: First Day** - a three-step story mission starts as soon as
   the game loads. **Finn** and **Oscar** stand outside **Guzman y Gomez
-  (GYG)** on Bay Street, a new black, yellow and red shopfront built into a
-  real building about 250 m from the house, with outdoor tables. A gold star
+  (GYG)** at 49 Bay Street (corner of Rouse Street), a new black, yellow and
+  red freestanding shopfront at the real address, about 900 m from the house,
+  with outdoor tables on the footpath and the real GYG map pin inside it. A gold star
   on the map, the minimap and the HUD, a cyan route line and the phone's
   mission card all point the way. Drive there, press **Y** to talk (Y advances
   each line, B ends the chat), then hold up or shoot a `$` cashier, lose the
@@ -414,15 +464,20 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   lane, follow the car in front and turn at real junctions using one-way
   rules. Cars spawn on road links 34-270 m from Liam (weighted towards nearby
   streets) and are recycled once they are 330 m away, so there is always
-  traffic around him. Dead-end turns were fixed so cars no longer get stuck
+  traffic around him. High quality keeps up to 16 ambient cars on the road at
+  once (10 in Low). Dead-end turns were fixed so cars no longer get stuck
   pointing the wrong way or stopped forever, and a false crash alarm between
   cars was removed. Cars come in four body styles (sedan, hatchback, SUV /
   wagon with roof rails, and ute with a tray) and 12 paint colours, with
   bumpers, grille, plates, mirrors, hub caps and lights. Every car has a visible
   driver (right-hand drive) and often a passenger. Traffic brakes and swerves
-  to the side of the road to dodge Liam's car. Hit a car hard and it gets
-  shoved and spun sideways, is stunned for a moment, then rejoins the nearest
-  road. Hard crashes play a crunch sound, shake the camera, add damage to
+  to the side of the road to dodge Liam's car. Traffic cars are real rigid
+  bodies that stay frozen while they drive. Hit one and it breaks free at
+  once: it is shoved ahead of Liam's car, slides and spins (only in the
+  ground plane, so it never tips over), and can be hit again while it slides.
+  When it slows down it either rejoins the nearest road lane or stays where
+  it stopped as a wreck, cleared after 40 seconds. Hard crashes play a crunch
+  sound, shake the camera, add damage to
   Liam's car and cut its engine power until it is reset. Building, fence and
   wall hits use the same contact crash logic. Any of these cars can be stolen
   on foot.
@@ -456,20 +511,23 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
 - **FPS counter and graphics quality** - top left under the street name and
   waypoint shows `FPS 60 · HIGH` (green at 29 or more, amber 24-28, red under
   24). Pause menu > QUALITY or the GFX touch button switches **Low** (shadows
-  off, glow off, 55 % 3D render scale, 520 m view, lighter rain, 6 traffic
+  off, glow off, 62 % 3D render scale, 520 m view, lighter rain, 10 traffic
   cars, simpler shaders, speed post pass off) and **High** (near shadows out
-  to 230 m, glow, 800 m view, 80 % render scale on touch / 100 % on desktop,
-  10 cars). The game aims for a steady 30 FPS: it lowers resolution, view
+  to 230 m, glow, 800 m view, 85 % render scale on touch / 100 % on desktop,
+  16 cars). The game aims for a steady 30 FPS: it lowers resolution, view
   distance, traffic, people and rain by itself when frames drop (see
   Performance notes), and drops High to Low if High cannot hold it. The first
   run on an iPad or phone starts on Low. The setting is saved in
   `user://port_melbourne.cfg`.
-- **Weather** - rain, drizzle, overcast and clear skies. Rain adds camera-following
+- **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
+  bright overcast morning (dry roads, a little damp); press Y or use RAIN to
+  cycle to clear skies, drizzle or rain. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
-  full day/night cycle, fog, ACES tonemapping, glow, and a speed-reactive
-  post pass with radial blur and chromatic aberration.
+  full day/night cycle, a cool moon light at night (no shadows), fog, ACES
+  tonemapping, glow, and a speed-reactive post pass with radial blur and
+  chromatic aberration.
 - **HUD** - analogue speedo with rev ring and gear badge while driving, Liam's
   name and health card, wanted stars, waypoint distance, weapon and ammo
   readout, cash, interaction prompts, aiming crosshair, live minimap drawn from
@@ -510,7 +568,7 @@ scripts/core/mission_manager.gd first mission "First Day": GYG shopfront, Finn &
 scripts/core/police_radio.gd  TTS police scanner voices, squelch, garble fallback, lines
 scripts/world/shop_site.gd    picks real houses clear of the road as shop sites
 scripts/world/route_planner.gd  A* road routing for the map / minimap GPS line
-scripts/world/home_manager.gd 139 Cruikshank St exterior + interior
+scripts/world/home_manager.gd 139 Cruikshank St: exterior, two-floor interior, family
 scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
 scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
 scripts/world/chunk_manager.gd streaming + collider lifecycle

@@ -9,6 +9,9 @@ extends RigidBody3D
 
 signal sank
 signal crashed(strength: float)
+## Emitted once per physics step for the strongest solid contact (buildings,
+## trees, fences, traffic or police cars), so those bodies can react.
+signal vehicle_contact(other: Object, closing: float, rel_velocity: Vector3, point: Vector3)
 
 # ---- chassis ----
 const BODY_MASS: float = 1420.0
@@ -26,7 +29,22 @@ const SPRING: float = 42000.0
 const DAMPER_BUMP: float = 3600.0
 const DAMPER_REBOUND: float = 5200.0
 const BUMP_STOP_START: float = 0.12
-const BUMP_STOP_RATE: float = 180000.0
+const BUMP_STOP_RATE: float = 85000.0
+const MAX_SPRING_FORCE: float = 44000.0
+## The wheel ground height follows steps (kerbs, footpaths) at this rate, so
+## a 14 cm kerb is climbed in about 60 ms instead of launching the car.
+const GROUND_RISE_RATE: float = 2.4
+const GROUND_FALL_RATE: float = 7.0
+## Custom moments of inertia (pitch, yaw, roll). A heavy roll inertia keeps the
+## car from flipping like a toy when it hits a kerb or a wall.
+const INERTIA_VECTOR: Vector3 = Vector3(2400.0, 2600.0, 1200.0)
+## Stability assist: roll damping and a low-centre-of-mass righting torque so
+## a crash slides and spins the car instead of throwing it into the air.
+const ROLL_DAMP_GROUND: float = 1.0
+const ROLL_DAMP_AIR: float = 2.4
+const ROLL_DAMP_TILT: float = 6.5
+const RIGHTING_GROUND: float = 5.5
+const RIGHTING_AIR: float = 1.2
 const ANTI_ROLL_FRONT: float = 22000.0
 const ANTI_ROLL_REAR: float = 15000.0
 
@@ -41,22 +59,22 @@ const DRIVETRAIN_EFFICIENCY: float = 0.9
 const ENGINE_BRAKE_TORQUE: float = 36.0
 const CREEP_TORQUE: float = 42.0
 const CONVERTER_STALL: float = 1500.0
-const SHIFT_UP_TIME: float = 0.17
-const SHIFT_DOWN_TIME: float = 0.14
+const SHIFT_UP_TIME: float = 0.14
+const SHIFT_DOWN_TIME: float = 0.12
 
 # ---- brakes and steering ----
 const MAX_STEER: float = 0.55
 const STEER_LATERAL_REF: float = 10.0
-const STEER_RATE_LOW: float = 14.0
-const STEER_RATE_HIGH: float = 9.0
-const STEER_CENTRE_BOOST: float = 1.6
-const FRONT_BRAKE_TORQUE: float = 2000.0
-const REAR_BRAKE_TORQUE: float = 1100.0
+const STEER_RATE_LOW: float = 16.0
+const STEER_RATE_HIGH: float = 9.5
+const STEER_CENTRE_BOOST: float = 1.8
+const FRONT_BRAKE_TORQUE: float = 2400.0
+const REAR_BRAKE_TORQUE: float = 1320.0
 const HANDBRAKE_TORQUE: float = 2600.0
 const BRAKE_BLEND: float = 0.35
 
 # ---- tyres ----
-const TYRE_GRIP: float = 1.06
+const TYRE_GRIP: float = 1.12
 const WHEEL_INERTIA: float = 1.5
 const ENGINE_INERTIA: float = 0.20
 const LOW_SPEED_REF: float = 2.0
@@ -136,6 +154,8 @@ var _wheel_omega: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _wheel_spin: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _abs_level: PackedFloat32Array = PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
 var _touching: Array[bool] = [false, false, false, false]
+var _ground_y: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _ground_ready: bool = false
 var _contact_offset: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var _wheel_pivots: Array[Node3D] = []
 var _wheel_spins: Array[Node3D] = []
@@ -180,6 +200,7 @@ func _ready() -> void:
 	can_sleep = false
 	contact_monitor = true
 	max_contacts_reported = 8
+	inertia = INERTIA_VECTOR
 
 	var lower_shape: BoxShape3D = BoxShape3D.new()
 	lower_shape.size = Vector3(1.86, 0.58, 4.26)
@@ -195,9 +216,11 @@ func _ready() -> void:
 	cabin_collision.position = Vector3(0.0, 1.02, 0.06)
 	add_child(cabin_collision)
 
+	# Low body friction: the tyres make the grip. Against walls and other cars
+	# the shell slides and crumples instead of gripping and rolling over.
 	var physics_material: PhysicsMaterial = PhysicsMaterial.new()
-	physics_material.friction = 0.45
-	physics_material.bounce = 0.05
+	physics_material.friction = 0.18
+	physics_material.bounce = 0.02
 	physics_material_override = physics_material
 
 	_body_instance = MeshInstance3D.new()
@@ -286,6 +309,7 @@ func respawn() -> void:
 	if _door_cavity != null:
 		_door_cavity.visible = false
 	_prev_velocity = Vector3.ZERO
+	_ground_ready = false
 	_crash_cd = 0.0
 	_contact_impact = 0.0
 	_contact_point = Vector3.ZERO
@@ -311,6 +335,7 @@ func _physics_process(delta: float) -> void:
 	_update_suspension(delta)
 	_update_tyres(delta)
 	_update_aero()
+	_update_stability(delta)
 
 	speed_mps = linear_velocity.dot(-global_transform.basis.z)
 	speed_kmh = absf(speed_mps) * 3.6
@@ -365,6 +390,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if count <= 0:
 		return
 	var inv_mass: float = 1.0 / maxf(mass, 1.0)
+	var tell_other: Object = null
+	var tell_closing: float = 0.5
+	var tell_rel: Vector3 = Vector3.ZERO
+	var tell_point: Vector3 = Vector3.ZERO
 	for i in range(count):
 		var other: Object = state.get_contact_collider_object(i)
 		if other == null or other == self:
@@ -382,6 +411,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_contact_impact = severity
 			_contact_point = state.transform * state.get_contact_local_position(i)
 			_contact_normal = normal
+		if closing > tell_closing:
+			tell_closing = closing
+			tell_other = other
+			tell_rel = rel_vel
+			tell_point = state.transform * state.get_contact_local_position(i)
+	if tell_other != null:
+		vehicle_contact.emit(tell_other, tell_closing, tell_rel, tell_point)
 
 
 ## Detect sudden velocity changes and real physics contacts from hitting
@@ -613,16 +649,20 @@ func _update_drivetrain(delta: float) -> void:
 	var forward: Vector3 = -global_transform.basis.z
 	var forward_speed: float = linear_velocity.dot(forward)
 
-	# Automatic reverse: brake pedal from a standstill selects R.
+	# Automatic reverse: brake pedal from a standstill selects R. Never select
+	# R while the car is still rolling backwards (a hill or a roll-back on the
+	# brakes): there the brake slows the roll instead of driving backwards.
 	if gear >= 1:
-		if brake_input > 0.5 and throttle < 0.1 and forward_speed < 0.3 and _shift_timer <= 0.0:
+		if brake_input > 0.5 and throttle < 0.1 and absf(forward_speed) < 0.15 and _shift_timer <= 0.0:
 			gear = -1
 			_shift_timer = 0.35
 			_manual_timer = 0.0
 	elif gear == -1:
-		if throttle > 0.2 and brake_input < 0.1 and forward_speed > -0.8 and _shift_timer <= 0.0:
+		if throttle > 0.2 and brake_input < 0.1 and _shift_timer <= 0.0:
+			# Accelerate while rolling backwards: leave reverse at once. First
+			# gear then brakes the backward roll and pulls the car forward.
 			gear = 1
-			_shift_timer = 0.30
+			_shift_timer = 0.0 if forward_speed < -0.4 else 0.30
 			_manual_timer = 0.0
 
 	# Manual override: Q/E or D-pad left/right. The automatic returns after a few seconds.
@@ -690,7 +730,8 @@ func _update_drivetrain(delta: float) -> void:
 			var creep: float = clampf(1.0 - forward_speed / 1.0, 0.0, 1.0)
 			_axle_torque += CREEP_TORQUE * creep * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 
-	braking = gear >= 1 and brake_input > 0.05
+	# Brake lights also show when the accelerator is used to stop a backward roll.
+	braking = (gear >= 1 and brake_input > 0.05) or (throttle > 0.05 and forward_speed < -0.3)
 	var brake_light: float = 4.5 if braking else 0.0
 	if _brake_material != null:
 		_brake_material.emission_energy_multiplier = brake_light
@@ -717,7 +758,20 @@ func _update_suspension(delta: float) -> void:
 	for i in range(4):
 		_prev_compression[i] = _compression[i]
 		var hp: Vector3 = global_transform * WHEEL_LOCAL[i]
-		var ground_y: float = WorldData.driving_surface_height(Vector2(hp.x, hp.z))
+		var target_ground: float = WorldData.driving_surface_height(Vector2(hp.x, hp.z))
+		# A kerb or footpath is a step in the ground height. Easing the wheel's
+		# ground height over a few physics frames turns that step into a short
+		# ramp, so the suspension absorbs it instead of catapulting the car.
+		if not _ground_ready:
+			_ground_y[i] = target_ground
+		else:
+			var gy: float = _ground_y[i]
+			if target_ground > gy:
+				gy = minf(target_ground, gy + GROUND_RISE_RATE * delta)
+			else:
+				gy = maxf(target_ground, gy - GROUND_FALL_RATE * delta)
+			_ground_y[i] = gy
+		var ground_y: float = _ground_y[i]
 		var needed: float = (hp.y - ground_y - WHEEL_RADIUS) / maxf(up.y, 0.3)
 		var spring_len: float = clampf(needed, REST_LENGTH - TRAVEL, REST_LENGTH + TRAVEL)
 		var touching: bool = needed <= REST_LENGTH + TRAVEL
@@ -730,7 +784,7 @@ func _update_suspension(delta: float) -> void:
 			force += BUMP_STOP_RATE * (compression - BUMP_STOP_START)
 		if touching:
 			force += (DAMPER_BUMP if rate > 0.0 else DAMPER_REBOUND) * rate
-		_spring_force[i] = clampf(force, 0.0, 60000.0)
+		_spring_force[i] = clampf(force, 0.0, MAX_SPRING_FORCE)
 		var contact: Vector3 = hp - up * (spring_len + WHEEL_RADIUS)
 		_contact_offset[i] = contact - global_position
 
@@ -751,7 +805,33 @@ func _update_suspension(delta: float) -> void:
 		else:
 			_wheel_load[i] = 0.0
 		apply_force(up * _arb_force[i], offset)
+	_ground_ready = true
 
+
+## Keeps crashes realistic. Roll rate is damped (more when airborne or up on
+## two wheels), and a tilted car is eased back onto its wheels by a righting
+## torque, like a real low centre of mass. A car that is almost upside down is
+## left alone and respawns as before.
+func _update_stability(delta: float) -> void:
+	var b: Basis = global_transform.basis
+	var up: Vector3 = b.y
+	var grounded: int = 0
+	for i in range(4):
+		if _touching[i]:
+			grounded += 1
+	var fwd_axis: Vector3 = b.z
+	var roll_rate: float = angular_velocity.dot(fwd_axis)
+	var roll_damp: float = ROLL_DAMP_GROUND if grounded >= 2 else ROLL_DAMP_AIR
+	if up.y < 0.86:
+		roll_damp = maxf(roll_damp, ROLL_DAMP_TILT)
+	angular_velocity -= fwd_axis * roll_rate * clampf(roll_damp * delta, 0.0, 1.0)
+	if up.y < 0.985 and up.y > 0.2:
+		var tilt_axis: Vector3 = up.cross(Vector3.UP)
+		var accel: float = RIGHTING_GROUND if grounded >= 2 else RIGHTING_AIR
+		var planar_speed: float = Vector2(linear_velocity.x, linear_velocity.z).length()
+		if planar_speed < 5.0:
+			accel *= 1.6
+		angular_velocity += tilt_axis * (accel * delta)
 
 func _update_tyres(delta: float) -> void:
 	var up: Vector3 = global_transform.basis.y
@@ -808,10 +888,10 @@ func _update_tyres(delta: float) -> void:
 		var loose: bool = label == "grass" or label == "gravel"
 		var sealed: bool = not loose
 		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP
-		var wet_grip: float = lerpf(1.0, 0.80, wet)
+		var wet_grip: float = lerpf(1.0, 0.86, wet)
 		if sealed:
 			# Aquaplaning: standing water costs grip at high speed.
-			wet_grip *= 1.0 - 0.14 * wet * smoothstep(22.0, 46.0, absf(v_long))
+			wet_grip *= 1.0 - 0.10 * wet * smoothstep(22.0, 46.0, absf(v_long))
 		mu *= wet_grip
 		mu *= clampf(1.0 - LOAD_SENSITIVITY * (load / _nominal_load - 1.0), 0.80, 1.12)
 
@@ -823,12 +903,19 @@ func _update_tyres(delta: float) -> void:
 			lat_peak = LOOSE_LAT_PEAK
 			long_peak = LOOSE_LONG_PEAK
 			slide = LOOSE_SLIDE_RATIO
-			crr = 0.055
+			crr = 0.068
 		elif label == "gravel":
 			lat_peak = LOOSE_LAT_PEAK
 			long_peak = LOOSE_LONG_PEAK
 			slide = LOOSE_SLIDE_RATIO
 			crr = 0.040
+		elif label == "kerb":
+			# Concrete kerb stone: less grip and more drag than smooth asphalt.
+			crr = 0.030
+			if wet > 0.01:
+				lat_peak = lerpf(LAT_PEAK, WET_LAT_PEAK, wet)
+				long_peak = lerpf(LONG_PEAK, WET_LONG_PEAK, wet)
+				slide = lerpf(SLIDE_RATIO, WET_SLIDE_RATIO, wet)
 		elif wet > 0.01:
 			lat_peak = lerpf(LAT_PEAK, WET_LAT_PEAK, wet)
 			long_peak = lerpf(LONG_PEAK, WET_LONG_PEAK, wet)
@@ -893,8 +980,8 @@ func _update_tyres(delta: float) -> void:
 	wheelspin = maxf(wheelspin * 0.85, max_spin)
 	abs_active = any_abs
 	var tcs_target: float = 0.0
-	if gear >= 1 and throttle > 0.05 and rear_kappa > LONG_PEAK + 0.03:
-		tcs_target = clampf((rear_kappa - LONG_PEAK - 0.03) / 0.18, 0.0, 1.0)
+	if gear >= 1 and throttle > 0.05 and rear_kappa > LONG_PEAK + 0.045:
+		tcs_target = clampf((rear_kappa - LONG_PEAK - 0.045) / 0.24, 0.0, 1.0)
 	if tcs_target > _tcs_cut:
 		_tcs_cut = move_toward(_tcs_cut, tcs_target, delta * 10.0)
 	else:

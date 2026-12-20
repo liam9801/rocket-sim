@@ -4,9 +4,10 @@ extends Node3D
 ## 1. Meet Finn and Oscar outside Guzman y Gomez (GYG) on Bay Street.
 ## 2. Hold up (or shoot) a cashier at a robbery shop and take the register cash.
 ## 3. Lose the police and bring the cash back to Finn and Oscar at GYG.
-## The GYG restaurant is built into a real OSM building on Bay Street, and Finn
-## and Oscar are named PedestrianManager actors. GPS routing to the current
-## objective is drawn by Minimap / MapScreen through MapScreen.set_objective().
+## The GYG restaurant is a custom shopfront at its real address, 49 Bay Street
+## (OSM node for Guzman y Gomez), and Finn and Oscar are named PedestrianManager
+## actors. GPS routing to the current objective is drawn by Minimap / MapScreen
+## through MapScreen.set_objective().
 
 signal objective_changed
 signal dialogue_requested(speaker: String, text: String)
@@ -27,6 +28,14 @@ const GYG_MARKER_TEXT: String = "GYG · MEXICAN"
 const GYG_FASCIA: Color = Color(0.06, 0.06, 0.07)
 const GYG_YELLOW: Color = Color(0.98, 0.82, 0.16)
 const GYG_RED: Color = Color(0.84, 0.20, 0.14)
+## Real position of Guzman y Gomez, 49 Bay Street, Port Melbourne (metres).
+const GYG_NODE: Vector2 = Vector2(1158.9, 20.2)
+## Shopfront size: 16 m frontage, 10.5 m deep, two storeys.
+const GYG_WIDTH: float = 16.0
+const GYG_DEPTH: float = 10.5
+const GYG_HEIGHT: float = 8.6
+## Footpath meeting spot if the site cannot be measured (should not happen).
+const GYG_FALLBACK: Vector2 = Vector2(1163.3, 32.1)
 
 var step: int = STEP_NONE
 var completed: bool = false
@@ -55,28 +64,64 @@ var _lines: Array[Dictionary] = []
 var _line_index: int = 0
 
 
-func setup(used_points: Array[Vector2] = []) -> void:
+func setup(_used_points: Array[Vector2] = []) -> void:
 	if step != STEP_NONE:
 		return
-	var used: Array[Vector2] = used_points.duplicate()
-	# Bay Street is the main shopping strip, about 250-400 m north-west of home.
-	var anchors: Array[Vector2] = [
-		Vector2(1660.0, -575.0), Vector2(1620.0, -520.0),
-		Vector2(1700.0, -650.0), Vector2(1560.0, -470.0),
-	]
-	var site: Dictionary = {}
-	for rad: float in [85.0, 190.0, 320.0]:
-		for anchor: Vector2 in anchors:
-			var found: Array[Dictionary] = ShopSite.pick_sites(anchor, 0.0, rad, 1, used, 44.0)
-			if not found.is_empty():
-				site = found[0]
-				break
-		if not site.is_empty():
-			break
-	_build_gyg(site)
+	# The used shop and robbery doors are not needed here: the restaurant has its
+	# own fixed site at 49 Bay Street, clear of every shop and robbery.
+	_build_gyg(_gyg_site_bay_street())
 	_spawn_cast()
 	step = STEP_MEET
 	objective_changed.emit()
+
+
+## Build the GYG site on Bay Street at its real address. The baked map has no
+## building on this corner block, so the restaurant gets its own freestanding
+## shopfront: the front face sits on the back edge of the Bay Street footpath
+## and the body stands behind it, so the OSM node for Guzman y Gomez is inside
+## the footprint and the door opens onto the footpath.
+func _gyg_site_bay_street() -> Dictionary:
+	var node: Vector2 = GYG_NODE
+	var hit: Dictionary = WorldData.nearest_road(node, 60.0)
+	if hit.is_empty():
+		return {}
+	var road: RoadData = hit["road"] as RoadData
+	if not road.is_drivable() or road.is_bridge:
+		return {}
+	var road_point: Vector2 = hit["point"] as Vector2
+	var to_road: Vector2 = road_point - node
+	if to_road.length_squared() < 4.0:
+		return {}
+	var outward: Vector2 = to_road.normalized()
+	var half: float = road.width * 0.5
+	var walk: float = 2.4 if road.road_class >= 4 else 3.2
+	var width: float = GYG_WIDTH
+	var depth: float = GYG_DEPTH
+	var center: Vector2 = road_point - outward * (half + walk + depth * 0.5)
+	var along: Vector2 = Vector2(-outward.y, outward.x)
+	var door_x: float = width * 0.5 - 1.15
+	var door: Vector2 = center + along * door_x + outward * (depth * 0.5 + 1.05)
+	var outside: Vector2 = center + along * door_x + outward * (depth * 0.5 + 1.35)
+	if not ShopSite.clear_of_road(door, 1.2) or not ShopSite.clear_of_road(outside, 1.0) or WorldData.is_water(outside):
+		return {}
+	var left_edge: float = -width * 0.5 + 0.45
+	var right_edge: float = door_x - 0.85
+	return {
+		"building": -1,
+		"center": center,
+		"door": door,
+		"outward": outward,
+		"yaw": atan2(-outward.x, -outward.y),
+		"width": width,
+		"depth": depth,
+		"height": GYG_HEIGHT,
+		"kind": 3,
+		"door_x": door_x,
+		"win_cx": (left_edge + right_edge) * 0.5,
+		"win_w": maxf(1.2, right_edge - left_edge),
+		"score": 0.0,
+		"anchor_dist": 0.0,
+	}
 
 
 # ---------------------------------------------------------------------------
@@ -85,14 +130,15 @@ func setup(used_points: Array[Vector2] = []) -> void:
 
 func _build_gyg(site: Dictionary) -> void:
 	if site.is_empty():
-		# Fallback: stand the cast on the Bay Street footpath near the anchor.
-		var anchor: Vector2 = Vector2(1660.0, -575.0)
+		# Fallback: stand the cast on the Bay Street footpath near the address.
+		var anchor: Vector2 = GYG_FALLBACK
 		_gyg_pos = anchor
 		var sy: float = WorldData.driving_surface_height(anchor)
 		_gyg_meet = Vector3(anchor.x, sy, anchor.y)
 		return
 	_gyg_site = site
-	WorldData.excluded_buildings[int(site["building"])] = true
+	if int(site.get("building", -1)) >= 0:
+		WorldData.excluded_buildings[int(site["building"])] = true
 	var style: Dictionary = {
 		"node_name": "GuzmanYGomez",
 		"name": "GUZMAN Y GOMEZ",
@@ -500,6 +546,13 @@ func mission_state() -> String:
 # ---------------------------------------------------------------------------
 
 func gyg_pos() -> Vector2:
+	return _gyg_pos
+
+
+## Centre of the restaurant footprint (the real address in the world).
+func gyg_center() -> Vector2:
+	if _gyg_site.has("center"):
+		return _gyg_site["center"] as Vector2
 	return _gyg_pos
 
 

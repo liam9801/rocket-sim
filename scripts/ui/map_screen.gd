@@ -22,6 +22,17 @@ const ZOOM_AXIS_RATE: float = 2.2
 const POI_SNAP_PX: float = 54.0
 const TOUCH_SNAP_PX: float = 40.0
 const RETICLE_RADIUS: float = 15.0
+## Big soft area names shown when zoomed out, so the part of the map in view
+## is easy to name at a glance. World XZ positions.
+const AREA_LABELS: Array = [
+	["PORT MELBOURNE", Vector2(1280.0, -80.0)],
+	["ALBERT PARK", Vector2(3820.0, 420.0)],
+	["FISHERMANS BEND", Vector2(-2250.0, -1360.0)],
+	["SOUTH MELBOURNE", Vector2(2650.0, -1400.0)],
+	["GARDEN CITY", Vector2(-420.0, -620.0)],
+	["BEACON COVE", Vector2(560.0, -140.0)],
+]
+const SCALE_STEPS: Array[float] = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0]
 
 var player: Player
 var car: Car
@@ -202,6 +213,55 @@ func set_player_override(world: Vector2) -> void:
 
 func clear_player_override() -> void:
 	_has_player_override = false
+
+
+func has_player_override() -> bool:
+	return _has_player_override
+
+
+func player_override_world() -> Vector2:
+	return _player_override
+
+
+## The drivable road Liam is on or beside (empty when he is off road).
+func _player_road() -> Dictionary:
+	var p: Vector2 = _player_world()
+	var hit: Dictionary = WorldData.nearest_road(p, 30.0)
+	if hit.is_empty():
+		return {}
+	var road: RoadData = hit["road"] as RoadData
+	if float(hit["distance"]) > road.width * 0.5 + 8.0:
+		return {}
+	return hit
+
+
+## Name of the nearest big area (suburb) for the header, or "".
+func _area_name(p: Vector2) -> String:
+	var best: String = ""
+	var best_d: float = 1500.0
+	for entry: Variant in AREA_LABELS:
+		var arr: Array = entry as Array
+		var wp: Vector2 = arr[1] as Vector2
+		var d: float = wp.distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = String(arr[0])
+	return best
+
+
+## "YOU ARE ON" line for the map header: street (or home) and area.
+func _player_location_text() -> String:
+	if _has_player_override and home != null and _player_override.distance_to(home.house_center()) < 30.0:
+		return "HOME · 139 CRUIKSHANK ST"
+	var road_txt: String = "OFF ROAD"
+	var hit: Dictionary = _player_road()
+	if not hit.is_empty():
+		var road: RoadData = hit["road"] as RoadData
+		road_txt = road.road_name if not road.road_name.is_empty() else road.display_class()
+	var area: String = _area_name(_player_world())
+	if area.is_empty():
+		return road_txt.to_upper()
+	return road_txt.to_upper() + "  ·  " + area
 
 
 ## Centre the map on `world`; the reticle then locks onto a POI there.
@@ -434,8 +494,8 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("wheel_foot"):
 		_zoom(0.75)
 	_update_route()
-	if _poi_lock >= 0:
-		_dirty = true
+	# Redraw only when something changed. The reticle and the police dots do not
+	# animate, because a full map redraw is too costly to run every frame.
 	if _dirty:
 		_dirty = false
 		queue_redraw()
@@ -673,11 +733,11 @@ func _update_poi_lock() -> void:
 	if _pois.is_empty():
 		return
 	var snap_world: float = POI_SNAP_PX / maxf(_px_per_m(), 0.0001)
-	var best_d: float = snap_world
+	var best_sq: float = snap_world * snap_world
 	for i in range(_pois.size()):
-		var d: float = _poi_pos(_pois[i]).distance_to(_center)
-		if d < best_d:
-			best_d = d
+		var d_sq: float = _poi_pos(_pois[i]).distance_squared_to(_center)
+		if d_sq < best_sq:
+			best_sq = d_sq
 			_poi_lock = i
 
 
@@ -719,8 +779,14 @@ func _draw() -> void:
 	# land background
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.075, 0.095, 0.125))
 
-	# water
-	for poly: PackedVector2Array in WorldData.water_polygons:
+	# water, piers, parks and reserves: a quick bounds test first, so only the
+	# polygons that touch the view are clipped and drawn.
+	var water_list: Array[PackedVector2Array] = WorldData.water_polygons
+	var water_bounds: Array[Rect2] = WorldData.water_bounds
+	for wi in range(water_list.size()):
+		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_world):
+			continue
+		var poly: PackedVector2Array = water_list[wi]
 		if poly.size() < 3:
 			continue
 		var clipped: PackedVector2Array = _clip_to_view(poly, view_world)
@@ -731,8 +797,12 @@ func _draw() -> void:
 			pts.append(_to_screen(point))
 		draw_colored_polygon(pts, Color(0.085, 0.23, 0.38))
 
-	# piers
-	for pier: PackedVector2Array in WorldData.piers:
+	var pier_list: Array[PackedVector2Array] = WorldData.piers
+	var pier_bounds: Array[Rect2] = WorldData.pier_bounds
+	for pi in range(pier_list.size()):
+		if pi < pier_bounds.size() and not pier_bounds[pi].intersects(view_world):
+			continue
+		var pier: PackedVector2Array = pier_list[pi]
 		if pier.size() < 3:
 			continue
 		var clipped_p: PackedVector2Array = _clip_to_view(pier, view_world)
@@ -743,8 +813,12 @@ func _draw() -> void:
 			ppts.append(_to_screen(point))
 		draw_colored_polygon(ppts, Color(0.22, 0.25, 0.29))
 
-	# parks and reserves
-	for entry: Dictionary in WorldData.green:
+	var green_list: Array[Dictionary] = WorldData.green
+	var green_bounds: Array[Rect2] = WorldData.green_bounds
+	for gi in range(green_list.size()):
+		if gi < green_bounds.size() and not green_bounds[gi].intersects(view_world):
+			continue
+		var entry: Dictionary = green_list[gi]
 		var poly: PackedVector2Array = entry["poly"] as PackedVector2Array
 		if poly.size() < 3:
 			continue
@@ -756,42 +830,110 @@ func _draw() -> void:
 			gpts.append(_to_screen(point))
 		draw_colored_polygon(gpts, Color(0.11, 0.27, 0.19))
 
-	# roads: collect visible ones, then draw casings and fills
+	# roads: collect visible ones, then draw casings and fills. When zoomed far
+	# out, tiny minor-road pieces shorter than a few pixels are skipped.
 	var road_indices: Array[int] = WorldData.roads_in_radius(_center, _radius * 1.35 + 20.0, ROAD_LIMIT)
 	var parts: Array[Dictionary] = []
+	var minor_min_px: float = 0.0
+	if _radius > 520.0:
+		minor_min_px = 3.0
+	if _radius > 900.0:
+		minor_min_px = 6.0
 	for road_index: int in road_indices:
 		var road: RoadData = WorldData.roads[road_index]
 		if road.road_class > 6 or road.points.size() < 2:
 			continue
 		if not road.bounds.intersects(view_world):
 			continue
+		if minor_min_px > 0.0 and road.road_class >= 4 and road.bounds.size.length() * ppm < minor_min_px:
+			continue
+		if _radius > 900.0 and road.road_class >= 6:
+			continue
 		var pts2: PackedVector2Array = PackedVector2Array()
 		for point: Vector2 in road.points:
 			pts2.append(_to_screen(point))
 		parts.append({"pts": pts2, "class": road.road_class, "road": road})
 	for part: Dictionary in parts:
-		draw_polyline(part["pts"] as PackedVector2Array, Color(0.035, 0.045, 0.06), _road_width(int(part["class"])) + 2.6, true)
+		draw_polyline(part["pts"] as PackedVector2Array, Color(0.030, 0.040, 0.055), _road_width(int(part["class"])) + 2.8, true)
 	for part: Dictionary in parts:
 		draw_polyline(part["pts"] as PackedVector2Array, _road_color(int(part["class"])), _road_width(int(part["class"])), true)
 
-	# major road names
+	# The street Liam is on is painted bright blue on top, so his position on
+	# the network is obvious at a glance.
+	var mine: Dictionary = _player_road()
+	var my_road: RoadData = null
+	if not mine.is_empty():
+		my_road = mine["road"] as RoadData
+		var hpts: PackedVector2Array = PackedVector2Array()
+		for point: Vector2 in my_road.points:
+			hpts.append(_to_screen(point))
+		if hpts.size() >= 2:
+			var hw: float = _road_width(my_road.road_class)
+			draw_polyline(hpts, Color(0.02, 0.10, 0.22, 0.92), hw + 4.4, true)
+			draw_polyline(hpts, Color(0.30, 0.68, 1.0, 0.98), hw + 1.8, true)
+
+	# soft area names when zoomed out
+	if _radius > 420.0:
+		for entry: Variant in AREA_LABELS:
+			var arr: Array = entry as Array
+			var aname: String = String(arr[0])
+			var ap: Vector2 = _to_screen(arr[1] as Vector2)
+			if ap.x < 70.0 or ap.x > size.x - 230.0 or ap.y < 120.0 or ap.y > size.y - 110.0:
+				continue
+			var aw: float = font.get_string_size(aname, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x
+			draw_string_outline(font, ap + Vector2(-aw * 0.5, 0.0), aname, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, 5, Color(0.03, 0.045, 0.07, 0.55))
+			draw_string(font, ap + Vector2(-aw * 0.5, 0.0), aname, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(0.72, 0.80, 0.92, 0.40))
+
+	# road names: Liam's street first, then main roads, then the longest side
+	# streets. Labels that would overlap one another are skipped.
 	var occupied: Array[Rect2] = []
-	var labels: int = 0
+	var name_parts: Array[Dictionary] = []
 	for part: Dictionary in parts:
-		if labels >= 24:
+		var r: RoadData = part["road"] as RoadData
+		if int(part["class"]) > 5 or r.road_name.is_empty():
+			continue
+		name_parts.append(part)
+	name_parts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ra: RoadData = a["road"] as RoadData
+		var rb: RoadData = b["road"] as RoadData
+		var ma: int = 0 if ra == my_road else 1
+		var mb: int = 0 if rb == my_road else 1
+		if ma != mb:
+			return ma < mb
+		if ra.road_class != rb.road_class:
+			return ra.road_class < rb.road_class
+		return ra.length > rb.length
+	)
+	var labels: int = 0
+	for part: Dictionary in name_parts:
+		if labels >= 20:
 			break
-		var cls: int = int(part["class"])
 		var road: RoadData = part["road"] as RoadData
-		if cls > 3 or road.road_name.is_empty():
+		var is_mine: bool = road == my_road
+		if not is_mine and road.road_class >= 5 and _radius > 700.0:
 			continue
 		var mid_world: Vector2 = road.point_at_offset(road.length * 0.5)
 		var mp: Vector2 = _to_screen(mid_world)
-		if mp.x < 30.0 or mp.x > size.x - 170.0 or mp.y < 100.0 or mp.y > size.y - 50.0:
+		if mp.x < 40.0 or mp.x > size.x - 190.0 or mp.y < 108.0 or mp.y > size.y - 70.0:
 			continue
-		var tw: float = font.get_string_size(road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-		draw_string(font, mp + Vector2(-tw * 0.5, -6.0), road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.93, 0.86, 0.68, 0.92))
-		occupied.append(Rect2(mp.x - tw * 0.5 - 2.0, mp.y - 17.0, tw + 4.0, 14.0))
+		var fsize: int = 12 if is_mine else 11
+		var tw: float = font.get_string_size(road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+		var rect: Rect2 = Rect2(mp.x - tw * 0.5 - 3.0, mp.y - float(fsize) - 5.0, tw + 6.0, float(fsize) + 7.0)
+		var overlap: bool = false
+		for other: Rect2 in occupied:
+			if other.intersects(rect):
+				overlap = true
+				break
+		if overlap and not is_mine:
+			continue
+		occupied.append(rect)
 		labels += 1
+		var lpos: Vector2 = mp + Vector2(-tw * 0.5, -5.0)
+		draw_string_outline(font, lpos, road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, 3, Color(0.02, 0.03, 0.05, 0.92))
+		if is_mine:
+			draw_string(font, lpos, road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.82, 0.94, 1.0, 1.0))
+		else:
+			draw_string(font, lpos, road.road_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.93, 0.86, 0.68, 0.92))
 
 	# real named places (small coloured dots + labels; nearest labels win)
 	_draw_real_places(font, view_world, occupied)
@@ -859,29 +1001,35 @@ func _draw() -> void:
 		var ltw: float = font.get_string_size(ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 		draw_string(font, lp + Vector2(-ltw * 0.5, 29.0), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.86, 0.94, 1.0, 0.92))
 
-	# police cars (flashing red / blue dots)
+	# police cars (red and blue light bar dots)
 	if police != null and police.active_count() > 0:
-		var flash: bool = int(Time.get_ticks_msec() / 220) % 2 == 0
 		for cp: Vector2 in police.car_positions():
 			var cps: Vector2 = _to_screen(cp)
 			if cps.x < 10.0 or cps.x > size.x - 10.0 or cps.y < 86.0 or cps.y > size.y - 10.0:
 				continue
 			draw_circle(cps, 7.5, Color(0.02, 0.03, 0.04, 0.9))
-			draw_circle(cps, 5.5, Color(1.0, 0.18, 0.2) if flash else Color(0.2, 0.45, 1.0))
+			draw_circle(cps + Vector2(-2.6, 0.0), 4.2, Color(1.0, 0.18, 0.2))
+			draw_circle(cps + Vector2(2.6, 0.0), 4.2, Color(0.2, 0.45, 1.0))
 
-	# player position
+	# player position: a big ringed arrow with a YOU tag so it is easy to spot
 	var pworld: Vector2 = _player_world()
 	var pscreen: Vector2 = _to_screen(pworld)
 	if pscreen.x > 0.0 and pscreen.x < size.x and pscreen.y > 86.0 and pscreen.y < size.y and player != null and car != null:
-		draw_circle(pscreen, 20.0, Color(0.26, 0.52, 0.95, 0.20))
+		draw_circle(pscreen, 30.0, Color(0.26, 0.52, 0.95, 0.14))
+		draw_circle(pscreen, 21.0, Color(0.03, 0.05, 0.09, 0.86))
+		draw_arc(pscreen, 21.0, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.92), 2.4, true)
 		var rot_y: float = -player.look_yaw if player.active_on_foot else car.global_rotation.y
 		var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
 		var tip: Vector2 = pscreen + fwd * 17.0
-		var left_v: Vector2 = pscreen + fwd.rotated(-2.6) * 11.0
-		var right_v: Vector2 = pscreen + fwd.rotated(2.6) * 11.0
-		draw_colored_polygon(PackedVector2Array([tip, left_v, right_v]), Color(0.3, 0.58, 1.0, 0.95))
-		draw_circle(pscreen, 8.0, Color(1.0, 1.0, 1.0))
-		draw_circle(pscreen, 5.6, Color(0.26, 0.52, 0.95))
+		var left_v: Vector2 = pscreen + fwd.rotated(-2.55) * 12.0
+		var right_v: Vector2 = pscreen + fwd.rotated(2.55) * 12.0
+		draw_colored_polygon(PackedVector2Array([tip, left_v, right_v]), Color(0.34, 0.68, 1.0, 1.0))
+		draw_circle(pscreen, 6.4, Color(1.0, 1.0, 1.0))
+		draw_circle(pscreen, 4.2, Color(0.26, 0.52, 0.95))
+		var you_w: float = font.get_string_size("YOU", HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var you_pos: Vector2 = Vector2(clampf(pscreen.x - you_w * 0.5, 20.0, size.x - 176.0 - you_w), clampf(pscreen.y + 40.0, 100.0, size.y - 74.0))
+		draw_style_box(_style(Color(0.05, 0.14, 0.28, 0.95), Color(0.45, 0.74, 1.0, 0.9), 1, 7), Rect2(you_pos - Vector2(8.0, 12.0), Vector2(you_w + 16.0, 17.0)))
+		draw_string(font, you_pos, "YOU", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.96, 1.0))
 
 	# GPS route line along the real streets, then the destination markers.
 	_draw_route_line()
@@ -894,25 +1042,34 @@ func _draw() -> void:
 	# centre reticle: pan the map under it and press A to drop the pin there
 	_draw_reticle(font)
 
-	# header
-	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.93), Color(1.0, 1.0, 1.0, 0.12), 1, 14), Rect2(24.0, 16.0, size.x - 48.0, 62.0))
-	draw_string(font, Vector2(44.0, 46.0), "LIAM'S MAP  ·  " + WorldData.world_name.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.98, 0.82, 0.4))
-	draw_string(font, Vector2(46.0, 67.0), "ZONE: " + _dist_text(_radius) + " ACROSS   ·   ● REAL PLACES   ·   $ ROBBERY   ·   H HOME   ·   Z SUPERMARKET   ·   G GUN SHOP   ·   ◆ LANDMARK", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 0.83, 0.92, 0.85))
+	# header: title, "YOU ARE ON" location line, and the destination info
+	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.94), Color(1.0, 1.0, 1.0, 0.12), 1, 14), Rect2(24.0, 12.0, size.x - 48.0, 70.0))
+	draw_string(font, Vector2(44.0, 37.0), "LIAM'S MAP  ·  " + WorldData.world_name.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.98, 0.82, 0.4))
+	draw_string(font, Vector2(44.0, 64.0), "YOU ARE ON  ·  " + _player_location_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.58, 0.88, 1.0, 0.98))
+	var scale_txt: String = "VIEW " + _dist_text(_radius * 2.0) + " ACROSS"
+	var scw: float = font.get_string_size(scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	draw_string(font, Vector2(size.x - 44.0 - scw, 64.0), scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.80, 0.90, 0.75))
 	if _has_waypoint:
 		var street: String = waypoint_street()
 		var dist: String = _dist_text(pworld.distance_to(_waypoint))
 		var info: String = "WAYPOINT: %s  ·  %s" % [street, dist]
 		var iw: float = font.get_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		draw_string(font, Vector2(maxf(540.0, size.x - 44.0 - iw), 68.0), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.9, 0.72))
+		draw_string(font, Vector2(size.x - 44.0 - iw, 37.0), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.9, 0.72))
 	elif _has_objective:
 		var oinfo: String = "OBJECTIVE: %s  ·  %s" % [_objective_label, _dist_text(pworld.distance_to(_objective))]
 		var ow: float = font.get_string_size(oinfo, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		draw_string(font, Vector2(maxf(540.0, size.x - 44.0 - ow), 68.0), oinfo, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.86, 0.5))
+		draw_string(font, Vector2(size.x - 44.0 - ow, 37.0), oinfo, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.86, 0.5))
 
-	# footer hint
-	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.9), Color(1.0, 1.0, 1.0, 0.1), 1, 12), Rect2(24.0, size.y - 46.0, size.x - 48.0, 32.0))
+	# compass and scale bar
+	_draw_compass(font)
+	_draw_scale_bar(font, ppm)
+
+	# footer: controls and legend
+	draw_style_box(_style(Color(0.035, 0.05, 0.075, 0.92), Color(1.0, 1.0, 1.0, 0.1), 1, 12), Rect2(24.0, size.y - 62.0, size.x - 48.0, 48.0))
 	var hint: String = "Stick / drag: pan   ·   A: pin at the circle   ·   Tap / click: pin there   ·   LT / RT, LB / RB or pinch: zoom   ·   X: clear   ·   Y: centre on Liam   ·   B / View: close"
-	draw_string(font, Vector2(24.0, size.y - 25.0), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 48.0, 12, Color(0.82, 0.87, 0.94, 0.9))
+	draw_string(font, Vector2(24.0, size.y - 40.0), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 48.0, 12, Color(0.82, 0.87, 0.94, 0.9))
+	var legend: String = "BLUE STREET = YOUR STREET   ·   ● REAL PLACES   ·   $ ROBBERY   ·   H HOME   ·   Z SUPERMARKET   ·   G GUN SHOP   ·   ◆ LANDMARK"
+	draw_string(font, Vector2(24.0, size.y - 23.0), legend, HORIZONTAL_ALIGNMENT_CENTER, size.x - 48.0, 11, Color(0.70, 0.78, 0.88, 0.8))
 
 
 ## GPS route: thick cyan line with a dark casing and a light core, on top of
@@ -995,9 +1152,8 @@ func _draw_reticle(font: Font) -> void:
 			draw_line(cs + d * (RETICLE_RADIUS + 3.0), cs + d * (RETICLE_RADIUS + 8.0), ring, 1.9, true)
 	if locked:
 		var lock_poi: Dictionary = _pois[_poi_lock]
-		var pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
 		draw_arc(cs, RETICLE_RADIUS + 9.0, 0.0, TAU, 36, Color(1.0, 0.86, 0.45, 0.9), 2.6, true)
-		draw_arc(cs, RETICLE_RADIUS + 13.0 + pulse * 4.0, 0.0, TAU, 36, Color(1.0, 0.78, 0.30, 0.42), 1.6, true)
+		draw_arc(cs, RETICLE_RADIUS + 16.0, 0.0, TAU, 36, Color(1.0, 0.78, 0.30, 0.42), 1.6, true)
 		var lock_txt: String = "LOCKED · " + String(lock_poi["name"])
 		var ltw: float = font.get_string_size(lock_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		var lpos: Vector2 = Vector2(clampf(cs.x - ltw * 0.5, 20.0, maxf(20.0, size.x - 176.0 - ltw)), cs.y + 52.0)
@@ -1036,20 +1192,27 @@ func _draw_real_places(font: Font, view_world: Rect2, reserved: Array[Rect2]) ->
 	visible.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["d2"]) < float(b["d2"])
 	)
-	var dot_count: int = mini(visible.size(), 220)
+	# Zoomed far out, only the nearest places are dotted so the map stays clean.
+	var cap: int = 200
+	if _radius > 700.0:
+		cap = 64
+	elif _radius > 380.0:
+		cap = 120
+	var dot_count: int = mini(visible.size(), cap)
 	for i in range(dot_count):
 		var item: Dictionary = visible[i]
 		var entry: Dictionary = item["entry"] as Dictionary
 		var sp: Vector2 = item["screen"] as Vector2
 		var col: Color = WorldData.poi_color(int(entry["cat"]))
-		draw_circle(sp, 4.4, Color(0.03, 0.04, 0.06, 0.88))
-		draw_circle(sp, 3.1, col)
+		draw_circle(sp, 3.8, Color(0.03, 0.04, 0.06, 0.85))
+		draw_circle(sp, 2.6, col)
 	var label_rects: Array[Rect2] = []
 	label_rects.append_array(reserved)
 	_add_special_label_rects(font, label_rects)
+	var max_labels: int = 18 if _radius > 600.0 else 26
 	var placed: int = 0
 	for i in range(dot_count):
-		if placed >= 26:
+		if placed >= max_labels:
 			break
 		var item: Dictionary = visible[i]
 		var entry: Dictionary = item["entry"] as Dictionary
@@ -1133,6 +1296,40 @@ func _road_color(cls: int) -> Color:
 	if cls == 5:
 		return Color(0.50, 0.55, 0.63)
 	return Color(0.40, 0.45, 0.53)
+
+
+## Small north compass in the top-left corner of the map area.
+func _draw_compass(font: Font) -> void:
+	var c: Vector2 = Vector2(64.0, 132.0)
+	draw_circle(c, 23.0, Color(0.04, 0.055, 0.08, 0.86))
+	draw_arc(c, 23.0, 0.0, TAU, 32, Color(1.0, 1.0, 1.0, 0.3), 1.6, true)
+	draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0.0, -16.0), c + Vector2(6.5, 4.0), c + Vector2(0.0, 0.5), c + Vector2(-6.5, 4.0),
+	]), Color(1.0, 0.36, 0.30, 0.98))
+	var nw: float = font.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	draw_string(font, c + Vector2(-nw * 0.5, 20.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 1.0, 1.0, 0.95))
+
+
+## Distance scale bar in the bottom-left corner of the map area.
+func _draw_scale_bar(font: Font, ppm: float) -> void:
+	if ppm <= 0.0001:
+		return
+	var target_m: float = 96.0 / ppm
+	var metres: float = SCALE_STEPS[0]
+	for step: float in SCALE_STEPS:
+		if step <= target_m:
+			metres = step
+	var px: float = metres * ppm
+	if px > 150.0:
+		px = 150.0
+	var x0: float = 48.0
+	var y0: float = size.y - 84.0
+	draw_style_box(_style(Color(0.04, 0.055, 0.08, 0.78), Color(1.0, 1.0, 1.0, 0.16), 1, 8), Rect2(x0 - 12.0, y0 - 26.0, 138.0, 42.0))
+	draw_line(Vector2(x0, y0), Vector2(x0 + px, y0), Color(1.0, 1.0, 1.0, 0.92), 2.6, true)
+	draw_line(Vector2(x0, y0 - 5.0), Vector2(x0, y0 + 5.0), Color(1.0, 1.0, 1.0, 0.92), 2.6, true)
+	draw_line(Vector2(x0 + px, y0 - 5.0), Vector2(x0 + px, y0 + 5.0), Color(1.0, 1.0, 1.0, 0.92), 2.6, true)
+	var txt: String = _dist_text(metres)
+	draw_string(font, Vector2(x0, y0 - 9.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.96, 0.99, 0.95))
 
 
 func _draw_pin(tip: Vector2, color: Color) -> void:

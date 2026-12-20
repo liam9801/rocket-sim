@@ -8,6 +8,11 @@ extends Node
 const CHUNK_SIZE: float = 256.0
 const WORLD_FILE: String = "res://world/port_melbourne.json"
 const ROAD_SURFACE_Y: float = 0.12
+## Raised footpath beside every road of class 2 and up (matches ChunkBuilder.WALK_Y).
+const SIDEWALK_Y: float = 0.26
+## Low kerb strip along the edge of parks and gardens (matches ChunkBuilder.KERB_Y).
+const KERB_Y: float = 0.15
+const KERB_WIDTH: float = 0.34
 const SPAWN_HINT: Vector2 = Vector2(860.0, 95.0)
 
 var loaded: bool = false
@@ -20,6 +25,7 @@ var load_ms: int = 0
 var roads: Array[RoadData] = []
 var buildings: Array[BuildingData] = []
 var water_polygons: Array[PackedVector2Array] = []
+var water_bounds: Array[Rect2] = []
 var piers: Array[PackedVector2Array] = []
 var pier_bounds: Array[Rect2] = []
 ## Named real places from OpenStreetMap: { "pos": Vector2, "name": String,
@@ -30,6 +36,7 @@ var pois: Array[Dictionary] = []
 var water_mask: Dictionary = {}
 var water_sdf: Dictionary = {}
 var green: Array[Dictionary] = []
+var green_bounds: Array[Rect2] = []
 var rails: Array[PackedVector2Array] = []
 ## Street furniture from OSM: { "poly": PackedVector2Array, "kind": int, "height": float }.
 ## Kind codes: 0 timber fence, 1 masonry wall, 2 hedge, 3 guard rail, 4 metal fence.
@@ -49,6 +56,8 @@ var excluded_buildings: Dictionary = {}
 
 var _grip_cache: Dictionary = {}
 var _water_cache: Dictionary = {}
+var _kerb_cache: Dictionary = {}
+var _kerb_chunks: Dictionary = {}
 
 
 func _ready() -> void:
@@ -137,10 +146,12 @@ func load_world() -> void:
 		buildings.append(b)
 
 	water_polygons.clear()
+	water_bounds.clear()
 	for entry: Variant in data.get("water", []) as Array:
 		var poly: PackedVector2Array = _to_polygon(entry as Array)
 		if poly.size() >= 3:
 			water_polygons.append(poly)
+			water_bounds.append(_polygon_bounds(poly))
 
 	piers.clear()
 	pier_bounds.clear()
@@ -159,12 +170,14 @@ func load_world() -> void:
 		water_mask["data"] = Marshalls.base64_to_raw(raw) if not raw.is_empty() else PackedByteArray()
 
 	green.clear()
+	green_bounds.clear()
 	for entry: Variant in data.get("green", []) as Array:
 		var e: Dictionary = entry as Dictionary
 		var poly: PackedVector2Array = _to_polygon(e.get("p", []) as Array)
 		if poly.size() < 3:
 			continue
 		green.append({"poly": poly, "kind": int(e.get("k", 0))})
+		green_bounds.append(_polygon_bounds(poly))
 
 	rails.clear()
 	for entry: Variant in data.get("rails", []) as Array:
@@ -399,26 +412,161 @@ func ground_height(p: Vector2) -> float:
 	return 0.0
 
 
-## Height of the surface a car rides on: road deck, bridge deck or ground.
+## Height of the surface a car rides on: bridge deck, road, footpath, park
+## kerb or open ground.
 func driving_surface_height(p: Vector2) -> float:
 	var bridge: float = ground_height(p)
 	if bridge > 0.0:
 		return bridge
 	var data: Dictionary = chunk_data(chunk_of(p))
 	if not data.is_empty():
+		var on_walk: bool = false
 		for idx: Variant in data["roads"] as Array:
 			var road: RoadData = roads[int(idx)]
 			if road.is_bridge or not road.bounds.grow(1.0).has_point(p):
 				continue
 			var hit: Dictionary = road.closest_point(p)
-			if float(hit["distance"]) <= road.width * 0.5:
+			var dist: float = float(hit["distance"])
+			var half: float = road.width * 0.5
+			if dist <= half:
 				return ROAD_SURFACE_Y
+			if road.road_class >= 2 and dist <= half + (2.4 if road.road_class >= 4 else 3.2):
+				on_walk = true
+		if on_walk:
+			return SIDEWALK_Y
+	if is_kerb(p):
+		return KERB_Y
 	return 0.0
+
+
+## True when p lies on the low kerb strip inside the edge of a park or garden
+## (green kinds 5 and 7, the same polygons ChunkBuilder raises kerbs along).
+func is_kerb(p: Vector2) -> bool:
+	var key: Vector2i = Vector2i(floori(p.x), floori(p.y))
+	var cached: Variant = _kerb_cache.get(key)
+	if cached != null:
+		return cached as bool
+	var on_kerb: bool = _kerb_test(p)
+	if _kerb_cache.size() > 80000:
+		_kerb_cache.clear()
+	_kerb_cache[key] = on_kerb
+	return on_kerb
+
+
+func _kerb_test(p: Vector2) -> bool:
+	var segs: PackedFloat32Array = _kerb_segments(chunk_of(p))
+	var reach: float = KERB_WIDTH + 0.05
+	var reach_sq: float = reach * reach
+	var count: int = segs.size() / 6
+	for i in range(count):
+		var o: int = i * 6
+		var ax: float = segs[o]
+		var az: float = segs[o + 1]
+		var dx: float = segs[o + 2] - ax
+		var dz: float = segs[o + 3] - az
+		var l2: float = dx * dx + dz * dz
+		if l2 < 0.000001:
+			continue
+		var t: float = clampf(((p.x - ax) * dx + (p.y - az) * dz) / l2, 0.0, 1.0)
+		var cx: float = p.x - (ax + dx * t)
+		var cz: float = p.y - (az + dz * t)
+		var side: float = cx * segs[o + 4] + cz * segs[o + 5]
+		if side < -0.02 or side > reach:
+			continue
+		if cx * cx + cz * cz <= reach_sq:
+			return true
+	return false
+
+
+func _kerb_kind(kind: int) -> bool:
+	return kind == 5 or kind == 7
+
+
+## True when p is on a carriageway. Park kerbs never exist there, even when
+## the park polygon boundary follows the middle of a street.
+func _kerb_on_road(p: Vector2) -> bool:
+	var hit: Dictionary = nearest_road(p, 16.0)
+	if hit.is_empty():
+		return false
+	var road: RoadData = hit["road"] as RoadData
+	return float(hit["distance"]) < road.width * 0.5 + 0.9
+
+
+## Kerb segments of one chunk as flat floats: ax, az, bx, bz, inward_x, inward_z.
+## Built on first use and kept, because the edge test runs for every wheel.
+func _kerb_segments(key: Vector2i) -> PackedFloat32Array:
+	if _kerb_chunks.has(key):
+		return _kerb_chunks[key] as PackedFloat32Array
+	var out: PackedFloat32Array = PackedFloat32Array()
+	var data: Dictionary = chunk_data(key)
+	if not data.is_empty():
+		var rect: Rect2 = chunk_rect(key).grow(1.0)
+		for idx: Variant in data.get("green", []) as Array:
+			var entry: Dictionary = green[int(idx)]
+			if not _kerb_kind(int(entry.get("kind", 7))):
+				continue
+			var poly: PackedVector2Array = entry["poly"] as PackedVector2Array
+			var n: int = poly.size()
+			if n < 3:
+				continue
+			var area2: float = 0.0
+			for i in range(n):
+				var pa: Vector2 = poly[i]
+				var pb: Vector2 = poly[(i + 1) % n]
+				area2 += pa.x * pb.y - pb.x * pa.y
+			var sgn: float = 1.0 if area2 > 0.0 else -1.0
+			for i in range(n):
+				var a: Vector2 = poly[i]
+				var b: Vector2 = poly[(i + 1) % n]
+				var d: Vector2 = b - a
+				var dl: float = d.length()
+				if dl < 0.25:
+					continue
+				d /= dl
+				var inward: Vector2 = Vector2(-d.y * sgn, d.x * sgn)
+				var t0: float = 0.0
+				var t1: float = 1.0
+				var keep: bool = true
+				for axis in range(2):
+					var dir_c: float = d.x if axis == 0 else d.y
+					var p0: float = a.x if axis == 0 else a.y
+					var lo: float = rect.position.x if axis == 0 else rect.position.y
+					var hi: float = rect.end.x if axis == 0 else rect.end.y
+					if absf(dir_c * dl) < 0.000001:
+						if p0 < lo or p0 > hi:
+							keep = false
+							break
+					else:
+						var ta: float = (lo - p0) / (dir_c * dl)
+						var tb: float = (hi - p0) / (dir_c * dl)
+						if ta > tb:
+							var tmp: float = ta
+							ta = tb
+							tb = tmp
+						t0 = maxf(t0, ta)
+						t1 = minf(t1, tb)
+						if t0 >= t1:
+							keep = false
+							break
+				if not keep:
+					continue
+				var ca: Vector2 = a + d * dl * t0
+				var cb: Vector2 = a + d * dl * t1
+				if _kerb_on_road((ca + cb) * 0.5):
+					continue
+				out.append(ca.x)
+				out.append(ca.y)
+				out.append(cb.x)
+				out.append(cb.y)
+				out.append(inward.x)
+				out.append(inward.y)
+	_kerb_chunks[key] = out
+	return out
 
 
 ## Grip multiplier and roughness for the tyre model.
 func surface_at(p: Vector2) -> Dictionary:
-	var key: Vector2i = Vector2i(floori(p.x / 8.0), floori(p.y / 8.0))
+	var key: Vector2i = Vector2i(floori(p.x / 2.0), floori(p.y / 2.0))
 	var cached: Variant = _grip_cache.get(key)
 	if cached != null:
 		return cached as Dictionary
@@ -439,6 +587,10 @@ func surface_at(p: Vector2) -> Dictionary:
 					result = {"grip": 0.99, "label": "asphalt"}
 				_grip_cache[key] = result
 				return result
+		if is_kerb(p):
+			result = {"grip": 0.86, "label": "kerb"}
+			_grip_cache[key] = result
+			return result
 		for idx: Variant in data.get("paths", []) as Array:
 			var pe: Dictionary = paths[int(idx)]
 			var pp: PackedVector2Array = pe["poly"] as PackedVector2Array
@@ -459,6 +611,8 @@ func surface_at(p: Vector2) -> Dictionary:
 				else:
 					result = {"grip": 0.90, "label": "concrete"}
 				break
+	if _grip_cache.size() > 60000:
+		_grip_cache.clear()
 	_grip_cache[key] = result
 	return result
 

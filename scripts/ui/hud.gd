@@ -4,9 +4,9 @@ extends CanvasLayer
 ## crosshair, help card and toasts.
 
 const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · LB wheel · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
-const WALK_HINT: String = "Stick move · LT aim/talk · Y talk/use · RT shoot/fight · RB wheel · View MAP · B closes map · MENU pause"
+const WALK_HINT: String = "Stick move · LT aim/talk · Y talk/use · RT shoot/fight · LB wheel · View MAP · B closes map · MENU pause"
 
-const HELP_TEXT: String = "DRIVING - CONTROLLER\nLT brake · RT go · Stick steer · A handbrake · Y exit · X reload\nLB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights\nView map · Hold L3 + R3 FOCUS · Menu pause\n\nDRIVING - KEYBOARD\nW/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit\nTab wheel · Click shoot · V reload · C camera · R reset\nT time · Y weather · L lights · N map · H help · P pause\n\nON FOOT - CONTROLLER\nStick move · L3 sprint · R3 cover · A jump · Right stick look\nLT aim · RT shoot/fight · RB wheel (hold) · B reload · X melee\nY use / talk / enter / open register · Hold LT + Y to talk to people\nD-pad: up phone, left/right weapon, down Zombik · Menu pause\n\nON FOOT - KEYBOARD / MOUSE\nWASD move · Shift sprint · Space jump · C cover · Mouse look\nRMB aim · LMB shoot/fight · Tab wheel · V reload · X melee\nF use/talk/enter · Z/B weapon · G Zombik · M phone · N map · Esc pause\n\nWEAPON WHEEL\nHold LB (car) or RB (foot). Right stick or D-pad picks a slot; let go.\nUnarmed, melee, pistol, SMG, shotgun, rifle, heavy, thrown.\n\nMAP (View or N)\nStick / drag pans the map under the reticle circle in the middle.\nA or click/tap: drop the pin (locks on to places, gold ring).\nLT / RT zoom · LB / RB step · pinch zoom · X clear · Y centre\nB / View / Backspace closes. Cyan line = the roads to follow.\n\nFIRST MISSION - FIRST DAY\nFinn and Oscar wait outside Guzman y Gomez (GYG), Bay Street.\nPress Y to talk, hold up a $ store, lose the cops, bring the cash back.\n\nSHOPS, HOME, ROBBERIES, PHONE\nY at a shop door enters; Y at the counter shops; Y at the inside door leaves.\nRobbery ($): aim your gun (LT) at the cashier until they hand over the\ncash, or shoot them and press Y at the register. Robbing calls the police.\nYour home is 139 Cruikshank St: Y at the door enters, Y inside leaves.\nIt heals you; you start there and wake up there after WASTED.\nPhone: D-pad up opens and closes it, B puts it away, Y also closes it.\nPause > TOUCH CONTROLS switches the on-screen buttons ON or OFF.\n\nPOLICE AND RADIO\nCrimes add heat; stars appear after enough heat and police take time to\narrive. Break line of sight and wait to lose stars. Police call out on\nthe radio. Stop a car beside police for 2.6 s and you are BUSTED.\n\nGRAPHICS AND FPS\nPause > QUALITY switches HIGH and LOW. Top left shows FPS and quality.\nLOW turns shadows and glow off, shortens the view and uses fewer cars."
+const HELP_TEXT: String = "DRIVING - CONTROLLER\nLT brake · RT go · Stick steer · A handbrake · Y exit · X reload\nLB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights\nView map · Hold L3 + R3 FOCUS · Menu pause\n\nDRIVING - KEYBOARD\nW/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit\nTab wheel · Click shoot · V reload · C camera · R reset\nT time · Y weather · L lights · N map · H help · P pause\n\nON FOOT - CONTROLLER\nStick move · L3 sprint · R3 cover · A jump · Right stick look (eases back)\nLT aim · RT shoot/fight · LB wheel (hold) · B reload · X melee\nY use / talk / enter / open register · Hold LT + Y to talk to people\nD-pad: up phone, left/right weapon, down Zombik · Menu pause\n\nON FOOT - KEYBOARD / MOUSE\nWASD move · Shift sprint · Space jump · C cover · Mouse look\nRMB aim · LMB shoot/fight · Tab wheel · V reload · X melee\nF use/talk/enter · Z/B weapon · G Zombik · M phone · N map · Esc pause\n\nWEAPON WHEEL\nHold LB (car or foot). Right stick or D-pad picks a slot; let go.\nUnarmed, melee, pistol, SMG, shotgun, rifle, heavy, thrown.\n\nMAP (View or N)\nStick / drag pans the map under the reticle circle in the middle.\nA or click/tap: drop the pin (locks on to places, gold ring).\nLT / RT zoom · LB / RB step · pinch zoom · X clear · Y centre\nB / View / Backspace closes. Cyan line = the roads to follow.\n\nFIRST MISSION - FIRST DAY\nFinn and Oscar wait outside Guzman y Gomez (GYG), Bay Street.\nPress Y to talk, hold up a $ store, lose the cops, bring the cash back.\n\nSHOPS, HOME, ROBBERIES, PHONE\nY at a shop door enters; Y at the counter shops; Y at the inside door leaves.\nRobbery ($): aim your gun (LT) at the cashier until they hand over the\ncash, or shoot them and press Y at the register. Robbing calls the police.\nYour home is 139 Cruikshank St: Y at the door enters, Y inside leaves.\nInside: Y at the stairs goes up or down; Y at Mum, Dad or Zara talks.\nIt heals you; you start there and wake up there after WASTED.\nPhone: D-pad up opens and closes it, B puts it away, Y also closes it.\nPause > TOUCH CONTROLS switches the on-screen buttons ON or OFF.\n\nPOLICE AND RADIO\nCrimes add heat; stars appear after enough heat and police take time to\narrive. Break line of sight and wait to lose stars. Police call out on\nthe radio. Stop a car beside police for 2.6 s and you are BUSTED.\n\nGRAPHICS AND FPS\nPause > QUALITY switches HIGH and LOW. Top left shows FPS and quality.\nLOW turns shadows and glow off, shortens the view and uses fewer cars."
 
 var car: Car
 var camera_rig: CarCamera
@@ -329,6 +329,10 @@ func _process(delta: float) -> void:
 	if _text_timer <= 0.0:
 		_text_timer = 0.1
 		var here: Vector3 = player.global_position if on_foot else car.global_position
+		if map_screen != null and map_screen.has_player_override():
+			# Indoors: measure from the building door, not the hidden interior room.
+			var ov: Vector2 = map_screen.player_override_world()
+			here = Vector3(ov.x, here.y, ov.y)
 		if map_screen != null and map_screen.has_waypoint():
 			var wp: Vector2 = map_screen.waypoint_world()
 			var wp_dist: float = Vector2(here.x, here.z).distance_to(wp)
@@ -377,12 +381,18 @@ func _process(delta: float) -> void:
 	if _location_timer <= 0.0:
 		_location_timer = 0.45
 		var pos: Vector3 = player.global_position if on_foot else car.global_position
-		var hit: Dictionary = WorldData.nearest_road(Vector2(pos.x, pos.z), 60.0)
-		if not hit.is_empty():
-			var road: RoadData = hit["road"] as RoadData
-			_street.text = road.road_name if not road.road_name.is_empty() else road.display_class()
+		var loc: Vector2 = Vector2(pos.x, pos.z)
+		if map_screen != null and map_screen.has_player_override():
+			loc = map_screen.player_override_world()
+		if _map != null and _map.home != null and _map.home.at_home:
+			_street.text = "Home · 139 Cruikshank St"
 		else:
-			_street.text = WorldData.world_name
+			var hit: Dictionary = WorldData.nearest_road(loc, 60.0)
+			if not hit.is_empty():
+				var road: RoadData = hit["road"] as RoadData
+				_street.text = road.road_name if not road.road_name.is_empty() else road.display_class()
+			else:
+				_street.text = WorldData.world_name
 
 	if _help_timer > 0.0:
 		_help_timer -= delta

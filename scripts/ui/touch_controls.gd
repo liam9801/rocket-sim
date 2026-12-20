@@ -3,7 +3,7 @@ extends Control
 ## On-screen controls for touch devices (iPad / Xogot). The driving layout has
 ## steering, GAS (RT), BRAKE (LT), HANDBRAKE (A), WHEEL (LB), FIRE (RB),
 ## RELOAD (X) and EXIT (Y). The walking layout has a move pad, AIM (LT),
-## FIRE (RT), JUMP (A), SPRINT (L3), COVER (R3), WHEEL (RB), RELOAD (B),
+## FIRE (RT), JUMP (A), SPRINT (L3), COVER (R3), WHEEL (LB), RELOAD (B),
 ## COMBAT (X), USE (Y), PHONE (D-pad up), FOCUS (hold, slow motion) and a
 ## drag-anywhere area to look. Top row: MENU, MAP (View), plus CAM / RAIN /
 ## RESET / LIGHTS while driving, and HELP while walking.
@@ -267,7 +267,7 @@ func _build_walk() -> void:
 		if player != null:
 			player.request_jump(), 12)
 	# action row 2
-	_add_hold(root, "WHEEL\nRB", 1.0, 1.0, -344.0, -190.0, -268.0, -136.0, func(pressed: bool) -> void:
+	_add_hold(root, "WHEEL\nLB", 1.0, 1.0, -344.0, -190.0, -268.0, -136.0, func(pressed: bool) -> void:
 		if player != null:
 			player.set_touch_wheel(pressed), 12)
 	_add_tap(root, "RELOAD\nB", 1.0, 1.0, -264.0, -190.0, -188.0, -136.0, func() -> void:

@@ -205,7 +205,16 @@ static func build_shopfront(site: Dictionary, style: Dictionary) -> Dictionary:
 	var door_x: float = float(site["door_x"])
 	var win_cx: float = float(site["win_cx"])
 	var win_w: float = float(site["win_w"])
-	var gy: float = WorldData.driving_surface_height(center)
+	# Sit the shopfront on the higher ground at its doorstep (footpath height)
+	# so the step and the glowing ring are never buried under the pavement.
+	var outward_dir: Vector2 = site["outward"] as Vector2
+	var along: Vector2 = Vector2(-outward_dir.y, outward_dir.x)
+	var door_flat: Vector2 = center + along * door_x + outward_dir * (depth * 0.5 + 0.4)
+	var outside_flat: Vector2 = center + along * door_x + outward_dir * (depth * 0.5 + 1.35)
+	var gy: float = maxf(
+		WorldData.driving_surface_height(center),
+		maxf(WorldData.driving_surface_height(door_flat), WorldData.driving_surface_height(outside_flat))
+	)
 
 	var root: Node3D = Node3D.new()
 	root.name = String(style.get("node_name", "ShopFront"))
@@ -234,6 +243,8 @@ static func build_shopfront(site: Dictionary, style: Dictionary) -> Dictionary:
 	# building mass (inset a little so the shopfront reads as a storey of its own)
 	kit.box(Vector3(width, upper_h, depth - 0.14), Vector3(0.0, 3.4 + upper_h * 0.5, 0.07), wall_upper)
 	kit.box(Vector3(width - 0.04, 3.46, depth - 0.30), Vector3(0.0, 1.73, 0.15), ground_wall)
+	# concrete plinth skirt so the shop never floats above lower ground
+	kit.box(Vector3(width + 0.16, 0.60, depth + 0.16), Vector3(0.0, -0.30, 0.0), Color(0.42, 0.41, 0.39))
 	# roof slab and parapet
 	kit.box(Vector3(width + 0.24, 0.20, depth + 0.24), Vector3(0.0, height + 0.10, 0.0), roof_col)
 	kit.box(Vector3(width + 0.10, 0.38, depth + 0.10), Vector3(0.0, height - 0.08, 0.0), trim_col)
