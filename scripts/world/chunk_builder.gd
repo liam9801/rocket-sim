@@ -16,6 +16,10 @@ const MAX_TREES_PER_CHUNK: int = 28
 const SHOP_PITCH: float = 3.6
 const BALCONY_MIN_HEIGHT: float = 11.0
 const PATH_Y: float = 0.085
+## Low concrete kerb along the edge of parks and gardens (same as WorldData.KERB_Y).
+const KERB_Y: float = 0.15
+const KERB_WIDTH: float = 0.34
+const KERB_COLOR: Color = Color(0.62, 0.61, 0.58)
 const MAX_STREET_TREES: int = 5
 const GRASS_SPACING: float = 5.5
 const GRASS_CHANCE: float = 0.30
@@ -165,8 +169,9 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		var gkind: int = int(entry["kind"])
 		_build_green(gpoly, gkind, padded)
 		if gkind == 7 or gkind == 5:
-			_build_trees(gpoly, rect)
+			_build_trees(gpoly, rect, data)
 			_build_grass_detail(gpoly, rect)
+			_build_kerb(gpoly, rect, data)
 	for idx: Variant in (data.get("paths", []) as Array):
 		_build_path(_world.paths[int(idx)] as Dictionary, padded)
 	for idx: Variant in data["piers"] as Array:
@@ -211,12 +216,14 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
 			_wall(flat_st, pts, ys, -half + 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), true)
 		elif road.road_class >= 2:
+			# Pale concrete footpaths and kerbs frame every street, so the darker
+			# asphalt carriageway reads clearly against the footpath and grass.
 			var walk: float = 2.4 if road.road_class >= 4 else 3.2
-			var walk_color: Color = Color(0.44, 0.43, 0.41)
+			var walk_color: Color = Color(0.60, 0.59, 0.56)
 			_ribbon(flat_st, pts, ys, half, half + walk, WALK_Y, walk_color)
 			_ribbon(flat_st, pts, ys, -half - walk, -half, WALK_Y, walk_color)
-			_wall(flat_st, pts, ys, half, ROAD_Y, WALK_Y, Color(0.58, 0.57, 0.54), false)
-			_wall(flat_st, pts, ys, -half, ROAD_Y, WALK_Y, Color(0.58, 0.57, 0.54), true)
+			_wall(flat_st, pts, ys, half, ROAD_Y, WALK_Y, Color(0.76, 0.75, 0.72), false)
+			_wall(flat_st, pts, ys, -half, ROAD_Y, WALK_Y, Color(0.76, 0.75, 0.72), true)
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
 
@@ -1060,6 +1067,23 @@ func _build_path(entry: Dictionary, rect: Rect2) -> void:
 # thin box colliders so the car can crash into fences and walls.
 # ---------------------------------------------------------------------------
 
+## True when p lies on a drivable carriageway (plus a small margin), where no
+## fence, wall, hedge, guard rail or park kerb may stand.
+func _on_road(p: Vector2, margin: float) -> bool:
+	var hit: Dictionary = _world.nearest_road(p, 16.0)
+	if hit.is_empty():
+		return false
+	var road: RoadData = hit["road"] as RoadData
+	return float(hit["distance"]) < road.width * 0.5 + margin
+
+
+## True when the whole piece from a to b is clear of every carriageway.
+func _piece_clear_of_road(a: Vector2, b: Vector2, margin: float) -> bool:
+	if _on_road(a, margin) or _on_road(b, margin):
+		return false
+	return not _on_road((a + b) * 0.5, margin)
+
+
 func _build_barrier(entry: Dictionary, rect: Rect2, chunk_rect: Rect2) -> void:
 	var raw: PackedVector2Array = entry["poly"] as PackedVector2Array
 	var kind: int = int(entry["kind"])
@@ -1074,7 +1098,16 @@ func _build_barrier(entry: Dictionary, rect: Rect2, chunk_rect: Rect2) -> void:
 			var seg: float = a.distance_to(b)
 			if seg < 0.25:
 				continue
-			_build_barrier_segment(a, b, seg, kind, height, chunk_rect)
+			# Some OSM fences, walls and hedges cross carriageways. Split long
+			# pieces and drop every part that lands on a road, so nothing stands
+			# in the middle of a street or blocks a lane.
+			var steps: int = maxi(1, int(ceilf(seg / 1.5)))
+			for s in range(steps):
+				var p0: Vector2 = a.lerp(b, float(s) / float(steps))
+				var p1: Vector2 = a.lerp(b, float(s + 1) / float(steps))
+				if not _piece_clear_of_road(p0, p1, 0.5):
+					continue
+				_build_barrier_segment(p0, p1, p0.distance_to(p1), kind, height, chunk_rect)
 
 
 func _build_barrier_segment(
@@ -1321,7 +1354,7 @@ func _build_street_trees(pieces: Array, road: RoadData, chunk_rect: Rect2) -> vo
 				_add_tree(p, scale_mul, WALK_Y - 0.03)
 				_street_trees += 1
 
-func _build_trees(poly: PackedVector2Array, rect: Rect2) -> void:
+func _build_trees(poly: PackedVector2Array, rect: Rect2, data: Dictionary) -> void:
 	var count: int = 0
 	var gx0: int = int(floor(rect.position.x / TREE_SPACING))
 	var gx1: int = int(floor(rect.end.x / TREE_SPACING))
@@ -1340,7 +1373,7 @@ func _build_trees(poly: PackedVector2Array, rect: Rect2) -> void:
 			)
 			if not rect.has_point(p):
 				continue
-			if not _tree_spot_ok(p, poly):
+			if not _tree_spot_ok(p, poly, data):
 				continue
 			_add_tree(p)
 			count += 1
@@ -1348,7 +1381,108 @@ func _build_trees(poly: PackedVector2Array, rect: Rect2) -> void:
 				return
 
 
-func _tree_spot_ok(p: Vector2, poly: PackedVector2Array) -> bool:
+## Low concrete kerb along the edge of a park, garden or cemetery (kinds 7
+## and 5). The strip sits inside the grass polygon, so a car has to climb it
+## to get into the park. It is open where a path enters the park and where the
+## edge meets water.
+func _build_kerb(poly: PackedVector2Array, rect: Rect2, data: Dictionary) -> void:
+	var n: int = poly.size()
+	if n < 3:
+		return
+	var lo: Vector2 = poly[0]
+	var hi: Vector2 = poly[0]
+	for pt: Vector2 in poly:
+		lo.x = minf(lo.x, pt.x)
+		lo.y = minf(lo.y, pt.y)
+		hi.x = maxf(hi.x, pt.x)
+		hi.y = maxf(hi.y, pt.y)
+	if not Rect2(lo, hi - lo).grow(KERB_WIDTH + 1.0).intersects(rect):
+		return
+	var area: float = _signed_area(poly)
+	if absf(area) < 0.01:
+		return
+	var sgn: float = 1.0 if area > 0.0 else -1.0
+	var clip_rect: Rect2 = rect.grow(KERB_WIDTH)
+	for i in range(n):
+		var a: Vector2 = poly[i]
+		var b: Vector2 = poly[(i + 1) % n]
+		var e: Vector2 = b - a
+		var el: float = e.length()
+		if el < 0.25:
+			continue
+		var d: Vector2 = e / el
+		var inward: Vector2 = Vector2(-d.y * sgn, d.x * sgn)
+		var seg: Array = _clip_segment(a, b, clip_rect)
+		if seg.size() < 2:
+			continue
+		var ca: Vector2 = seg[0] as Vector2
+		var cb: Vector2 = seg[1] as Vector2
+		if ca.distance_squared_to(cb) < 0.0001:
+			continue
+		# A park boundary often runs along the middle of a street. Split the
+		# edge into short pieces and drop any piece on a carriageway, so no
+		# kerb strip is ever drawn across a road.
+		var elen: float = ca.distance_to(cb)
+		var steps: int = maxi(1, int(ceilf(elen / 3.0)))
+		for s in range(steps):
+			var p0: Vector2 = ca.lerp(cb, float(s) / float(steps))
+			var p1: Vector2 = ca.lerp(cb, float(s + 1) / float(steps))
+			var mid: Vector2 = (p0 + p1) * 0.5
+			if not _piece_clear_of_road(p0, p1, 0.9):
+				continue
+			var outside_pt: Vector2 = mid - inward * 0.9
+			if _world.is_water(outside_pt):
+				continue
+			# keep park entrances open where a path crosses the boundary
+			if _near_chunk_path(outside_pt, data, 0.9) or _near_chunk_path(mid - inward * 0.15, data, 0.3):
+				continue
+			var w: float = KERB_WIDTH
+			var p0i: Vector2 = p0 + inward * w
+			var p1i: Vector2 = p1 + inward * w
+			var base_col: Color = KERB_COLOR.lerp(Color(0.52, 0.50, 0.47), _hash01(p0 * 0.23 + Vector2(2.7, 4.1)) * 0.6)
+			var top_col: Color = base_col.lightened(0.12)
+			# top face
+			_flat_quad(
+				Vector3(p0.x, KERB_Y, p0.y), Vector3(p1.x, KERB_Y, p1.y),
+				Vector3(p1i.x, KERB_Y, p1i.y), Vector3(p0i.x, KERB_Y, p0i.y),
+				top_col, Vector3.UP
+			)
+			# outer face toward the road or footpath, inner face toward the grass
+			_flat_quad(
+				Vector3(p0.x, 0.0, p0.y), Vector3(p1.x, 0.0, p1.y),
+				Vector3(p1.x, KERB_Y, p1.y), Vector3(p0.x, KERB_Y, p0.y),
+				base_col, Vector3(-inward.x, 0.0, -inward.y)
+			)
+			_flat_quad(
+				Vector3(p0i.x, GREEN_Y, p0i.y), Vector3(p1i.x, GREEN_Y, p1i.y),
+				Vector3(p1i.x, KERB_Y, p1i.y), Vector3(p0i.x, KERB_Y, p0i.y),
+				base_col, Vector3(inward.x, 0.0, inward.y)
+			)
+
+
+## True when p lies on a footway, track or cycleway of this chunk.
+func _near_chunk_path(p: Vector2, data: Dictionary, margin: float) -> bool:
+	for idx: Variant in data.get("paths", []) as Array:
+		var pe: Dictionary = _world.paths[int(idx)] as Dictionary
+		var pp: PackedVector2Array = pe["poly"] as PackedVector2Array
+		if _near_polyline(p, pp, float(pe["width"]) * 0.5 + margin):
+			return true
+	return false
+
+
+func _near_polyline(p: Vector2, pts: PackedVector2Array, max_dist: float) -> bool:
+	var max_sq: float = max_dist * max_dist
+	for i in range(1, pts.size()):
+		var a: Vector2 = pts[i - 1]
+		var ab: Vector2 = pts[i] - a
+		var l2: float = ab.length_squared()
+		var t: float = clampf((p - a).dot(ab) / l2, 0.0, 1.0) if l2 > 0.000001 else 0.0
+		if p.distance_squared_to(a + ab * t) <= max_sq:
+			return true
+	return false
+
+
+func _tree_spot_ok(p: Vector2, poly: PackedVector2Array, data: Dictionary) -> bool:
 	# keep a little clear of the park edge so canopies do not overhang roads or water
 	if not Geometry2D.is_point_in_polygon(p, poly):
 		return false
@@ -1358,6 +1492,9 @@ func _tree_spot_ok(p: Vector2, poly: PackedVector2Array) -> bool:
 			or not Geometry2D.is_point_in_polygon(p - Vector2(0.0, TREE_EDGE), poly):
 		return false
 	if _world.is_water(p):
+		return false
+	# no tree in the middle of a park path, so paths stay clear to walk and drive
+	if _near_chunk_path(p, data, 1.0):
 		return false
 	var hit: Dictionary = _world.nearest_road(p, 16.0)
 	if not hit.is_empty():
@@ -1372,6 +1509,13 @@ func _add_tree(p: Vector2, scale_mul: float = 1.0, base_y_override: float = -1.0
 	var scale: float = (0.82 + _hash01(p * 0.37 + Vector2(5.1, 2.3)) * 0.42) * scale_mul
 	var base_y: float = base_y_override if base_y_override >= 0.0 else GREEN_Y - 0.03
 	var trunk_top: float = (1.35 if conifer else 2.0) * scale
+	# Solid trunk so a car or a person hits the tree instead of passing through.
+	var hit_h: float = maxf(trunk_top + 0.6, 1.5)
+	colliders.append({
+		"center": Vector3(p.x, base_y + hit_h * 0.5, p.y),
+		"size": Vector3(0.52 * scale, hit_h, 0.52 * scale),
+		"yaw": 0.0,
+	})
 	var trunk_col: Color = Color(0.26, 0.21, 0.16).lerp(Color(0.35, 0.30, 0.24), _hash01(p * 0.53 + Vector2(9.0, 1.0)))
 	var trunk_r0: float = 0.20 * scale
 	var trunk_r1: float = 0.12 * scale

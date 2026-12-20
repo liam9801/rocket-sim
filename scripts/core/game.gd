@@ -49,25 +49,25 @@ var _touch_on: bool = false
 ## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
 const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
 
-## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 55 %
-## 3D resolution (retina iPads have millions of pixels), High at 80 % on touch
+## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 62 %
+## 3D resolution (retina iPads have millions of pixels), High at 85 % on touch
 ## and 100 % on desktop. When a frame-rate window comes in under 30 FPS the
 ## governor lowers the 3D resolution, then shortens the view and cuts traffic,
 ## people and rain. It only raises settings again with plenty of headroom.
-const LOW_RENDER_SCALE: float = 0.55
-const MOBILE_HIGH_RENDER_SCALE: float = 0.80
+const LOW_RENDER_SCALE: float = 0.62
+const MOBILE_HIGH_RENDER_SCALE: float = 0.85
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
-const HIGH_FOG_DENSITY: float = 0.00095
+const HIGH_FOG_DENSITY: float = 0.00080
 const PERF_TARGET_FPS: float = 30.0
 const PERF_WINDOW: float = 0.5
 const PERF_LOW_FPS: float = 29.0
 const PERF_RELAX_FPS: float = 42.0
 const PERF_TRIM_LEVELS: int = 3
 ## Low trim steps: [0] is the Low default; [3] is the lightest city.
-const TRIM_CARS: Array[int] = [6, 4, 3, 2]
-const TRIM_PEDS: Array[int] = [16, 11, 8, 6]
+const TRIM_CARS: Array[int] = [10, 7, 5, 3]
+const TRIM_PEDS: Array[int] = [18, 13, 9, 6]
 
 var in_vehicle: bool = true
 var _paused: bool = false
@@ -83,6 +83,8 @@ var _dying_timer: float = 0.0
 var _death_bill: int = 0
 var _crash_sfx_cd: float = 0.0
 var _talk_ped: int = -1
+## Index of the family member Liam is talking to inside his house (-1 none).
+var _talk_family: int = -1
 var _talk_lines: Array[String] = []
 var _talk_line_index: int = 0
 var _talk_speaker: String = ""
@@ -94,6 +96,7 @@ var _selftest_stage_time: float = 0.0
 var _selftest_stage: int = 0
 var _selftest_start: Vector3 = Vector3.ZERO
 var _selftest_rain_wetness: float = 0.0
+var _selftest_weather_cycle_ok: bool = false
 var _selftest_accel_speed: float = 0.0
 var _selftest_brake_pos: Vector3 = Vector3.ZERO
 var _selftest_abs_seen: bool = false
@@ -113,12 +116,22 @@ var _selftest_extra_ok: bool = false
 var _selftest_home_enter_ok: bool = false
 var _selftest_home_inside_ok: bool = false
 var _selftest_home_leave_ok: bool = false
+var _selftest_home_life_ok: bool = false
 var _selftest_phone_ok: bool = false
 var _selftest_touch_ok: bool = false
 var _selftest_mission_setup_ok: bool = false
 var _selftest_mission_flow_ok: bool = false
 var _selftest_traffic_ok: bool = false
 var _selftest_mission_cash_before: int = 0
+var _selftest_final_extra: bool = false
+var _selftest_crash_setup_ok: bool = false
+var _selftest_crash_ok: bool = false
+var _crash_body: RigidBody3D = null
+var _crash_hit_pos: Vector3 = Vector3.ZERO
+var _crash_hit_speed: float = 0.0
+var _crash_free_seen: bool = false
+var _crash_car_min_up: float = 1.0
+var _crash_car_max_air: float = 0.0
 
 
 
@@ -207,19 +220,19 @@ func _build_environment() -> void:
 	environment.glow_enabled = true
 	environment.glow_intensity = 0.55
 	environment.glow_strength = 1.0
-	environment.glow_bloom = 0.08
+	environment.glow_bloom = 0.10
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	environment.glow_hdr_threshold = 1.05
+	environment.glow_hdr_threshold = 0.98
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.66, 0.76, 0.88)
 	environment.fog_light_energy = 0.9
-	environment.fog_density = 0.00075
+	environment.fog_density = 0.00065
 	environment.fog_sky_affect = 0.35
-	environment.fog_aerial_perspective = 0.25
+	environment.fog_aerial_perspective = 0.30
 	environment.adjustment_enabled = true
 	environment.adjustment_brightness = 1.0
-	environment.adjustment_contrast = 1.04
-	environment.adjustment_saturation = 1.07
+	environment.adjustment_contrast = 1.05
+	environment.adjustment_saturation = 1.10
 
 	world_environment = WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
@@ -523,7 +536,7 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _paused or _map_open or _shop_open or _dying_active:
 		return
-	if event.is_action_pressed("map_close") and _talk_ped >= 0:
+	if event.is_action_pressed("map_close") and (_talk_ped >= 0 or _talk_family >= 0):
 		_end_talk()
 		get_viewport().set_input_as_handled()
 		return
@@ -579,6 +592,9 @@ func _interact_pressed() -> void:
 		mission.advance_talk()
 		return
 	# active conversation: Y advances the line
+	if _talk_family >= 0:
+		_advance_family_talk()
+		return
 	if _talk_ped >= 0:
 		_advance_talk()
 		return
@@ -594,10 +610,19 @@ func _interact_pressed() -> void:
 		if shop_res == 2:
 			_open_shop(shops.at_shop_index())
 			return
-	# Liam's house at 139 Cruikshank St
-	if home != null and home.try_interact(player.global_position):
-		_on_home_changed()
-		return
+	# Liam's house at 139 Cruikshank St: door, stairs and family chat
+	if home != null:
+		if home.at_home:
+			if home.try_stair(player.global_position):
+				_on_home_stairs()
+				return
+			var fam_idx: int = home.family_talk_at(player.global_position)
+			if fam_idx >= 0:
+				_start_family_talk(fam_idx)
+				return
+		if home.try_interact(player.global_position):
+			_on_home_changed()
+			return
 	# robbery shops: enter at the door, rob at the counter
 	if robberies != null:
 		var rob_res: int = robberies.try_interact(player.global_position)
@@ -659,6 +684,7 @@ func _try_enter_vehicle() -> void:
 		mission.end_talk()
 	if home != null:
 		home.at_home = false
+		home.home_level = 0
 	if shops != null:
 		shops.force_leave()
 	if robberies != null:
@@ -729,10 +755,26 @@ func _update_mode_targets() -> void:
 			node = robberies.stream_anchor()
 	chunk_manager.target = node
 	traffic.target = node
+	_sync_map_override()
 	if police != null:
 		police.in_vehicle = in_vehicle
 	if weather_effects != null and player != null:
 		weather_effects.camera = camera_rig.camera if in_vehicle else player.camera
+
+
+## Indoors: show Liam on the map, minimap and HUD at the building he is in,
+## not at the hidden interior room far outside the city.
+func _sync_map_override() -> void:
+	if map_screen == null:
+		return
+	if home != null and home.at_home:
+		map_screen.set_player_override(home.house_center())
+	elif shops != null and shops.at_shop_index() >= 0:
+		map_screen.set_player_override(shops.active_door_pos())
+	elif robberies != null and robberies.at_spot_index() >= 0:
+		map_screen.set_player_override(robberies.active_door_pos())
+	else:
+		map_screen.clear_player_override()
 
 
 func _reset_player_on_foot() -> void:
@@ -1066,14 +1108,7 @@ func _open_map() -> void:
 	_close_phone()
 	# Indoors: show Liam on the map at the building he is in, not at the
 	# hidden interior anchor.
-	if home != null and home.at_home:
-		map_screen.set_player_override(home.house_center())
-	elif shops != null and shops.at_shop_index() >= 0:
-		map_screen.set_player_override(shops.active_door_pos())
-	elif robberies != null and robberies.at_spot_index() >= 0:
-		map_screen.set_player_override(robberies.active_door_pos())
-	else:
-		map_screen.clear_player_override()
+	_sync_map_override()
 	map_screen.open()
 	_set_mouse_visible()
 	get_tree().paused = true
@@ -1120,7 +1155,7 @@ func _update_external_hints() -> void:
 		if phone_ui != null and phone_ui.visible:
 			player.external_hint = "B  Put the phone away"
 			return
-		if _talk_ped >= 0:
+		if _talk_ped >= 0 or _talk_family >= 0:
 			player.external_hint = "Y  Continue talking   ·   B  End chat" if _talk_line_index < _talk_lines.size() - 1 else "Y  Finish chat"
 			return
 		if mission != null and mission.playing_dialogue():
@@ -1254,11 +1289,69 @@ func _on_home_changed() -> void:
 
 
 func _update_talk_state() -> void:
+	if _talk_family >= 0:
+		var fam_still: bool = not in_vehicle and not _paused and not _map_open and not _shop_open and not _dying_active \
+			and home != null and home.at_home and home.family_level(_talk_family) == home.home_level \
+			and player != null and player.global_position.distance_to(home.family_world_pos(_talk_family)) < 4.0
+		if not fam_still:
+			_end_talk()
+		return
 	if _talk_ped < 0:
 		return
 	var still_talking: bool = not in_vehicle and not _paused and not _map_open and not _shop_open and not _dying_active and people != null and people.talk_state(_talk_ped) == "talk"
 	if not still_talking:
 		_end_talk()
+
+
+## Stairs at home: Y moves Liam between the ground floor and upstairs.
+func _on_home_stairs() -> void:
+	if home == null or player == null:
+		return
+	_end_talk()
+	Sfx.play(self, "step", -5.0, randf_range(0.9, 1.1))
+	var up: bool = home.home_level == 2
+	player.teleport_on_foot(home.stair_spawn_pos())
+	player.look_yaw = home.stair_spawn_yaw()
+	player.facing_yaw = player.look_yaw
+	player.look_pitch = -0.12
+	_update_mode_targets()
+	if hud != null:
+		hud.show_toast("Upstairs · bedrooms and bathroom" if up else "Downstairs · lounge and kitchen")
+
+
+## Y near Leah, Mark or Zara: a short family chat with the same Y / B flow
+## as the street conversations.
+func _start_family_talk(fam_index: int) -> void:
+	if home == null or player == null:
+		return
+	var lines: Array[String] = home.family_lines(fam_index)
+	if lines.is_empty():
+		return
+	_end_talk()
+	_talk_family = fam_index
+	_talk_speaker = home.family_speaker(fam_index)
+	_talk_lines.clear()
+	_talk_lines.append_array(lines)
+	_talk_line_index = 0
+	home.set_family_talking(fam_index, true)
+	player.external_hint = ""
+	player.facing_yaw = player.look_yaw
+	if hud != null:
+		hud.set_dialogue(_talk_speaker, _talk_lines[0])
+
+
+func _advance_family_talk() -> void:
+	if _talk_family < 0:
+		return
+	_talk_line_index += 1
+	if _talk_line_index >= _talk_lines.size():
+		var who: String = _talk_speaker.get_slice(" (", 0)
+		_end_talk()
+		if hud != null:
+			hud.show_toast("Chat with %s finished" % who)
+		return
+	if hud != null:
+		hud.set_dialogue(_talk_speaker, _talk_lines[_talk_line_index])
 
 
 func _start_talk(ped_index: int) -> void:
@@ -1283,6 +1376,9 @@ func _start_talk(ped_index: int) -> void:
 
 
 func _advance_talk() -> void:
+	if _talk_family >= 0:
+		_advance_family_talk()
+		return
 	if _talk_ped < 0:
 		return
 	_talk_line_index += 1
@@ -1301,7 +1397,10 @@ func _end_talk() -> void:
 		mission.end_talk()
 	if _talk_ped >= 0 and people != null:
 		people.end_talk(_talk_ped)
+	if _talk_family >= 0 and home != null:
+		home.set_family_talking(_talk_family, false)
 	_talk_ped = -1
+	_talk_family = -1
 	_talk_lines.clear()
 	_talk_line_index = 0
 	_talk_speaker = ""
@@ -1475,6 +1574,7 @@ func _finish_death_respawn() -> void:
 		death_overlay.hide_death()
 	if home != null:
 		home.at_home = false
+		home.home_level = 0
 	if shops != null:
 		shops.force_leave()
 	if robberies != null:
@@ -1685,6 +1785,20 @@ func _next_selftest_stage(stage: int) -> void:
 func _selftest_tick(delta: float) -> void:
 	_selftest_time += delta
 	_selftest_stage_time += delta
+	# Crash stage: watch Liam's car attitude and the hit traffic car every frame.
+	if _selftest_stage == 14 and _selftest_crash_setup_ok:
+		if car != null:
+			var cg: float = WorldData.driving_surface_height(Vector2(car.global_position.x, car.global_position.z))
+			_crash_car_min_up = minf(_crash_car_min_up, car.global_transform.basis.y.y)
+			_crash_car_max_air = maxf(_crash_car_max_air, car.global_position.y - cg - 0.12)
+		if not _crash_free_seen and traffic != null and _crash_body != null and is_instance_valid(_crash_body):
+			var ce: int = traffic._entry_index_for_body(_crash_body)
+			if ce >= 0:
+				var centry: Dictionary = traffic._cars[ce]
+				if bool(centry.get("free", false)) or bool(centry.get("wreck", false)):
+					_crash_free_seen = true
+					_crash_hit_pos = _crash_body.global_position
+					_crash_hit_speed = Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length()
 	match _selftest_stage:
 		0:
 			if _selftest_time > 0.3:
@@ -1713,8 +1827,13 @@ func _selftest_tick(delta: float) -> void:
 					str(_selftest_spawn_home_ok)
 				])
 				_selftest_rain_wetness = sky_controller.wetness
+				var weather_before: String = sky_controller.weather_name()
 				sky_controller.cycle_weather()
-				print("SELFTEST weather_cycle -> %s" % sky_controller.weather_name())
+				var weather_after: String = sky_controller.weather_name()
+				_selftest_weather_cycle_ok = weather_after != weather_before
+				print("SELFTEST weather_cycle %s -> %s" % [weather_before, weather_after])
+				# The driving run below uses dry, clear roads.
+				sky_controller.set_weather(SkyController.Weather.CLEAR)
 				Input.action_press("accelerate")
 		2:
 			if _selftest_time > (20.0 if _soak else 6.0):
@@ -2003,7 +2122,15 @@ func _selftest_tick(delta: float) -> void:
 				var quality_ok: bool = low_ok and high_ok and trim_ok
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok
+				# Parks: raised kerb at the edge, grass inside and solid tree trunks.
+				var offroad_ok: bool = _selftest_offroad()
+				# Right stick look: push the stick, let go, and the view eases back
+				# to the centre behind Liam.
+				var recentre_ok: bool = _selftest_look_recentre()
+				# Rolling backwards: the brake slows the roll instead of selecting R,
+				# and the accelerator in R pulls forward at once to brake the roll.
+				var rollback_ok: bool = _selftest_rollback()
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
@@ -2022,24 +2149,29 @@ func _selftest_tick(delta: float) -> void:
 				shops.force_leave()
 				robberies.force_leave()
 				home.at_home = false
+				home.home_level = 0
 				player.teleport_on_foot(home.door_pos())
 				_selftest_mission_cash_before = player.cash
 				_selftest_mission_setup_ok = mission != null and mission.step == MissionManager.STEP_MEET \
 					and mission.actors_ready() and people.actor_exists("finn") and people.actor_exists("oscar") \
 					and mission.gyg_built() and mission.meet_clear_of_road() \
 					and map_screen.has_objective() and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05 \
-					and mission.gyg_pos().distance_to(home.house_center()) > 50.0
-				print("SELFTEST mission gyg=%s gyg_home=%.0fm built=%s clear=%s" % [
-					mission.gyg_pos(), mission.gyg_pos().distance_to(home.house_center()), str(mission.gyg_built()), str(mission.meet_clear_of_road())
+					and mission.gyg_pos().distance_to(home.house_center()) > 50.0 \
+					and mission.gyg_center().distance_to(MissionManager.GYG_NODE) < 6.0
+				print("SELFTEST mission gyg=%s gyg_home=%.0fm gyg_center=%s gyg_addr=%.1fm built=%s clear=%s" % [
+					mission.gyg_pos(), mission.gyg_pos().distance_to(home.house_center()), mission.gyg_center(),
+					mission.gyg_center().distance_to(MissionManager.GYG_NODE), str(mission.gyg_built()), str(mission.meet_clear_of_road())
 				])
 				_interact_pressed()
 				_selftest_home_enter_ok = home.at_home and (not in_vehicle) and player.active_on_foot
 				_next_selftest_stage(13)
 		13:
 			if _selftest_stage_time > 1.5:
-				_selftest_home_inside_ok = _selftest_home_enter_ok and home.at_home and (not in_vehicle) and player.active_on_foot \
+				_selftest_home_inside_ok = _selftest_home_enter_ok and home.at_home and home.home_level == 1 and (not in_vehicle) and player.active_on_foot \
 					and player.global_position.distance_to(home.interior_spawn_pos()) < 1.2 \
 					and not WorldData.is_water(Vector2(player.global_position.x, player.global_position.z))
+				# House life: stairs up and down, and a chat with Leah, then Zara upstairs.
+				_selftest_home_life_ok = _selftest_home_inside_ok and _selftest_home_life()
 				# Leave through the inside door: back on Cruikshank St.
 				player.teleport_on_foot(home.interior_spawn_pos())
 				_interact_pressed()
@@ -2096,14 +2228,228 @@ func _selftest_tick(delta: float) -> void:
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
 				var final_extra: bool = _selftest_extra_ok and _selftest_spawn_home_ok and _selftest_home_enter_ok \
-					and _selftest_home_inside_ok and _selftest_home_leave_ok and _selftest_phone_ok and _selftest_touch_ok \
+					and _selftest_home_inside_ok and _selftest_home_life_ok and _selftest_home_leave_ok and _selftest_phone_ok and _selftest_touch_ok \
 					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok
-				print("SELFTEST final spawn_home=%s home_enter=%s home_inside=%s home_leave=%s phone_b=%s touch=%s mission_setup=%s mission_flow=%s traffic_cars=%d traffic_moving=%d traffic_on_road=%d back_in_car=%s final_ok=%s" % [
-					str(_selftest_spawn_home_ok), str(_selftest_home_enter_ok), str(_selftest_home_inside_ok), str(_selftest_home_leave_ok),
+				print("SELFTEST final spawn_home=%s home_enter=%s home_inside=%s home_life=%s home_leave=%s phone_b=%s touch=%s mission_setup=%s mission_flow=%s traffic_cars=%d traffic_moving=%d traffic_on_road=%d back_in_car=%s final_ok=%s" % [
+					str(_selftest_spawn_home_ok), str(_selftest_home_enter_ok), str(_selftest_home_inside_ok), str(_selftest_home_life_ok), str(_selftest_home_leave_ok),
 					str(_selftest_phone_ok), str(_selftest_touch_ok), str(_selftest_mission_setup_ok), str(_selftest_mission_flow_ok),
 					int(ts.get("cars", 0)), int(ts.get("moving", 0)), int(ts.get("valid_on_road", 0)), str(back_ok), str(final_extra)
 				])
-				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_foot_ok and final_extra)
+				_selftest_final_extra = _selftest_final_foot_ok and final_extra
+				# Crash stage: ram a traffic car at speed on real physics frames.
+				_selftest_prepare_crash()
+				_next_selftest_stage(14)
+		14:
+			if _selftest_stage_time > 2.0:
+				_selftest_crash_ok = _selftest_check_crash()
+				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_extra and _selftest_crash_ok)
+
+
+## Parks, kerbs and trees: the car has to climb a kerb to enter a park, the
+## middle of the park is grass and the park trees have solid trunk colliders.
+func _selftest_offroad() -> bool:
+	# Garden beside the house (kind 7 green polygon near 139 Cruikshank St).
+	var kerb_pt: Vector2 = Vector2(1926.274, -441.916)
+	var outside_pt: Vector2 = Vector2(1925.785, -441.46)
+	var open_pt: Vector2 = Vector2(1938.45, -462.2)
+	var kerb_ok: bool = WorldData.is_kerb(kerb_pt) \
+		and is_equal_approx(WorldData.driving_surface_height(kerb_pt), WorldData.KERB_Y) \
+		and String(WorldData.surface_at(kerb_pt).get("label", "")) == "kerb" \
+		and not WorldData.is_kerb(outside_pt) and WorldData.driving_surface_height(outside_pt) < 0.01 \
+		and not WorldData.is_kerb(open_pt) and WorldData.driving_surface_height(open_pt) < 0.01 \
+		and String(WorldData.surface_at(open_pt).get("label", "")) == "grass"
+	# Footpaths are raised to pavement height beside roads.
+	var footpath_ok: bool = is_equal_approx(WorldData.driving_surface_height(Vector2(1163.6, 32.3)), WorldData.SIDEWALK_Y) \
+		and is_equal_approx(WorldData.driving_surface_height(Vector2(1172.13, 30.08)), WorldData.ROAD_SURFACE_Y)
+	# Build the home park chunk fresh and count the tree trunk colliders.
+	var builder: ChunkBuilder = ChunkBuilder.new(WorldData)
+	var built: Dictionary = builder.build_chunk(WorldData.chunk_of(open_pt))
+	var tree_colliders: int = 0
+	for c_v: Variant in (built["colliders"] as Array):
+		var c: Dictionary = c_v as Dictionary
+		var csize: Vector3 = c["size"] as Vector3
+		if csize.x > 0.2 and csize.x < 0.8 and is_equal_approx(csize.x, csize.z):
+			tree_colliders += 1
+	var trees_ok: bool = tree_colliders >= 2
+	print("SELFTEST offroad kerb_ok=%s footpath_ok=%s park_trees=%d trees_ok=%s" % [
+		str(kerb_ok), str(footpath_ok), tree_colliders, str(trees_ok)
+	])
+	return kerb_ok and footpath_ok and trees_ok
+
+
+## Right-stick look returns to the centre view after the stick is released.
+## Calls the player's look update directly with a fake stick push and leaves
+## the player's view exactly as it was.
+func _selftest_look_recentre() -> bool:
+	if player == null:
+		return false
+	var saved_yaw: float = player.look_yaw
+	var saved_pitch: float = player.look_pitch
+	var saved_auto: bool = player._look_auto
+	var saved_idle: float = player._look_idle
+	var saved_aiming: bool = player.aiming
+	var saved_wheel: bool = player.wheel_open
+	player.aiming = false
+	player.wheel_open = false
+	player.look_yaw = player.facing_yaw
+	player.look_pitch = Player.LOOK_REST_PITCH
+	player._look_auto = false
+	player._look_idle = 0.0
+	Input.action_press("look_right")
+	Input.action_press("look_up")
+	for _i in range(20):
+		player._update_look_stick(0.05)
+	Input.action_release("look_right")
+	Input.action_release("look_up")
+	var yaw_off: float = absf(wrapf(player.look_yaw - player.facing_yaw, -PI, PI))
+	var pitch_off: float = absf(player.look_pitch - Player.LOOK_REST_PITCH)
+	for _i in range(32):
+		player._update_look_stick(0.05)
+	var recentre_ok: bool = yaw_off > 0.5 and pitch_off > 0.1 \
+		and absf(wrapf(player.look_yaw - player.facing_yaw, -PI, PI)) < 0.01 \
+		and absf(player.look_pitch - Player.LOOK_REST_PITCH) < 0.02
+	print("SELFTEST look_recentre yaw_off=%.2f pitch_off=%.2f recentre_ok=%s" % [yaw_off, pitch_off, str(recentre_ok)])
+	player.look_yaw = saved_yaw
+	player.look_pitch = saved_pitch
+	player._look_auto = saved_auto
+	player._look_idle = saved_idle
+	player.aiming = saved_aiming
+	player.wheel_open = saved_wheel
+	return recentre_ok
+
+
+## Car rolling backwards: with the brake held in first gear the gearbox must
+## stay in drive (the brake slows the roll, no auto-reverse), and in reverse
+## the accelerator must leave R at once so first gear brakes the roll. Leaves
+## the car exactly as it was.
+func _selftest_rollback() -> bool:
+	if car == null:
+		return false
+	var saved_vel: Vector3 = car.linear_velocity
+	var saved_ang: Vector3 = car.angular_velocity
+	var saved_gear: int = car.gear
+	var saved_shift: float = car._shift_timer
+	var saved_manual: float = car._manual_timer
+	var saved_tcs: float = car._tcs_cut
+	var saved_braking: bool = car.braking
+	var saved_rpm: float = car.rpm
+	var saved_throttle: float = car.throttle
+	var saved_brake: float = car.brake_input
+	var fwd: Vector3 = -car.global_transform.basis.z
+	# 1) First gear, rolling backwards slowly (and then faster) on the brake.
+	car.throttle = 0.0
+	car.brake_input = 1.0
+	car.gear = 1
+	car._shift_timer = 0.0
+	car._manual_timer = 0.0
+	car.linear_velocity = -fwd * 0.25
+	car._update_drivetrain(0.016)
+	var slow_ok: bool = car.gear == 1
+	car.linear_velocity = -fwd * 3.0
+	car._update_drivetrain(0.016)
+	var fast_ok: bool = car.gear == 1
+	# 2) Reverse gear, rolling backwards, accelerator pressed: leave R at once
+	# and make forward torque in first gear to brake the roll.
+	car.throttle = 1.0
+	car.brake_input = 0.0
+	car.gear = -1
+	car._shift_timer = 0.0
+	car._manual_timer = 0.0
+	car.linear_velocity = -fwd * 3.0
+	car._update_drivetrain(0.016)
+	var reverse_ok: bool = car.gear == 1 and car._shift_timer <= 0.0 and car._axle_torque > 50.0
+	# 3) Standstill on the brake still selects reverse as before.
+	car.throttle = 0.0
+	car.brake_input = 1.0
+	car.gear = 1
+	car._shift_timer = 0.0
+	car.linear_velocity = Vector3.ZERO
+	car._update_drivetrain(0.016)
+	var standstill_ok: bool = car.gear == -1
+	car.linear_velocity = saved_vel
+	car.angular_velocity = saved_ang
+	car.gear = saved_gear
+	car._shift_timer = saved_shift
+	car._manual_timer = saved_manual
+	car._tcs_cut = saved_tcs
+	car.braking = saved_braking
+	car.rpm = saved_rpm
+	car.throttle = saved_throttle
+	car.brake_input = saved_brake
+	print("SELFTEST rollback slow_ok=%s fast_ok=%s reverse_ok=%s standstill_ok=%s" % [
+		str(slow_ok), str(fast_ok), str(reverse_ok), str(standstill_ok)
+	])
+	return slow_ok and fast_ok and reverse_ok and standstill_ok
+
+
+## House: three family members inside, stairs up and down, family chat
+## with Y and B. Puts Liam, the house level and the HUD back as they were.
+func _selftest_home_life() -> bool:
+	if home == null or player == null or hud == null:
+		return false
+	var fam_ok: bool = home.family_count() == 3 and home.family_name(0) == "Leah" and home.family_name(1) == "Mark" and home.family_name(2) == "Zara"
+	var roles_ok: bool = fam_ok and home.family_role(0) == "Mum" and home.family_role(1) == "Dad" and home.family_role(2) == "Sister"
+	var levels_ok: bool = roles_ok and home.family_level(0) == 1 and home.family_level(1) == 1 and home.family_level(2) == 2
+	if not levels_ok:
+		print("SELFTEST house family_ok=false")
+		return false
+	var inside_ok: bool = true
+	for i: int in range(home.family_count()):
+		var wp: Vector3 = home.family_world_pos(i)
+		if WorldData.is_water(Vector2(wp.x, wp.z)):
+			inside_ok = false
+	var saved_at: bool = home.at_home
+	var saved_level: int = home.home_level
+	var saved_pos: Vector3 = player.global_position
+	var saved_yaw: float = player.look_yaw
+	var saved_pitch: float = player.look_pitch
+	var saved_external: String = player.external_hint
+	home.at_home = true
+	home.home_level = 1
+	home._refresh_visible()
+	# stairs: hint at the foot of the stairs, Y goes up, Y at the top comes down
+	var g_trig: Vector3 = home._stair_trigger_world()
+	var up_hint: String = home.stair_hint_at(g_trig)
+	player.teleport_on_foot(g_trig)
+	_interact_pressed()
+	var up_ok: bool = home.home_level == 2 and player.global_position.distance_to(home.stair_spawn_pos()) < 0.8
+	var u_trig: Vector3 = home._stair_trigger_world()
+	var down_hint: String = home.stair_hint_at(u_trig)
+	player.teleport_on_foot(u_trig)
+	_interact_pressed()
+	var down_ok: bool = home.home_level == 1 and player.global_position.distance_to(g_trig) < 1.5
+	# family: Leah in the kitchen (ground floor), Zara upstairs, Y chat and B end
+	var leah_pos: Vector3 = home.family_world_pos(0)
+	var leah_hint: String = home.hint_at(leah_pos)
+	player.teleport_on_foot(leah_pos)
+	_interact_pressed()
+	var talk_ok: bool = _talk_family == 0 and hud.dialogue_visible() and _talk_lines.size() >= 3 and _talk_speaker.begins_with("Leah")
+	var adv_ok: bool = false
+	if talk_ok:
+		_interact_pressed()
+		adv_ok = _talk_line_index == 1 and hud.dialogue_visible()
+	_end_talk()
+	var end_ok: bool = _talk_family < 0 and not hud.dialogue_visible()
+	home.home_level = 2
+	home._refresh_visible()
+	var zara_pos: Vector3 = home.family_world_pos(2)
+	var zara_ok: bool = home.hint_at(zara_pos).begins_with("Y  Talk to Zara") and home.family_talk_at(zara_pos) == 2
+	var mark_ok: bool = home.family_talk_at(home.family_world_pos(2)) == 2
+	# restore everything
+	_end_talk()
+	home.at_home = saved_at
+	home.home_level = saved_level
+	home._refresh_visible()
+	player.teleport_on_foot(saved_pos)
+	player.look_yaw = saved_yaw
+	player.facing_yaw = saved_yaw
+	player.look_pitch = saved_pitch
+	player.external_hint = saved_external
+	_update_mode_targets()
+	print("SELFTEST house family=%d inside_ok=%s up_hint=%s down_hint=%s up_ok=%s down_ok=%s leah_hint=%s talk_ok=%s adv_ok=%s end_ok=%s zara_ok=%s" % [
+		home.family_count(), str(inside_ok), up_hint, down_hint, str(up_ok), str(down_ok), leah_hint, str(talk_ok), str(adv_ok), str(end_ok), str(zara_ok)
+	])
+	return fam_ok and inside_ok and up_hint == "Y  Go upstairs" and down_hint == "Y  Go downstairs" and up_ok and down_ok and leah_hint.begins_with("Y  Talk to Leah") and talk_ok and adv_ok and end_ok and zara_ok and mark_ok
 
 
 ## Small side-effect-free check that the radio subtitle reaches the HUD and
@@ -2122,8 +2468,70 @@ func _on_radio_text_ok() -> bool:
 	return ok
 
 
+## Crash test setup: line Liam's car up about 11 m behind a moving traffic
+## car on the same lane and send it in at about 75 km/h.
+func _selftest_prepare_crash() -> void:
+	_selftest_crash_setup_ok = false
+	_crash_body = null
+	_crash_free_seen = false
+	_crash_car_min_up = 1.0
+	_crash_car_max_air = 0.0
+	_crash_hit_speed = 0.0
+	if traffic == null or car == null:
+		return
+	var pick: int = -1
+	for i: int in range(traffic._cars.size()):
+		var e: Dictionary = traffic._cars[i]
+		if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)):
+			continue
+		var b: RigidBody3D = e["body"] as RigidBody3D
+		if not is_instance_valid(b):
+			continue
+		var road: RoadData = e["road"] as RoadData
+		if road == null or road.width < 6.0 or road.is_bridge:
+			continue
+		pick = i
+		break
+	if pick < 0:
+		return
+	var entry: Dictionary = traffic._cars[pick]
+	var tbody: RigidBody3D = entry["body"] as RigidBody3D
+	var back: Vector3 = tbody.global_transform.basis.z
+	back.y = 0.0
+	if back.length_squared() < 0.01:
+		return
+	back = back.normalized()
+	# Right behind the traffic car's rear bumper: contact within about 0.1 s,
+	# before the traffic car can swerve out of the way.
+	var start_pos: Vector3 = tbody.global_position + back * 5.4
+	start_pos.y = WorldData.driving_surface_height(Vector2(start_pos.x, start_pos.z)) + 0.12
+	var yaw: float = atan2(back.x, back.z)
+	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
+	car._ground_ready = false
+	car.linear_velocity = -back * 18.0
+	_crash_body = tbody
+	_crash_hit_pos = tbody.global_position
+	_selftest_crash_setup_ok = true
+
+
+## Crash check: the traffic car must be shoved (free, moving), and Liam's car
+## must stay upright and on the road (no flying, no flips).
+func _selftest_check_crash() -> bool:
+	var moved: float = 0.0
+	if _crash_free_seen and _crash_body != null and is_instance_valid(_crash_body):
+		moved = Vector2(_crash_body.global_position.x - _crash_hit_pos.x, _crash_body.global_position.z - _crash_hit_pos.z).length()
+	var upright_ok: bool = _selftest_crash_setup_ok and _crash_car_min_up > 0.80
+	var grounded_ok: bool = _selftest_crash_setup_ok and _crash_car_max_air < 0.45
+	var traffic_ok: bool = _crash_free_seen and _crash_hit_speed > 1.5 and moved > 0.6
+	var ok: bool = upright_ok and grounded_ok and traffic_ok
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f ok=%s" % [
+		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air, str(ok)
+	])
+	return ok
+
+
 func _selftest_finish(travelled: float, brake_ok: bool, foot_ok: bool = true) -> void:
-	var weather_ok: bool = _selftest_rain_wetness > 0.8 and sky_controller.wetness < 0.6 and sky_controller.weather_name() == "CLEAR"
+	var weather_ok: bool = _selftest_weather_cycle_ok and _selftest_rain_wetness > 0.05 and sky_controller.wetness < 0.6 and sky_controller.rain_amount < 0.05 and sky_controller.weather_name() == "CLEAR"
 	var controller_ok: bool = _controller_ok()
 	var ok: bool = travelled > 4.0 and chunk_manager.loaded_chunk_count() > 0 and weather_ok and controller_ok and brake_ok and foot_ok
 	print("SELFTEST weather_ok=%s wetness=%.2f rain=%.2f controller_ok=%s" % [
@@ -2171,7 +2579,7 @@ func _controller_ok() -> bool:
 	if not _action_has_button(&"cycle_time", 11) or not _action_has_button(&"toggle_headlights", 12):
 		return false
 	# Walking: left stick move, L3 sprint, A jump, R3 cover, LT aim, RT shoot,
-	# RB weapon wheel, X combat, Y interact, D-pad up phone, B reload, right stick look.
+	# LB weapon wheel, X combat, Y interact, D-pad up phone, B reload, right stick look.
 	if not _action_has_axis(&"move_left", 0, -1.0) or not _action_has_axis(&"move_right", 0, 1.0):
 		return false
 	if not _action_has_axis(&"move_forward", 1, -1.0) or not _action_has_axis(&"move_back", 1, 1.0):
@@ -2184,7 +2592,7 @@ func _controller_ok() -> bool:
 		return false
 	if not _action_has_axis(&"aim", 4, 1.0) or not _action_has_axis(&"shoot_foot", 5, 1.0):
 		return false
-	if not _action_has_button(&"wheel_foot", 10) or not _action_has_button(&"reload_foot", 1):
+	if not _action_has_button(&"wheel_foot", 9) or not _action_has_button(&"reload_foot", 1):
 		return false
 	if not _action_has_button(&"combat", 2) or not _action_has_button(&"weapon_prev", 13):
 		return false

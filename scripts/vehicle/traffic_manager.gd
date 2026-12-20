@@ -3,13 +3,15 @@ extends Node3D
 ## Ambient traffic: cars cruise the real street graph near the player, turning at
 ## junctions, keeping left (Australian rules) and following each other. Each car
 ## is one merged mesh (one draw call) with a visible driver (and often a
-## passenger). Traffic brakes and swerves to dodge Liam's car, and gets knocked
-## spinning when he actually hits it.
+## passenger). Cars are frozen rigid bodies while they drive, so they cost
+## nothing; a real hit with Liam's car sets the hit car free as a dynamic body
+## that slides, spins and can be pushed again before it rejoins the road or
+## stays as a wreck.
 
 signal crashed(strength: float)
 
-const LOW_CARS: int = 6
-const HIGH_CARS: int = 10
+const LOW_CARS: int = 10
+const HIGH_CARS: int = 16
 const MAX_CARS: int = HIGH_CARS
 const CULL_DISTANCE: float = 900.0
 ## Cars farther than this from the player are replaced by fresh ones ahead, so
@@ -24,10 +26,19 @@ const SPAWN_MAX_DIST: float = 270.0
 const SPAWN_AHEAD_MIN: float = 55.0
 const SPAWN_AHEAD_MAX: float = 215.0
 ## Never spawn a car closer than this to another traffic car.
-const SPAWN_CLEARANCE: float = 13.0
+const SPAWN_CLEARANCE: float = 11.5
 ## Same-lane following: look this far ahead (metres) and keep this gap.
 const FOLLOW_GAP: float = 8.5
 const FOLLOW_LANE_WIDTH: float = 1.7
+# ---- hit cars (dynamic rigid bodies) ----
+const TRAFFIC_MASS: float = 1250.0
+## A hit car settles and rejoins the road below this speed for this long.
+const FREE_SETTLE_SPEED: float = 0.55
+const FREE_SETTLE_TIME: float = 0.45
+const FREE_MAX_TIME: float = 6.0
+## Wrecks that cannot rejoin the road stay this long, then the spawner
+## replaces them.
+const WRECK_LIFETIME: float = 40.0
 
 const SHIRTS: Array[Color] = [
 	Color(0.16, 0.20, 0.28), Color(0.38, 0.12, 0.12), Color(0.14, 0.28, 0.20),
@@ -58,6 +69,7 @@ var player_car: Car
 var max_cars: int = MAX_CARS
 
 var _cars: Array[Dictionary] = []
+var _signalled_car: Car = null
 var _spawn_timer: float = 0.0
 var _debug: bool = false
 var _debug_timer: float = 0.0
@@ -85,13 +97,13 @@ func debug_stats() -> Dictionary:
 	var max_stuck: float = 0.0
 	var max_dist: float = 0.0
 	for entry: Dictionary in _cars:
-		var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
 		var p: Vector2 = Vector2(body.global_position.x, body.global_position.z)
 		var d: float = p.distance_to(origin)
 		var sp: float = float(entry.get("cur_speed", 0.0))
-		if sp > 1.0:
+		if sp > 1.0 and not bool(entry.get("wreck", false)) and not bool(entry.get("free", false)):
 			moving += 1
 		if d <= 30.0:
 			near_30 += 1
@@ -124,38 +136,189 @@ func debug_stats() -> Dictionary:
 	}
 
 
-## World position of a traffic car. AnimatableBody3D with sync_to_physics only
-## moves on the next physics step, so body.global_position lags behind a
-## transform set in _process. Keep the placed point ourselves for logic.
+## World position of a traffic car. A frozen rigid body moves only when its
+## transform is set on a physics step, so keep the placed point ourselves for
+## logic.
 func _entry_pos(entry: Dictionary) -> Vector2:
 	if entry.has("world_pos"):
 		return entry["world_pos"] as Vector2
-	var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+	var body: RigidBody3D = entry["body"] as RigidBody3D
 	if is_instance_valid(body):
 		return Vector2(body.global_position.x, body.global_position.z)
 	return Vector2.INF
 
 
-func _process(delta: float) -> void:
+## Contact reported by Liam's car. Remember the hit; it is applied at the start
+## of the next physics step, outside the solver callback.
+func _on_player_contact(other: Object, closing: float, rel_velocity: Vector3, _point: Vector3) -> void:
+	if other == null or closing < 0.8:
+		return
+	var index: int = _entry_index_for_body(other)
+	if index < 0:
+		return
+	var entry: Dictionary = _cars[index]
+	if bool(entry.get("free", false)) or bool(entry.get("wreck", false)) or bool(entry.get("dead", false)):
+		return
+	if float(entry.get("hit_cd", 0.0)) > 0.0:
+		return
+	var body: RigidBody3D = entry["body"] as RigidBody3D
+	var tpos: Vector2 = _entry_pos(entry)
+	var ppos: Vector2 = Vector2(player_car.global_position.x, player_car.global_position.z) if player_car != null else tpos - Vector2(rel_velocity.x, rel_velocity.z)
+	var away: Vector2 = tpos - ppos
+	if away.length_squared() < 0.01:
+		away = Vector2(rel_velocity.x, rel_velocity.z)
+	if away.length_squared() < 0.01:
+		away = Vector2(1.0, 0.0)
+	away = away.normalized()
+	var old: Dictionary = entry.get("pending", {}) as Dictionary
+	if not old.is_empty() and float(old.get("closing", 0.0)) >= closing:
+		return
+	entry["pending"] = {"closing": closing, "rel": rel_velocity, "away": away}
+
+
+func _entry_index_for_body(other: Object) -> int:
+	for i in range(_cars.size()):
+		if _cars[i].get("body") == other:
+			return i
+	return -1
+
+
+## Set the hit car free: it becomes a dynamic rigid body with the shove from
+## the crash, so it slides, spins and gets pushed again on later hits.
+func _release_hit(entry: Dictionary) -> void:
+	var pend: Dictionary = entry.get("pending", {}) as Dictionary
+	entry.erase("pending")
+	if pend.is_empty() or bool(entry.get("free", false)) or bool(entry.get("wreck", false)):
+		return
+	var body: RigidBody3D = entry["body"] as RigidBody3D
+	if not is_instance_valid(body):
+		return
+	var closing: float = clampf(float(pend.get("closing", 0.0)), 1.0, 30.0)
+	var rel: Vector3 = pend.get("rel") as Vector3
+	var away: Vector2 = pend.get("away") as Vector2
+	var rel2: Vector2 = Vector2(rel.x, rel.z)
+	var road: RoadData = entry["road"] as RoadData
+	var dir_now: Vector2 = road.direction_at_offset(clampf(float(entry["offset"]), 0.0, road.length)) * signf(float(entry["dir"]))
+	var cruise: Vector2 = dir_now * float(entry.get("cur_speed", 0.0))
+	# Push from the impact plus part of Liam's own velocity: a rammed car leaps
+	# ahead of his car instead of stopping it dead.
+	var push: Vector2 = rel2 * 0.50 + away * closing * 0.35 + cruise * 0.4
+	if push.length() > 24.0:
+		push = push.normalized() * 24.0
+	var spin_sign: float = 1.0 if rel2.cross(away) > 0.0 else -1.0
+	body.freeze = false
+	body.linear_velocity = Vector3(push.x, 0.0, push.y)
+	body.angular_velocity = Vector3(0.0, spin_sign * clampf(0.30 + closing * 0.09, 0.3, 2.2), 0.0)
+	entry["free"] = true
+	entry["free_time"] = 0.0
+	entry["settle_time"] = 0.0
+	entry["cur_speed"] = 0.0
+	entry["hit_cd"] = 0.9
+	entry["stuck_time"] = 0.0
+	entry["world_pos"] = Vector2(body.global_position.x, body.global_position.z)
+	crashed.emit(clampf(closing, 2.0, 22.0))
+
+
+## A hit car coasts as a rigid body. When it slows down it either rejoins the
+## nearest road lane (if it is still upright and on a street) or stays as a
+## parked wreck.
+func _drive_free(entry: Dictionary, delta: float) -> void:
+	var body: RigidBody3D = entry["body"] as RigidBody3D
+	if not is_instance_valid(body):
+		entry["dead"] = true
+		return
+	var pos: Vector3 = body.global_position
+	var p2: Vector2 = Vector2(pos.x, pos.z)
+	entry["world_pos"] = p2
+	if pos.y < -4.0 or WorldData.is_water(p2):
+		entry["dead"] = true
+		return
+	var speed: float = Vector2(body.linear_velocity.x, body.linear_velocity.z).length()
+	entry["free_time"] = float(entry["free_time"]) + delta
+	if speed < FREE_SETTLE_SPEED:
+		entry["settle_time"] = float(entry["settle_time"]) + delta
+	else:
+		entry["settle_time"] = 0.0
+	if float(entry["settle_time"]) < FREE_SETTLE_TIME and float(entry["free_time"]) < FREE_MAX_TIME:
+		return
+	var hit: Dictionary = WorldData.nearest_road(p2, 10.0)
+	if not hit.is_empty() and not WorldData.is_water(p2):
+		var r: RoadData = hit["road"] as RoadData
+		var dist: float = float(hit["distance"])
+		if r.is_drivable() and not r.is_bridge and r.length > 16.0 and dist <= r.width * 0.5 + 1.0:
+			var ri: int = WorldData.roads.find(r)
+			if ri >= 0:
+				var off: float = clampf(float(hit["offset"]), 2.0, maxf(2.0, r.length - 2.0))
+				var base: Vector2 = r.point_at_offset(off)
+				var dir_v: Vector2 = r.direction_at_offset(off)
+				var right: Vector2 = Vector2(-dir_v.y, dir_v.x)
+				var lat: float = (p2 - base).dot(right)
+				var facing: Vector3 = -body.global_transform.basis.z
+				var direction: float = 1.0 if (facing.x * dir_v.x + facing.z * dir_v.y) >= 0.0 else -1.0
+				if r.oneway:
+					direction = 1.0
+				var lim: float = maxf(r.width * 0.5 - 1.0, 0.45)
+				var lane: float = _lane_for(r)
+				entry["road"] = r
+				entry["index"] = ri
+				entry["offset"] = off
+				entry["dir"] = direction
+				entry["lane"] = lane
+				entry["lateral"] = clampf(lat, -lim, lim)
+				entry["lateral_target"] = clampf(lane, -lim, lim)
+				entry["evade_hold"] = 0.0
+				entry["cur_speed"] = minf(speed, 2.0)
+				entry["yaw"] = atan2(-dir_v.x * direction, -dir_v.y * direction)
+				entry["free"] = false
+				entry["settle_time"] = 0.0
+				entry["stuck_time"] = 0.0
+				body.freeze = true
+				body.linear_velocity = Vector3.ZERO
+				body.angular_velocity = Vector3.ZERO
+				_place(entry, delta, true)
+				return
+	# Stay where physics left it as a wreck until it is recycled.
+	entry["free"] = false
+	entry["wreck"] = true
+	entry["wreck_time"] = 0.0
+	entry["cur_speed"] = 0.0
+	entry["stuck_time"] = 0.0
+	body.freeze = true
+	body.linear_velocity = Vector3.ZERO
+	body.angular_velocity = Vector3.ZERO
+
+
+func _physics_process(delta: float) -> void:
 	if target == null or not WorldData.loaded:
 		return
+	if player_car != _signalled_car:
+		if _signalled_car != null and is_instance_valid(_signalled_car) and _signalled_car.vehicle_contact.is_connected(_on_player_contact):
+			_signalled_car.vehicle_contact.disconnect(_on_player_contact)
+		_signalled_car = player_car
+		if _signalled_car != null and not _signalled_car.vehicle_contact.is_connected(_on_player_contact):
+			_signalled_car.vehicle_contact.connect(_on_player_contact)
 	if _debug:
 		_debug_timer -= delta
 		if _debug_timer <= 0.0:
 			_debug_timer = 3.0
 			print("TRAFFICDBG %s" % str(debug_stats()))
 			for entry: Dictionary in _cars:
-				var body_dbg: AnimatableBody3D = entry["body"] as AnimatableBody3D
+				var body_dbg: RigidBody3D = entry["body"] as RigidBody3D
 				if is_instance_valid(body_dbg):
-					print("  car pos=%s cur=%.1f nom=%.1f road=%s off=%.1f len=%.1f dir=%.0f lat=%.1f stuck=%.1f" % [
+					print("  car pos=%s cur=%.1f nom=%.1f road=%s off=%.1f len=%.1f dir=%.0f lat=%.1f stuck=%.1f free=%s wreck=%s" % [
 						body_dbg.global_position, float(entry.get("cur_speed", 0.0)), float(entry["speed"]),
 						(entry["road"] as RoadData).road_name, float(entry["offset"]), (entry["road"] as RoadData).length,
-						float(entry["dir"]), float(entry.get("lateral", 0.0)), float(entry.get("stuck_time", 0.0))
+						float(entry["dir"]), float(entry.get("lateral", 0.0)), float(entry.get("stuck_time", 0.0)),
+						str(entry.get("free", false)), str(entry.get("wreck", false))
 					])
+	# Apply real contacts reported by Liam's car during the last physics step.
+	for entry: Dictionary in _cars:
+		if entry.has("pending"):
+			_release_hit(entry)
 	var origin: Vector2 = Vector2(target.global_position.x, target.global_position.z)
 	var keep: Array[Dictionary] = []
 	for entry: Dictionary in _cars:
-		var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
 		if _entry_pos(entry).distance_to(origin) > CULL_DISTANCE:
@@ -163,7 +326,7 @@ func _process(delta: float) -> void:
 			continue
 		_drive(entry, delta)
 		if bool(entry.get("dead", false)):
-			# A one-way dead end: retire the car; the spawner replaces it ahead.
+			# A one-way dead end or a car lost to the water: retire it.
 			body.queue_free()
 			_recycled += 1
 			continue
@@ -177,15 +340,14 @@ func _process(delta: float) -> void:
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
 	while _cars.size() > max_cars:
 		var drop: Dictionary = _cars.pop_back() as Dictionary
-		var drop_body: AnimatableBody3D = drop["body"] as AnimatableBody3D
+		var drop_body: RigidBody3D = drop["body"] as RigidBody3D
 		if is_instance_valid(drop_body):
 			drop_body.queue_free()
-	# Spawn after the cull/drive pass: AnimatableBody3D with sync_to_physics only
-	# applies its new transform on the next physics step, so a car checked in the
-	# same frame would still sit at the origin and be culled at once.
+	# Cars are placed in _physics_process, so new cars are already in the right
+	# spot when the next drive pass checks them for culling.
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
-		_spawn_timer = 0.35
+		_spawn_timer = 0.20
 		if _cars.size() < max_cars:
 			_spawn_car()
 
@@ -331,8 +493,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
-	var body: AnimatableBody3D = _build_car(paint, randi() % 4)
-	body.sync_to_physics = true
+	var body: RigidBody3D = _build_car(paint, randi() % 4)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
 	speed = clampf(speed, 6.5, 13.8)
@@ -350,10 +511,12 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"lateral": lane,
 		"lateral_target": lane,
 		"evade_hold": 0.0,
-		"knock": Vector2.ZERO,
-		"spin": 0.0,
-		"stun": 0.0,
 		"hit_cd": 0.0,
+		"free": false,
+		"free_time": 0.0,
+		"settle_time": 0.0,
+		"wreck": false,
+		"wreck_time": 0.0,
 		"paint": paint,
 		"stuck_time": 0.0,
 		"world_pos": Vector2.ZERO,
@@ -370,7 +533,7 @@ func steal_candidate(pos: Vector3) -> int:
 	var best_score: float = 999.0
 	for i in range(_cars.size()):
 		var entry: Dictionary = _cars[i]
-		var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
 		var local: Vector3 = body.global_transform.affine_inverse() * pos
@@ -393,7 +556,7 @@ func steal_car(index: int) -> Dictionary:
 	if index < 0 or index >= _cars.size():
 		return {}
 	var entry: Dictionary = _cars[index]
-	var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+	var body: RigidBody3D = entry["body"] as RigidBody3D
 	if not is_instance_valid(body):
 		_cars.remove_at(index)
 		return {}
@@ -461,78 +624,24 @@ func _pick_next_road(junction: Vector2i, current_index: int, incoming_dir: Vecto
 
 
 func _drive(entry: Dictionary, delta: float) -> void:
+	entry["hit_cd"] = maxf(0.0, float(entry.get("hit_cd", 0.0)) - delta)
+	# A wreck stays where physics left it until it is recycled.
+	if bool(entry.get("wreck", false)):
+		entry["wreck_time"] = float(entry.get("wreck_time", 0.0)) + delta
+		if float(entry["wreck_time"]) > WRECK_LIFETIME:
+			entry["dead"] = true
+		return
+	# A car that was hit is a real rigid body for a few seconds: it slides,
+	# spins and can be pushed again. Then it rejoins the road or stays a wreck.
+	if bool(entry.get("free", false)):
+		_drive_free(entry, delta)
+		return
 	var road: RoadData = entry["road"] as RoadData
 	var offset: float = float(entry["offset"])
 	var direction: float = float(entry["dir"])
 	var speed: float = float(entry["speed"])
 	var lateral: float = float(entry["lateral"])
-	var body_node: AnimatableBody3D = entry["body"] as AnimatableBody3D
 	var prev_pos: Vector2 = _entry_pos(entry)
-	entry["hit_cd"] = maxf(0.0, float(entry["hit_cd"]) - delta)
-
-	# knock-back and spin after Liam's car hits this car
-	if float(entry["stun"]) > 0.0:
-		entry["stun"] = float(entry["stun"]) - delta
-		entry["cur_speed"] = 0.0
-		entry["stuck_time"] = 0.0
-		var knock: Vector2 = entry["knock"] as Vector2
-		var cur: Vector2 = prev_pos
-		var next_pos: Vector2 = cur + knock * delta
-		if WorldData.is_water(next_pos):
-			next_pos = cur
-		var yaw_k: float = float(entry["yaw"]) + float(entry["spin"]) * delta
-		entry["yaw"] = yaw_k
-		entry["knock"] = knock * exp(-2.3 * delta)
-		entry["spin"] = float(entry["spin"]) * exp(-2.0 * delta)
-		entry["world_pos"] = next_pos
-		body_node.global_transform = Transform3D(
-			Basis(Vector3.UP, yaw_k),
-			Vector3(next_pos.x, WorldData.driving_surface_height(next_pos), next_pos.y)
-		)
-		if float(entry["stun"]) <= 0.0:
-			# settle back onto the nearest road lane
-			var hit: Dictionary = WorldData.nearest_road(next_pos, 45.0)
-			if not hit.is_empty():
-				var r: RoadData = hit["road"] as RoadData
-				var ri: int = WorldData.roads.find(r)
-				if ri >= 0 and r.is_drivable() and not r.is_bridge:
-					entry["road"] = r
-					entry["index"] = ri
-					entry["offset"] = clampf(float(hit["offset"]), 2.0, maxf(2.0, r.length - 2.0))
-					var lane_r: float = _lane_for(r)
-					entry["lane"] = lane_r
-					entry["lateral"] = lane_r
-					entry["lateral_target"] = lane_r
-					entry["evade_hold"] = 0.0
-					entry["cur_speed"] = 2.0
-					_place(entry, delta)
-		return
-
-	# impact with Liam's car: realistic shove + yaw spin. Only a real approach
-	# counts (closing speed), so passing an oncoming car never fakes a crash.
-	if player_car != null and is_instance_valid(player_car) and player_car.driver_inside:
-		var tpos: Vector2 = prev_pos
-		var ppos: Vector2 = Vector2(player_car.global_position.x, player_car.global_position.z)
-		var pvel: Vector2 = Vector2(player_car.linear_velocity.x, player_car.linear_velocity.z)
-		var sep: Vector2 = tpos - ppos
-		var sep_d: float = sep.length()
-		if sep_d < 2.6 and sep_d > 0.05 and float(entry["hit_cd"]) <= 0.0:
-			var away: Vector2 = sep / sep_d
-			var ahead_dir: Vector2 = road.direction_at_offset(clampf(offset, 0.0, road.length)) * signf(direction)
-			var rel_vel: Vector2 = pvel - ahead_dir * float(entry.get("cur_speed", 0.0))
-			var closing: float = rel_vel.dot(away)
-			if closing > 1.6:
-				var impact: float = clampf(closing, 2.0, 22.0)
-				var side_factor: float = clampf(absf(rel_vel.normalized().cross(away)), 0.0, 1.0)
-				var spin_sign: float = 1.0 if rel_vel.normalized().cross(away) > 0.0 else -1.0
-				entry["knock"] = away * (2.2 + impact * 0.34) + rel_vel * 0.26
-				entry["spin"] = spin_sign * (0.35 + side_factor * 1.6) * clampf(impact / 12.0, 0.4, 1.8)
-				entry["stun"] = clampf(0.5 + impact * 0.05, 0.6, 2.0)
-				entry["hit_cd"] = 0.95
-				entry["lateral_target"] = float(entry.get("lane", 0.0))
-				entry["evade_hold"] = 0.0
-				crashed.emit(impact)
-				return
 
 	# brake and swerve to dodge Liam's car when he is about to hit this car
 	var evade_active: bool = false
@@ -581,7 +690,7 @@ func _drive(entry: Dictionary, delta: float) -> void:
 			continue
 		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
 			continue
-		if float(other.get("stun", 0.0)) > 0.0 or bool(other.get("dead", false)):
+		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)):
 			continue
 		var gap: float = (float(other["offset"]) - offset) * direction
 		if gap > 0.0 and gap < FOLLOW_GAP and absf(float(other["lateral"]) - lateral) < FOLLOW_LANE_WIDTH:
@@ -667,7 +776,7 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 	# the road data instead of a full spatial query every frame.
 	var y: float = WorldData.ROAD_SURFACE_Y + road.height_at_offset(offset)
 	var target_yaw: float = atan2(-dir.x, -dir.y)
-	var body: AnimatableBody3D = entry["body"] as AnimatableBody3D
+	var body: RigidBody3D = entry["body"] as RigidBody3D
 	var yaw: float = float(entry["yaw"])
 	if snap_yaw:
 		entry["yaw"] = target_yaw
@@ -681,13 +790,33 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 	body.global_transform = Transform3D(basis, Vector3(point.x, y, point.y))
 
 
-func _build_car(paint: Color, style: int = 0) -> AnimatableBody3D:
-	var body: AnimatableBody3D = AnimatableBody3D.new()
+func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
+	# Frozen rigid body while it drives. A hit makes it dynamic, but only in
+	# the ground plane: it slides and spins, it never tips over or flies.
+	var body: RigidBody3D = RigidBody3D.new()
+	body.mass = TRAFFIC_MASS
+	body.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	body.center_of_mass = Vector3(0.0, 0.45, 0.0)
+	body.freeze = true
+	body.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	body.axis_lock_linear_y = true
+	body.axis_lock_angular_x = true
+	body.axis_lock_angular_z = true
+	body.gravity_scale = 0.0
+	body.can_sleep = false
+	body.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	body.angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	body.linear_damp = 1.0
+	body.angular_damp = 1.7
+	var physics_material: PhysicsMaterial = PhysicsMaterial.new()
+	physics_material.friction = 0.55
+	physics_material.bounce = 0.04
+	body.physics_material_override = physics_material
 	var shape: BoxShape3D = BoxShape3D.new()
-	shape.size = Vector3(1.78, 1.25, 4.2)
+	shape.size = Vector3(1.78, 1.05, 4.2)
 	var collision: CollisionShape3D = CollisionShape3D.new()
 	collision.shape = shape
-	collision.position = Vector3(0.0, 0.78, 0.0)
+	collision.position = Vector3(0.0, 0.86, 0.0)
 	body.add_child(collision)
 
 	# One vertex-coloured mesh for the whole car, occupants and wheels.

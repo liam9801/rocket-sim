@@ -21,11 +21,18 @@ var _route: PackedVector2Array = PackedVector2Array()
 var _has_dest: bool = false
 var _dest_world: Vector2 = Vector2.ZERO
 var _dest_is_waypoint: bool = true
+var _street_label: String = ""
+var _pill_style: StyleBoxFlat = null
 
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(240.0, 240.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill_style = StyleBoxFlat.new()
+	_pill_style.bg_color = Color(0.03, 0.045, 0.07, 0.88)
+	_pill_style.border_color = Color(1.0, 1.0, 1.0, 0.24)
+	_pill_style.set_border_width_all(1)
+	_pill_style.set_corner_radius_all(8)
 	set_process(true)
 
 
@@ -40,9 +47,32 @@ func _process(delta: float) -> void:
 			_cached_origin = Vector2(player.global_position.x, player.global_position.z)
 		else:
 			_cached_origin = Vector2(car.global_position.x, car.global_position.z)
+		# Inside the house or a shop: centre the map on that building instead of
+		# the hidden interior room far outside the city.
+		if map_screen != null and map_screen.has_player_override():
+			_cached_origin = map_screen.player_override_world()
+		_refresh_street_label()
 		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 200)
 		_update_route()
 		queue_redraw()
+
+
+## Name of the street under the arrow (or HOME inside the house) for the pill
+## at the bottom of the minimap.
+func _refresh_street_label() -> void:
+	if map_screen != null and map_screen.has_player_override() and home != null \
+			and map_screen.player_override_world().distance_to(home.house_center()) < 30.0:
+		_street_label = "HOME · 139 CRUIKSHANK ST"
+		return
+	var hit: Dictionary = WorldData.nearest_road(_cached_origin, 45.0)
+	if hit.is_empty():
+		_street_label = "OFF ROAD"
+		return
+	var road: RoadData = hit["road"] as RoadData
+	if float(hit["distance"]) > road.width * 0.5 + 10.0:
+		_street_label = "OFF ROAD"
+		return
+	_street_label = (road.road_name if not road.road_name.is_empty() else road.display_class()).to_upper()
 
 
 ## Destination = the waypoint if one is set, else the mission objective.
@@ -81,7 +111,11 @@ func _draw() -> void:
 
 	# water (clipped to the visible square so the huge bay polygon stays cheap)
 	var view_rect: Rect2 = Rect2(_cached_origin - Vector2.ONE * RADIUS_METRES, Vector2.ONE * RADIUS_METRES * 2.0)
-	for poly: PackedVector2Array in WorldData.water_polygons:
+	var water_bounds: Array[Rect2] = WorldData.water_bounds
+	for wi in range(WorldData.water_polygons.size()):
+		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_rect):
+			continue
+		var poly: PackedVector2Array = WorldData.water_polygons[wi]
 		if poly.size() < 3:
 			continue
 		var clipped: PackedVector2Array = _clip_to_view(poly, view_rect)
@@ -172,6 +206,20 @@ func _draw() -> void:
 	# north marker
 	draw_string(font, Vector2(size.x * 0.5 - 8.0, 18.0), "N", HORIZONTAL_ALIGNMENT_CENTER, 16.0, 12, Color(1.0, 1.0, 1.0, 0.6))
 	draw_line(Vector2(size.x * 0.5, 20.0), Vector2(size.x * 0.5, 25.0), Color(1.0, 1.0, 1.0, 0.4), 1.0)
+
+	# current street name pill at the bottom of the circle
+	if not _street_label.is_empty():
+		var fsize: int = 11
+		var txt: String = _street_label
+		var max_w: float = rect_size - 74.0
+		var tw: float = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+		while tw > max_w and txt.length() > 4:
+			txt = txt.substr(0, txt.length() - 2)
+			tw = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+		var pill_w: float = tw + 22.0
+		var pill_y: float = origin_offset.y + rect_size * 0.5 - 34.0
+		draw_style_box(_pill_style, Rect2(origin_offset.x - pill_w * 0.5, pill_y - 16.0, pill_w, 21.0))
+		draw_string(font, Vector2(origin_offset.x - tw * 0.5, pill_y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.93, 0.96, 1.0, 0.96))
 
 
 func _to_map(world: Vector2, origin: Vector2, offset: Vector2, scale: float) -> Vector2:

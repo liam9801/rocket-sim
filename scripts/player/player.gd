@@ -25,6 +25,10 @@ const JUMP_SPEED: float = 5.2
 const GRAVITY: float = 15.0
 const TURN_RATE: float = 12.0
 const STICK_LOOK_SPEED: float = 2.6
+## Right-stick look eases back to the centre view (behind Liam) after you let go.
+const LOOK_RECENTRE_DELAY: float = 0.45
+const LOOK_RECENTRE_SPEED: float = 7.5
+const LOOK_REST_PITCH: float = -0.18
 const MOUSE_SENSITIVITY: float = 0.0024
 const PITCH_MIN: float = -1.15
 const PITCH_MAX: float = 0.55
@@ -107,6 +111,8 @@ var _punch_was_held: bool = false
 var _shot_pose_timer: float = 0.0
 var _wheel_held_prev: bool = false
 var _wheel_stick_latched: bool = false
+var _look_idle: float = 0.0
+var _look_auto: bool = false
 var _water_time: float = 0.0
 var _walk_phase: float = 0.0
 var _step_timer: float = 0.0
@@ -291,7 +297,9 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	exit_anim = 0.0
 	look_yaw = yaw
 	facing_yaw = yaw
-	look_pitch = -0.18
+	look_pitch = LOOK_REST_PITCH
+	_look_idle = 0.0
+	_look_auto = false
 	sprinting = false
 	in_cover = false
 	aiming = false
@@ -505,6 +513,9 @@ func add_touch_look(delta_px: Vector2) -> void:
 	var sens: float = MOUSE_SENSITIVITY * 1.15
 	look_yaw -= delta_px.x * sens
 	look_pitch = clampf(look_pitch - delta_px.y * sens, PITCH_MIN, PITCH_MAX)
+	# a finger drag behaves like the right stick: the view eases back on release
+	_look_idle = 0.0
+	_look_auto = true
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +529,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if motion != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look_yaw -= motion.relative.x * MOUSE_SENSITIVITY
 		look_pitch = clampf(look_pitch - motion.relative.y * MOUSE_SENSITIVITY, PITCH_MIN, PITCH_MAX)
+		# mouse look stays where you put it; only stick and touch let go
+		_look_auto = false
 
 
 func _process(delta: float) -> void:
@@ -649,10 +662,29 @@ func _update_look_stick(delta: float) -> void:
 		return
 	var lx: float = Input.get_action_strength("look_right") - Input.get_action_strength("look_left")
 	var ly: float = Input.get_action_strength("look_up") - Input.get_action_strength("look_down")
-	if absf(lx) > 0.01:
-		look_yaw -= lx * STICK_LOOK_SPEED * delta
-	if absf(ly) > 0.01:
-		look_pitch = clampf(look_pitch + ly * STICK_LOOK_SPEED * 0.7 * delta, PITCH_MIN, PITCH_MAX)
+	if absf(lx) > 0.01 or absf(ly) > 0.01:
+		_look_idle = 0.0
+		_look_auto = true
+		if absf(lx) > 0.01:
+			look_yaw -= lx * STICK_LOOK_SPEED * delta
+		if absf(ly) > 0.01:
+			look_pitch = clampf(look_pitch + ly * STICK_LOOK_SPEED * 0.7 * delta, PITCH_MIN, PITCH_MAX)
+		return
+	if not _look_auto or aiming:
+		return
+	# Right stick let go: after a short pause the view eases back to the centre
+	# of the screen, which is the direction Liam is facing.
+	_look_idle += delta
+	if _look_idle < LOOK_RECENTRE_DELAY:
+		return
+	var k: float = 1.0 - exp(-LOOK_RECENTRE_SPEED * delta)
+	look_yaw = lerp_angle(look_yaw, facing_yaw, k)
+	look_pitch = lerpf(look_pitch, LOOK_REST_PITCH, k * 0.8)
+	if absf(wrapf(facing_yaw - look_yaw, -PI, PI)) < 0.002 and absf(look_pitch - LOOK_REST_PITCH) < 0.002:
+		look_yaw = facing_yaw
+		look_pitch = LOOK_REST_PITCH
+		_look_auto = false
+		_look_idle = 0.0
 
 
 func _update_phone_input() -> void:

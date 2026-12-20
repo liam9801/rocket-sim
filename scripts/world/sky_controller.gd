@@ -9,6 +9,8 @@ const BASE_FOG_DENSITY: float = 0.00075
 enum Weather { CLEAR, OVERCAST, DRIZZLE, RAIN }
 
 var sun: DirectionalLight3D
+## Cool fill light for the night, opposite the sun. It casts no shadows.
+var moon: DirectionalLight3D
 var environment: Environment
 var sky_material: ShaderMaterial
 var time_of_day: float = 9.4
@@ -16,20 +18,22 @@ var day_length_minutes: float = 18.0
 var running: bool = true
 ## Low quality turns the sun shadow off, and the view distance sets the fog.
 var shadows_allowed: bool = true
-var view_fog_density: float = 0.00095
+var view_fog_density: float = 0.00080
 
-var weather: Weather = Weather.RAIN
-var wetness: float = 1.0
-var rain_amount: float = 1.0
+## The session starts on a dry, bright overcast morning so the first view is
+## clear and the roads have grip. Press Y or use RAIN to cycle to rain.
+var weather: Weather = Weather.OVERCAST
+var wetness: float = 0.22
+var rain_amount: float = 0.0
 
-var _target_wetness: float = 1.0
-var _target_rain: float = 1.0
-var _cloud_boost: float = 0.62
-var _fog_multiplier: float = 3.0
-var _sun_multiplier: float = 0.48
-var _target_cloud_boost: float = 0.62
-var _target_fog_multiplier: float = 3.0
-var _target_sun_multiplier: float = 0.48
+var _target_wetness: float = 0.22
+var _target_rain: float = 0.0
+var _cloud_boost: float = 0.35
+var _fog_multiplier: float = 1.45
+var _sun_multiplier: float = 0.72
+var _target_cloud_boost: float = 0.35
+var _target_fog_multiplier: float = 1.45
+var _target_sun_multiplier: float = 0.72
 var _last_night: float = -1.0
 
 
@@ -37,6 +41,16 @@ func setup(p_sun: DirectionalLight3D, p_environment: Environment, p_sky: ShaderM
 	sun = p_sun
 	environment = p_environment
 	sky_material = p_sky
+	if moon == null and sun != null and sun.get_parent() != null:
+		moon = DirectionalLight3D.new()
+		moon.name = "Moon"
+		moon.light_color = Color(0.62, 0.72, 0.95)
+		moon.light_energy = 0.0
+		moon.light_specular = 0.35
+		moon.shadow_enabled = false
+		moon.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+		moon.visible = false
+		sun.get_parent().add_child(moon)
 	_set_weather_targets()
 	wetness = _target_wetness
 	rain_amount = _target_rain
@@ -74,6 +88,13 @@ func cycle_preset() -> void:
 
 func cycle_weather() -> void:
 	weather = ((weather as int) + 1) % 4 as Weather
+	_set_weather_targets()
+	apply()
+
+
+## Jump straight to one weather state (used by the self-test).
+func set_weather(next: Weather) -> void:
+	weather = next
 	_set_weather_targets()
 	apply()
 
@@ -168,6 +189,12 @@ func apply() -> void:
 	sun.light_color = sun_warm.lerp(sun_white, 1.0 - horizon_glow)
 	sun.light_color = sun.light_color.lerp(Color(0.80, 0.85, 0.94), rain_amount * 0.45)
 	sun.shadow_enabled = shadows_allowed and daylight > 0.06
+	if moon != null:
+		# Moonlight from the far side of the sky keeps night streets readable
+		# once the sun is down. No shadows, so it costs almost nothing.
+		moon.rotation_degrees = Vector3(-48.0, azimuth + 150.0, 0.0)
+		moon.light_energy = 0.26 * clampf((night - 0.25) * 1.8, 0.0, 1.0) * lerpf(1.0, 0.45, rain_amount)
+		moon.visible = moon.light_energy > 0.005
 
 	var cloud_amount: float = clampf(0.30 + 0.18 * (1.0 - daylight) + _cloud_boost, 0.0, 1.0)
 	var star_amount: float = clampf(night * 1.2 * (1.0 - rain_amount * 0.92), 0.0, 1.0)

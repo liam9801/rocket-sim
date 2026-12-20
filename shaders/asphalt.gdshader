@@ -8,7 +8,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx, depth_draw_opaq
 // octaves before), which matters a lot on mobile GPUs; Low skips the extra
 // patch/crack/paint-wear lookups.
 
-uniform vec3 asphalt_color : source_color = vec3(0.075, 0.078, 0.084);
+uniform vec3 asphalt_color : source_color = vec3(0.112, 0.115, 0.122);
 uniform vec3 concrete_color : source_color = vec3(0.44, 0.44, 0.42);
 uniform vec3 gravel_color : source_color = vec3(0.32, 0.28, 0.22);
 uniform vec3 line_color : source_color = vec3(0.90, 0.90, 0.85);
@@ -95,24 +95,29 @@ void fragment() {
 	}
 
 	// ---- markings -------------------------------------------------------
+	// Every real street gets solid white edge lines so the carriageway reads
+	// clearly against the pale footpaths and the grass. Wider roads add dashed
+	// lane dividers and a centre line.
 	float line = 0.0;
-	if (width > 5.5) {
-		float dash = step(0.52, fract(along / 9.0));
-		float edge = 0.055;
+	if (width > 3.0) {
+		float edge = 0.075;
 		float d_edge = min(abs(u - edge), abs(u - (1.0 - edge)));
-		line = 1.0 - smoothstep(0.008, 0.016, d_edge);
-		float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
-		for (int i = 1; i < 6; i++) {
-			float lane_u = float(i) / lanes;
-			if (lane_u < 0.98) {
-				float d_lane = abs(u - lane_u);
-				float lane_line = (1.0 - smoothstep(0.005, 0.012, d_lane)) * dash;
-				line = max(line, lane_line);
+		line = 1.0 - smoothstep(0.009, 0.019, d_edge);
+		if (width > 4.6) {
+			float dash = step(0.52, fract(along / 9.0));
+			float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
+			for (int i = 1; i < 6; i++) {
+				float lane_u = float(i) / lanes;
+				if (lane_u < 0.97) {
+					float d_lane = abs(u - lane_u);
+					float lane_line = (1.0 - smoothstep(0.006, 0.013, d_lane)) * dash;
+					line = max(line, lane_line);
+				}
 			}
-		}
-		if (width < 9.5) {
-			float d_mid = abs(u - 0.5);
-			line = max(line, (1.0 - smoothstep(0.008, 0.016, d_mid)) * dash);
+			if (width < 9.5) {
+				float d_mid = abs(u - 0.5);
+				line = max(line, (1.0 - smoothstep(0.009, 0.019, d_mid)) * dash);
+			}
 		}
 	}
 	// worn paint: flecks and scuffs break the line up a little
