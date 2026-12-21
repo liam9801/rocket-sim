@@ -30,6 +30,8 @@ const MAX_SHRUBS: int = 5
 const MAX_STREET_LAMPS: int = 8
 const LAMP_SPACING: float = 34.0
 const LAMP_CHANCE: float = 0.62
+const CATSEYE_SPACING: float = 9.0
+const CATSEYE_EDGE_SPACING: float = 18.0
 const LAMP_HEIGHT: float = 6.3
 const LAMP_ARM: float = 1.55
 const LAMP_POOL_ALONG: float = 4.2
@@ -155,6 +157,7 @@ var _grass_tufts: int = 0
 var _shrubs: int = 0
 var _street_lamps: int = 0
 var _street_props: int = 0
+var _catseyes: int = 0
 
 
 func _init(world_ref: Node) -> void:
@@ -175,6 +178,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_shrubs = 0
 	_street_lamps = 0
 	_street_props = 0
+	_catseyes = 0
 	for idx: Variant in data["roads"] as Array:
 		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
 	for idx: Variant in data["green"] as Array:
@@ -202,7 +206,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
 
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props}
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes}
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +259,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
 		_build_street_lamps(pieces, road, half, lift, chunk_rect)
+		_build_catseyes(pieces, road, half, lift, chunk_rect)
 		_build_street_props(road, chunk_rect, road_index)
 
 
@@ -1718,6 +1723,63 @@ func _add_shrub(p: Vector2) -> void:
 # merge into the chunk mesh, so lamps add no per-lamp draw calls and no real
 # lights; a chunk with lamps draws one extra additive surface.
 # ---------------------------------------------------------------------------
+
+## Raised cat's-eye reflectors: warm-white studs down the centre line every
+## 9 m and amber studs along both edges every 18 m. They live in the
+## additive glow layer, so they only shine after dark and cost no extra
+## draw calls. Studs inside junctions are skipped (they would sit in the
+## crossing traffic), as are bridges and minor lanes.
+func _build_catseyes(pieces: Array, road: RoadData, half: float, lift: float, chunk_rect: Rect2) -> void:
+	if road.is_bridge or not road.is_drivable():
+		return
+	if road.road_class < 3 or road.road_class > 5 or road.width < 4.6:
+		return
+	var y: float = lift + 0.016
+	var dist: float = CATSEYE_SPACING * 0.5
+	var edge_dist: float = CATSEYE_EDGE_SPACING * 0.5
+	for piece: Variant in pieces:
+		var pts: PackedVector2Array = (piece as Dictionary)["pts"] as PackedVector2Array
+		for i in range(1, pts.size()):
+			var a: Vector2 = pts[i - 1]
+			var b: Vector2 = pts[i]
+			var seg: float = a.distance_to(b)
+			if seg < 0.001:
+				continue
+			var dir: Vector2 = (b - a) / seg
+			var nrm: Vector2 = Vector2(-dir.y, dir.x)
+			while dist <= seg:
+				var p: Vector2 = a + dir * dist
+				dist += CATSEYE_SPACING
+				if not chunk_rect.has_point(p):
+					continue
+				if _world.on_other_road(p, road, 0.9):
+					continue
+				_add_cateye(p, dir, nrm, y, Color(1.0, 0.93, 0.72, 0.85))
+			dist -= seg
+			while edge_dist <= seg:
+				var ep: Vector2 = a + dir * edge_dist
+				edge_dist += CATSEYE_EDGE_SPACING
+				for side: float in [-1.0, 1.0]:
+					var epos: Vector2 = ep + nrm * side * (half - 0.42)
+					if not chunk_rect.has_point(epos):
+						continue
+					if _world.on_other_road(epos, road, 0.55):
+						continue
+					_add_cateye(epos, dir, nrm, y, Color(1.0, 0.68, 0.26, 0.7))
+			edge_dist -= seg
+
+
+## One flat reflector stud (0.34 x 0.17 m) aligned with the road direction.
+func _add_cateye(p: Vector2, dir: Vector2, nrm: Vector2, y: float, color: Color) -> void:
+	var along: Vector2 = dir * 0.17
+	var across: Vector2 = nrm * 0.085
+	var c0: Vector2 = p - along - across
+	var c1: Vector2 = p + along - across
+	var c2: Vector2 = p + along + across
+	var c3: Vector2 = p - along + across
+	_glow_quad(Vector3(c0.x, y, c0.y), Vector3(c1.x, y, c1.y), Vector3(c2.x, y, c2.y), Vector3(c3.x, y, c3.y), color, Vector3.UP)
+	_catseyes += 1
+
 
 func _build_street_lamps(pieces: Array, road: RoadData, half: float, lift: float, chunk_rect: Rect2) -> void:
 	if _street_lamps >= MAX_STREET_LAMPS:

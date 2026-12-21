@@ -14,6 +14,7 @@ uniform vec3 glass_color : source_color = vec3(0.10, 0.14, 0.18);
 uniform vec3 glass_reflect_color : source_color = vec3(0.42, 0.55, 0.70);
 uniform vec3 roof_color : source_color = vec3(0.26, 0.26, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
@@ -339,9 +340,14 @@ void fragment() {
 
 	// ---- combine ----------------------------------------------------------
 	float roof_mask = max(smoothstep(0.55, 0.85, up), is_roof_tri);
-	ALBEDO = mix(facade_col, roof_albedo, roof_mask);
-	ROUGHNESS = mix(facade_rough, 0.92, roof_mask);
-	SPECULAR = mix(facade_spec, 0.25, roof_mask);
+	// Wet roofs darken and turn glossy, mirroring the wet road below.
+	float roof_wet = roof_mask * clamp(wetness, 0.0, 1.0);
+	vec3 final_col = mix(facade_col, roof_albedo, roof_mask);
+	final_col *= 1.0 - 0.28 * roof_wet;
+	final_col = mix(final_col, final_col * vec3(0.82, 0.90, 1.05), roof_wet * 0.35);
+	ALBEDO = final_col;
+	ROUGHNESS = mix(mix(facade_rough, 0.92, roof_mask), 0.14, roof_wet);
+	SPECULAR = mix(facade_spec, mix(0.25, 0.85, roof_wet), roof_mask);
 	METALLIC = mix(facade_metal, is_ind * 0.35, roof_mask);
 	EMISSION = facade_emission * (1.0 - roof_mask);
 }

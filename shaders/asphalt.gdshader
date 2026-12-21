@@ -15,6 +15,7 @@ uniform vec3 line_color : source_color = vec3(0.96, 0.965, 0.93);
 uniform vec3 wet_tint : source_color = vec3(0.42, 0.52, 0.64);
 uniform float wetness : hint_range(0.0, 1.0) = 0.35;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform float cloud_shadow : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 varying vec2 road_uv;
@@ -168,6 +169,14 @@ void fragment() {
 	col = mix(col, col * 0.56, clamp(wet + damp * 0.30, 0.0, 1.0));
 	col = mix(col, wet_tint * 0.72, wet * 0.20);
 	col = mix(col, line_color * 0.88, line * wet * 0.18);
+
+	// Drifting cloud shadows: one slow, large-scale noise tap darkens
+	// patches as cloud cover crosses the sun. Skipped on Low.
+	if (cloud_shadow > 0.01 && low_detail < 0.5) {
+		vec2 cp = wp * 0.016 + vec2(TIME * 0.006, TIME * 0.0025);
+		float cshade = smoothstep(0.40, 0.78, ntex(cp).g);
+		col *= 1.0 - 0.34 * cshade * cloud_shadow;
+	}
 
 	ALBEDO = col;
 	float rough = mix(0.86 - 0.20 * grain, 0.075, wet);

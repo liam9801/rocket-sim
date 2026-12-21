@@ -21,6 +21,7 @@ uniform float sdf_range = 200.0;
 uniform vec3 sand_color : source_color = vec3(0.73, 0.66, 0.50);
 uniform vec3 wet_sand_color : source_color = vec3(0.38, 0.33, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform float cloud_shadow : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
@@ -123,6 +124,14 @@ void fragment() {
 		col = mix(col, sand_tone, sand);
 		col = mix(col, wet_sand_color * (0.88 + 0.20 * mid), wet);
 		hard *= 1.0 - sand;
+	}
+
+	// Drifting cloud shadows: one slow, large-scale noise tap darkens
+	// patches as cloud cover crosses the sun. Skipped on Low.
+	if (cloud_shadow > 0.01 && low_detail < 0.5) {
+		vec2 cp = wp * 0.016 + vec2(TIME * 0.006, TIME * 0.0025);
+		float cshade = smoothstep(0.40, 0.78, ntex(cp).g);
+		col *= 1.0 - 0.34 * cshade * cloud_shadow;
 	}
 
 	ALBEDO = col;
