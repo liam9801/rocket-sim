@@ -46,6 +46,15 @@ const CAM_COVER_HEIGHT: float = 1.02
 const INTERACT_RANGE: float = 2.4
 const EXIT_ANIM_TIME: float = 0.55
 const MELEE_RANGE: float = 2.3
+const BAT_RANGE: float = 2.7
+const BAT_DAMAGE: float = 78.0
+const BAT_COOLDOWN: float = 0.65
+## Bay water surface (matches the WorldSurface plane) and the feet
+## depth when floating at it (chin above water).
+const WATER_Y: float = 0.06
+const WATER_FEET_Y: float = WATER_Y - 1.35
+const SWIM_SPEED: float = 2.7
+const SWIM_SPRINT_SPEED: float = 3.9
 const MAX_FX: int = 56
 const RECOIL_RECOVERY: float = 9.0
 const BLOOM_RECOVERY: float = 4.2
@@ -83,6 +92,7 @@ var reload_left: float = 0.0
 
 var weapons: Array[WeaponDef] = []
 var equipped_id: String = "pistol"
+var has_bat: bool = false
 var weapon_index: int = 0
 var wheel_open: bool = false
 var wheel_index: int = 2
@@ -121,6 +131,7 @@ var _wheel_stick_latched: bool = false
 var _look_idle: float = 0.0
 var _look_auto: bool = false
 var _water_time: float = 0.0
+var swimming: bool = false
 var _walk_phase: float = 0.0
 var _step_timer: float = 0.0
 var _out_of_ammo_cooldown: float = 0.0
@@ -301,6 +312,7 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	grounded = true
 	_water_time = 0.0
+	swimming = false
 	exit_anim = 0.0
 	look_yaw = yaw
 	facing_yaw = yaw
@@ -342,6 +354,7 @@ func leave_foot() -> void:
 	in_vehicle = true
 	velocity = Vector3.ZERO
 	grounded = true
+	swimming = false
 	aiming = false
 	wheel_open = false
 	reloading = false
@@ -745,6 +758,29 @@ func _update_stick_chord(delta: float) -> void:
 				toggle_cover()
 
 
+## Desired feet height while swimming: submerged to the chin in open
+## water, rising onto the ground as the shore does.
+func _swim_feet_target(in_water: bool, ground_y: float) -> float:
+	var bob: float = sin(float(Time.get_ticks_msec()) * 0.0022) * 0.05
+	var ty: float = WATER_FEET_Y + bob
+	if not in_water:
+		ty = maxf(ty, ground_y)
+	return ty
+
+
+## Swim state transitions, run before movement integration each frame.
+func _swim_update(_delta: float, pos_y: float, ground_y: float, in_water: bool) -> void:
+	if swimming:
+		if not in_water and pos_y >= ground_y - 0.55:
+			swimming = false
+		elif in_water and ground_y >= 0.24 and pos_y >= ground_y - 0.8:
+			swimming = false
+	else:
+		if in_water and ground_y <= 0.10 and pos_y <= 0.35:
+			swimming = true
+			Sfx.play(self, "splash", -8.0, randf_range(0.9, 1.05))
+
+
 func _update_movement(delta: float) -> void:
 	var mx: float = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var my: float = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
@@ -756,6 +792,8 @@ func _update_movement(delta: float) -> void:
 	if wheel_open:
 		move_in = Vector2.ZERO
 
+	var pre_flat: Vector2 = Vector2(global_position.x, global_position.z)
+	_swim_update(delta, global_position.y, WorldData.driving_surface_height(pre_flat), WorldData.is_water(pre_flat))
 	var forward: Vector3 = Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 	var right: Vector3 = Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
 	var wish_dir: Vector3 = right * move_in.x + forward * move_in.y
@@ -773,11 +811,17 @@ func _update_movement(delta: float) -> void:
 		speed *= FOCUS_FACTOR
 	if move_in.length() < 0.05:
 		speed = 0.0
+	if swimming:
+		speed = SWIM_SPRINT_SPEED if sprinting else SWIM_SPEED
+		if move_in.length() < 0.05:
+			speed = 0.0
 	var target_h: Vector3 = wish_dir.normalized() * speed if speed > 0.0 else Vector3.ZERO
 	var accel: float = GROUND_ACCEL if grounded else AIR_ACCEL
 	velocity.x = move_toward(velocity.x, target_h.x, accel * delta)
 	velocity.z = move_toward(velocity.z, target_h.z, accel * delta)
 	if grounded:
+		velocity.y = 0.0
+	elif swimming:
 		velocity.y = 0.0
 	else:
 		velocity.y -= GRAVITY * delta
@@ -811,18 +855,22 @@ func _update_movement(delta: float) -> void:
 		_step_timer = 0.25 if sprinting and planar_speed > 4.0 else 0.36
 		Sfx.play(self, "step", -15.0, randf_range(0.9, 1.1))
 
-	# water and overboard safety
-	var flat: Vector2 = Vector2(pos.x, pos.z)
-	if (WorldData.is_water(flat) and pos.y <= 0.2) or pos.y < -8.0:
-		_water_time += delta
-		if _water_time > 0.9:
-			_water_time = 0.0
-			water_reset_requested.emit()
-	else:
-		_water_time = 0.0
+	# swimming: float at the surface, feet rising onto the shore
+	if swimming:
+		var swim_flat: Vector2 = Vector2(pos.x, pos.z)
+		var swim_target: float = _swim_feet_target(WorldData.is_water(swim_flat), WorldData.driving_surface_height(swim_flat))
+		pos.y = move_toward(pos.y, swim_target, 4.0 * delta)
+		velocity.y = 0.0
+		grounded = false
+		global_position = pos
+
+	# overboard failsafe: never let a fall take Liam under the world
+	if pos.y < -8.0:
+		water_reset_requested.emit()
 
 	if mesh_rig != null:
 		mesh_rig.rotation.y = facing_yaw
+		mesh_rig.rotation.x = lerpf(mesh_rig.rotation.x, -0.38 if swimming else 0.0, clampf(8.0 * delta, 0.0, 1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -865,6 +913,15 @@ func give_weapon(id: String) -> bool:
 	return true
 
 
+## Pick up the baseball bat: flags ownership and equips the melee slot.
+## Returns true when the bat is newly taken.
+func give_bat() -> bool:
+	var had: bool = has_bat
+	has_bat = true
+	equip_slot(slot_for_id("melee"))
+	return not had
+
+
 func add_ammo(id: String, rounds: int) -> void:
 	var w: WeaponDef = _find_weapon(id)
 	if w != null:
@@ -886,7 +943,7 @@ func slot_for_equipped() -> int:
 
 func slot_available(slot: int) -> bool:
 	var id: String = wheel_slot_id(slot)
-	return id == "unarmed" or _find_weapon(id) != null
+	return id == "unarmed" or _find_weapon(id) != null or (id == "melee" and has_bat)
 
 
 func slot_display_name(slot: int) -> String:
@@ -914,6 +971,8 @@ func slot_ammo_text(slot: int) -> String:
 	var id: String = wheel_slot_id(slot)
 	if id == "unarmed":
 		return "FISTS"
+	if id == "melee":
+		return "BASEBALL BAT" if has_bat else "NO WEAPON"
 	var w: WeaponDef = _find_weapon(id)
 	if w == null:
 		return "NO WEAPON"
@@ -972,6 +1031,18 @@ func _wheel_apply(slot: int) -> void:
 
 func equip_slot(slot: int) -> bool:
 	var id: String = wheel_slot_id(slot)
+	if id == "melee":
+		if not has_bat:
+			return false
+		if equipped_id != "melee":
+			reloading = false
+			reload_left = 0.0
+		equipped_id = "melee"
+		weapon_index = -1
+		wheel_index = slot
+		if mesh_rig != null:
+			mesh_rig.show_weapon("melee")
+		return true
 	if id == "unarmed":
 		if equipped_id != "unarmed":
 			reloading = false
@@ -1042,6 +1113,11 @@ func _update_wheel_selection() -> void:
 
 
 func _update_foot_weapons() -> void:
+	if swimming:
+		# Both hands are busy swimming: no shots, punches or reloads.
+		aiming = false
+		_fire_held = Input.is_action_pressed("shoot_foot") or touch_fire
+		return
 	if wheel_open:
 		aiming = false
 		return
@@ -1172,24 +1248,26 @@ func _finish_reload() -> void:
 
 
 func _do_melee() -> void:
-	_punch_cooldown = 0.5
-	_punch_timer = 0.32
+	var bat: bool = equipped_id == "melee" and has_bat
+	var reach: float = BAT_RANGE if bat else MELEE_RANGE
+	_punch_cooldown = BAT_COOLDOWN if bat else 0.5
+	_punch_timer = 0.45 if bat else 0.32
 	_shot_pose_timer = 0.35
 	facing_yaw = look_yaw
 	var origin: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
 	var dir: Vector3 = Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 	var exclude: Array[RID] = [get_rid()]
 	if people != null:
-		var ped_hit: Dictionary = people.raycast_hit(origin, dir, MELEE_RANGE)
+		var ped_hit: Dictionary = people.raycast_hit(origin, dir, reach)
 		if not ped_hit.is_empty():
-			people.apply_melee(int(ped_hit["index"]), origin, 32.0)
+			people.apply_melee(int(ped_hit["index"]), origin, BAT_DAMAGE if bat else 32.0)
 			_spawn_impact(ped_hit["point"] as Vector3, -dir)
-			Sfx.play(self, "punch", -7.0, randf_range(0.92, 1.08))
+			Sfx.play(self, "thump" if bat else "punch", -7.0, randf_range(0.92, 1.08))
 			return
-	var hit: Dictionary = _raycast(origin, origin + dir * MELEE_RANGE, exclude)
+	var hit: Dictionary = _raycast(origin, origin + dir * reach, exclude)
 	if not hit.is_empty():
 		_spawn_impact(hit["position"] as Vector3, hit["normal"] as Vector3)
-		Sfx.play(self, "punch", -9.0, randf_range(0.92, 1.08))
+		Sfx.play(self, "thump" if bat else "punch", -9.0, randf_range(0.92, 1.08))
 
 
 func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
@@ -1531,6 +1609,7 @@ func setup_pickups(spawn: Transform3D) -> void:
 	var specs: Array[Dictionary] = [
 		{"kind": "pistol_ammo", "name": "pistol ammo", "offset": fwd * 6.0 + right * 2.2, "color": Color(0.95, 0.72, 0.25)},
 		{"kind": "smg_ammo", "name": "SMG ammo", "offset": fwd * 9.5 - right * 2.0, "color": Color(0.35, 0.68, 0.95)},
+		{"kind": "bat", "name": "baseball bat", "offset": fwd * 7.8 - right * 2.4, "color": Color(0.78, 0.60, 0.38)},
 		{"kind": "cash", "name": "cash", "offset": fwd * 13.0 + right * 1.0, "color": Color(0.36, 0.82, 0.45)},
 	]
 	var parent: Node = get_parent()
@@ -1613,6 +1692,9 @@ func _collect_pickup(index: int) -> void:
 		"smg_ammo":
 			add_ammo("smg", 60)
 			notice.emit("Took SMG ammo (+60)")
+		"bat":
+			var fresh_bat: bool = give_bat()
+			notice.emit("Took the baseball bat" if fresh_bat else "Baseball bat already in hand")
 		"cash":
 			change_cash(250, "pickup")
 			notice.emit("Took cash (+$250)")

@@ -70,6 +70,10 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_holster()
 		"splash":
 			return _build_splash()
+		"whoosh":
+			return _build_whoosh()
+		"alarm":
+			return _build_alarm()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -568,6 +572,38 @@ static func _build_holster() -> AudioStreamWAV:
 	_add_click(out, 0.07, 0.65, 520.0, 0.014, rng)
 	_add_click(out, 0.16, 0.4, 1250.0, 0.009, rng)
 	return _finish(out, 0.5)
+
+
+## Air rushing past at speed: filtered noise swelling and falling.
+static func _build_whoosh() -> AudioStreamWAV:
+	var dur: float = 0.35
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 777
+	for i in range(out.size()):
+		var t: float = float(i) / float(maxi(out.size(), 1))
+		var env: float = sin(t * PI)
+		var cutoff: float = lerpf(0.06, 0.45, env)
+		lp += cutoff * (rng.randf_range(-1.0, 1.0) - lp)
+		out[i] = lp * env
+	return _finish(out, 0.5)
+
+## Car alarm: two-tone chirps for a couple of seconds after a steal.
+static func _build_alarm() -> AudioStreamWAV:
+	var dur: float = 2.4
+	var out: PackedFloat32Array = _make_out(dur)
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var cyc: float = fmod(t, 0.30)
+		if cyc > 0.18:
+			continue
+		var chirp_idx: int = int(t / 0.30)
+		var freq: float = 1250.0 if chirp_idx % 2 == 0 else 950.0
+		var env: float = sin(PI * clampf(cyc / 0.18, 0.0, 1.0))
+		var ph: float = fmod(t * freq, 1.0) * TAU
+		out[i] = (sin(ph) * 0.7 + sin(ph * 2.0) * 0.3) * env * 0.8
+	return _finish(out, 0.7)
 
 
 static func _build_splash() -> AudioStreamWAV:

@@ -233,6 +233,12 @@ var handling_power: float = 1.0
 var handling_ratio: float = 1.0
 var handling_grip: float = 1.0
 var handling_steer: float = 1.0
+## Bay St Spray performance mods (levels 0-3), bought while seated in
+## the car. Factors multiply the profile values at their use sites, so
+## reapplying a handling profile after a steal never wipes them.
+var mod_engine: int = 0
+var mod_grip: int = 0
+var mod_armor: int = 0
 var _contact_impact: float = 0.0
 var _contact_point: Vector3 = Vector3.ZERO
 var _contact_normal: Vector3 = Vector3.UP
@@ -497,7 +503,7 @@ func _physics_process(delta: float) -> void:
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
 	if _audio != null:
-		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
+		_audio.update_audio(rpm, throttle, maxf(slip_amount, wheelspin * 0.9), speed_mps, gear)
 		_audio.set_rain(road_wetness)
 
 
@@ -594,7 +600,7 @@ func _update_crash(delta: float) -> void:
 		hit_normal = dir
 		hit_point = global_position - dir * 2.0 + global_transform.basis.y * 0.55
 	var strength: float = clampf(impact, CRASH_MIN_IMPACT, 28.0)
-	damage = clampf(damage + strength * 0.85, 0.0, 100.0)
+	damage = clampf(damage + strength * 0.85 * mod_factor("armor"), 0.0, 100.0)
 	_refresh_damage_state()
 	_spawn_crash_fx(hit_point, hit_normal, strength)
 	crashed.emit(strength)
@@ -773,6 +779,76 @@ func set_paint(color: Color) -> void:
 	damage = 0.0
 	_refresh_damage_state(true)
 	_build_door()
+
+
+const MOD_MAX_LEVEL: int = 3
+const MOD_ENGINE_FACTORS: Array[float] = [1.0, 1.12, 1.25, 1.40]
+const MOD_GRIP_FACTORS: Array[float] = [1.0, 1.10, 1.20, 1.32]
+const MOD_ARMOR_FACTORS: Array[float] = [1.0, 0.85, 0.70, 0.55]
+const MOD_ENGINE_PRICES: Array[int] = [600, 1200, 2400]
+const MOD_GRIP_PRICES: Array[int] = [500, 1000, 2000]
+const MOD_ARMOR_PRICES: Array[int] = [500, 1100, 2200]
+
+
+func mod_level(kind: String) -> int:
+	match kind:
+		"engine":
+			return mod_engine
+		"grip":
+			return mod_grip
+		"armor":
+			return mod_armor
+	return 0
+
+
+## Price of the next level of `kind`, or -1 when maxed/unknown.
+func mod_price(kind: String) -> int:
+	var lvl: int = mod_level(kind)
+	if lvl < 0 or lvl >= MOD_MAX_LEVEL:
+		return -1
+	match kind:
+		"engine":
+			return MOD_ENGINE_PRICES[lvl]
+		"grip":
+			return MOD_GRIP_PRICES[lvl]
+		"armor":
+			return MOD_ARMOR_PRICES[lvl]
+	return -1
+
+
+## Current multiplier for `kind` (1.0 at level 0).
+func mod_factor(kind: String) -> float:
+	match kind:
+		"engine":
+			return MOD_ENGINE_FACTORS[clampi(mod_engine, 0, MOD_MAX_LEVEL)]
+		"grip":
+			return MOD_GRIP_FACTORS[clampi(mod_grip, 0, MOD_MAX_LEVEL)]
+		"armor":
+			return MOD_ARMOR_FACTORS[clampi(mod_armor, 0, MOD_MAX_LEVEL)]
+	return 1.0
+
+
+## Install the next level of `kind`. Returns false when maxed/unknown.
+## Cash is the shop's business; this only changes the car.
+func apply_mod(kind: String) -> bool:
+	if mod_price(kind) < 0:
+		return false
+	match kind:
+		"engine":
+			mod_engine += 1
+		"grip":
+			mod_grip += 1
+		"armor":
+			mod_armor += 1
+		_:
+			return false
+	return true
+
+
+func set_mods(engine: int, grip: int, armor: int) -> void:
+	mod_engine = clampi(engine, 0, MOD_MAX_LEVEL)
+	mod_grip = clampi(grip, 0, MOD_MAX_LEVEL)
+	mod_armor = clampi(armor, 0, MOD_MAX_LEVEL)
 
 
 ## Take over a stolen traffic / police car: same physics car, new paint and spot.
@@ -954,14 +1030,14 @@ func _update_drivetrain(delta: float) -> void:
 	_axle_torque = 0.0
 	if gear == -1:
 		if _shift_timer <= 0.0:
-			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter * handling_power
+			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter * handling_power * mod_factor("engine")
 			_axle_torque = -reverse_torque * REVERSE_RATIO * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 	else:
 		var engine_torque: float = PEAK_TORQUE * _torque_curve(rpm) * throttle * limiter
 		# Traction control trims engine torque when the rear tyres overspeed.
 		engine_torque *= 1.0 - clampf(_tcs_cut, 0.0, 0.95)
 		engine_torque *= power_factor()
-		engine_torque *= handling_power
+		engine_torque *= handling_power * mod_factor("engine")
 		_axle_torque = engine_torque * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 		if _shift_timer > 0.0:
 			_axle_torque = 0.0
@@ -1188,7 +1264,7 @@ func _update_tyres(delta: float) -> void:
 		var label: String = String(surface.get("label", "asphalt"))
 		var loose: bool = label == "grass" or label == "gravel"
 		var sealed: bool = not loose
-		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP * handling_grip
+		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP * handling_grip * mod_factor("grip")
 		var wet_grip: float = lerpf(1.0, 0.86, wet)
 		if sealed:
 			# Aquaplaning: standing water costs grip at high speed.

@@ -18,6 +18,7 @@ signal invertlook_requested
 signal speedo_requested
 signal photo_requested
 signal reset_car_requested
+signal mod_shop_requested
 signal quit_requested
 
 var _buttons: Dictionary = {}
@@ -108,6 +109,7 @@ func _build() -> void:
 	_add_button(box, "speedo", "SPEEDO: KM/H", func() -> void: speedo_requested.emit())
 	_add_button(box, "photo", "PHOTO MODE", func() -> void: photo_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
+	_add_button(box, "mods", "MOD SHOP", func() -> void: mod_shop_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
 
@@ -190,6 +192,14 @@ func _apply_page() -> void:
 
 
 ## Tier: 0 = Low, 1 = Balanced, 2 = High (see Game quality tiers).
+## Mod shop needs the car stopped in the Bay St spray bay.
+func set_mod_shop_enabled(on: bool) -> void:
+	if _buttons.has("mods"):
+		var b: Button = _buttons["mods"] as Button
+		b.disabled = not on
+		b.text = "MOD SHOP · BAY ST SPRAY" if on else "MOD SHOP (stop in the spray bay)"
+
+
 func set_quality_text(tier: int) -> void:
 	if _buttons.has("quality"):
 		var names: Array[String] = ["LOW", "BALANCED", "HIGH"]
