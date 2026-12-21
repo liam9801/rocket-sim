@@ -86,6 +86,10 @@ var _balloon_center: Vector3 = Vector3.ZERO
 var _balloon_angle: float = 0.4
 var _balloon_t: float = 0.0
 var _gull_cry_timer: float = 4.0
+var _turbine_hubs: Array[Node3D] = []
+var _turbine_angle: float = 0.0
+var _lighthouse_beam: Node3D = null
+var _lighthouse_mat: StandardMaterial3D = null
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -449,6 +453,8 @@ func _build_world_life() -> void:
 	add_child(gulls)
 	gulls.player = player
 	_build_balloon()
+	_build_turbines()
+	_build_lighthouse()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -728,6 +734,8 @@ func _physics_process(_delta: float) -> void:
 		if _near_shore():
 			Sfx.play(self, "gull_cry", -20.0, randf_range(0.92, 1.08))
 	_update_balloon(delta)
+	_update_turbines(delta)
+	_update_lighthouse(delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2184,6 +2192,138 @@ func _update_balloon(delta: float) -> void:
 		_balloon_burner.scale = Vector3.ONE * pulse
 
 
+## Wind turbines on the open ground west of Bay Street: three white towers
+## whose rotors spin with the weather. Towers are merged kits; each hub is
+## its own node so the blades can turn.
+func _build_turbines() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var offsets: Array[Vector2] = [Vector2(-650.0, -350.0), Vector2(-820.0, 120.0), Vector2(-560.0, 430.0), Vector2(-980.0, -140.0), Vector2(-420.0, -620.0)]
+	var blade_mat: StandardMaterial3D = StandardMaterial3D.new()
+	blade_mat.albedo_color = Color(0.88, 0.89, 0.91)
+	blade_mat.roughness = 0.5
+	for off: Vector2 in offsets:
+		if _turbine_hubs.size() >= 3:
+			break
+		var p: Vector2 = anchor + off
+		if WorldData.is_water(p) or WorldData.is_water(p + Vector2(80.0, 0.0)) or WorldData.is_water(p + Vector2(-80.0, 0.0)) \
+				or WorldData.is_water(p + Vector2(0.0, 80.0)) or WorldData.is_water(p + Vector2(0.0, -80.0)):
+			continue
+		var base: Node3D = Node3D.new()
+		base.name = "Turbine"
+		base.position = Vector3(p.x, WorldData.driving_surface_height(p), p.y)
+		add_child(base)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(4.4, 1.2, 4.4), Vector3(0.0, 0.6, 0.0), Color(0.55, 0.56, 0.58))
+		kit.cylinder(1.5, 34.0, Vector3(0.0, 17.0, 0.0), Color(0.85, 0.86, 0.88), 12, Vector3.ZERO, 0.9)
+		kit.box(Vector3(3.6, 1.7, 1.9), Vector3(0.0, 34.2, 0.0), Color(0.82, 0.83, 0.85))
+		kit.commit(base, 0.5, 0.05, true, "Tower")
+		var hub: Node3D = Node3D.new()
+		hub.name = "Hub"
+		hub.position = Vector3(-2.3, 34.2, 0.0)
+		hub.rotation.y = PI * 0.5
+		base.add_child(hub)
+		for k in range(3):
+			var pivot: Node3D = Node3D.new()
+			pivot.rotation.z = TAU * float(k) / 3.0
+			hub.add_child(pivot)
+			var blade: MeshInstance3D = MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.55, 9.5, 0.14)
+			blade.mesh = bm
+			blade.material_override = blade_mat
+			blade.position = Vector3(0.0, 5.2, 0.0)
+			pivot.add_child(blade)
+		_turbine_hubs.append(hub)
+
+
+## Spin the turbine rotors; wind picks up with the rain.
+func _update_turbines(delta: float) -> void:
+	if _turbine_hubs.is_empty():
+		return
+	var wind: float = 1.1 + 0.5 * sin(Time.get_ticks_msec() * 0.0003)
+	if sky_controller != null:
+		wind += sky_controller.rain_amount * 1.2
+	var step: float = wind * delta
+	_turbine_angle += step
+	for hub: Node3D in _turbine_hubs:
+		hub.rotate_z(step)
+
+
+## Lighthouse on the shoreline west of Bay Street: banded tower and a
+## rotating double beam that brightens after dark.
+func _build_lighthouse() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var shore: Vector2 = anchor
+	var found: bool = false
+	for dir_v: Vector2 in [Vector2(-1.0, 0.35), Vector2(-0.55, -0.85), Vector2(0.15, -1.0), Vector2(-1.0, -0.6)]:
+		var d: Vector2 = dir_v.normalized()
+		var prev: Vector2 = anchor
+		for i in range(46):
+			var p: Vector2 = anchor + d * float(i) * 20.0
+			if WorldData.is_water(p):
+				shore = prev
+				found = true
+				break
+			prev = p
+		if found:
+			break
+	if not found:
+		return
+	var base: Node3D = Node3D.new()
+	base.name = "Lighthouse"
+	base.position = Vector3(shore.x, WorldData.driving_surface_height(shore), shore.y)
+	add_child(base)
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.92, 0.92, 0.90)
+	var red: Color = Color(0.72, 0.16, 0.12)
+	var y: float = 0.0
+	for band in range(5):
+		var r_bot: float = lerpf(2.3, 1.55, float(band) / 5.0)
+		var r_top: float = lerpf(2.3, 1.55, float(band + 1) / 5.0)
+		kit.cylinder(r_bot, 3.0, Vector3(0.0, y + 1.5, 0.0), white if band % 2 == 0 else red, 14, Vector3.ZERO, r_top)
+		y += 3.0
+	kit.cylinder(2.0, 0.5, Vector3(0.0, y + 0.25, 0.0), Color(0.25, 0.25, 0.27), 14)
+	kit.cylinder(1.05, 1.9, Vector3(0.0, y + 1.45, 0.0), Color(0.10, 0.14, 0.18), 10)
+	kit.cylinder(1.35, 1.1, Vector3(0.0, y + 2.6, 0.0), Color(0.16, 0.16, 0.18), 10, Vector3.ZERO, 0.08)
+	kit.box(Vector3(1.1, 2.2, 0.3), Vector3(0.0, 1.1, -2.28), Color(0.12, 0.12, 0.13))
+	kit.commit(base, 0.6, 0.0, true, "Tower")
+	_lighthouse_beam = Node3D.new()
+	_lighthouse_beam.name = "Beam"
+	_lighthouse_beam.position = Vector3(0.0, y + 1.45, 0.0)
+	base.add_child(_lighthouse_beam)
+	_lighthouse_mat = StandardMaterial3D.new()
+	_lighthouse_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lighthouse_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_lighthouse_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_lighthouse_mat.albedo_color = Color(1.0, 0.9, 0.7, 0.03)
+	_lighthouse_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_lighthouse_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for sgn: float in [-1.0, 1.0]:
+		var cone: MeshInstance3D = MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.12
+		cm.bottom_radius = 3.4
+		cm.height = 60.0
+		cm.radial_segments = 12
+		cone.mesh = cm
+		cone.material_override = _lighthouse_mat
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cone.position = Vector3(sgn * 30.0, 0.0, 0.0)
+		cone.rotation.z = PI * 0.5 * sgn
+		_lighthouse_beam.add_child(cone)
+
+
+## Sweep the beam around; it brightens as night falls.
+func _update_lighthouse(delta: float) -> void:
+	if _lighthouse_beam == null:
+		return
+	_lighthouse_beam.rotation.y += delta * 0.35
+	if _lighthouse_mat != null and sky_controller != null:
+		var a: float = lerpf(0.015, 0.13, clampf(sky_controller.night_factor, 0.0, 1.0))
+		var c: Color = _lighthouse_mat.albedo_color
+		_lighthouse_mat.albedo_color = Color(c.r, c.g, c.b, a)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -3360,22 +3500,32 @@ func _selftest_tick(delta: float) -> void:
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
 				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok
 				var balloon_ok: bool = _balloon != null
 				if balloon_ok:
 					var bp_before: Vector3 = _balloon.position
 					_update_balloon(1.0)
 					balloon_ok = _balloon.position.distance_squared_to(bp_before) > 0.01
+				var turbine_ok: bool = _turbine_hubs.size() >= 2
+				if turbine_ok:
+					var ta0: float = _turbine_angle
+					_update_turbines(0.5)
+					turbine_ok = _turbine_angle > ta0 + 0.05
+				var lighthouse_ok: bool = _lighthouse_beam != null
+				if lighthouse_ok:
+					var lr0: float = _lighthouse_beam.rotation.y
+					_update_lighthouse(0.5)
+					lighthouse_ok = absf(_lighthouse_beam.rotation.y - lr0) > 0.01
 				var umb_ok: bool = false
 				if people != null:
 					people.set_rain_umbrellas(true)
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s" % [
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
