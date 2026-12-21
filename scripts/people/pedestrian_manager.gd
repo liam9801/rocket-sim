@@ -43,6 +43,10 @@ const HAIRS: Array[Color] = [
 	Color(0.10, 0.10, 0.11), Color(0.55, 0.48, 0.38),
 ]
 const NAMES: Array[String] = ["Mick", "Sarah", "Davo", "Chloe", "Thanh", "Marco", "Jules", "Sam", "Bec", "Noah", "Priya", "Dec"]
+const DOG_COLORS: Array[Color] = [
+	Color(0.45, 0.32, 0.20), Color(0.16, 0.13, 0.11), Color(0.85, 0.78, 0.62),
+	Color(0.55, 0.53, 0.50), Color(0.62, 0.42, 0.24),
+]
 const TALK_LINES: Array[String] = [
 	"That supermarket on the corner sells Zombik. Keeps you going.",
 	"Police take their time getting here, but once they've seen you it's hard to shake them.",
@@ -187,6 +191,32 @@ func _pick_sidewalk(origin: Vector2, min_dist: float, max_dist: float) -> Dictio
 	return {}
 
 
+## A small dog on a loose wander beside its owner: merged body mesh plus a
+## wagging tail pivot. Forward is local -Z, like the pedestrians.
+func _make_dog(col: Color) -> Node3D:
+	var root: Node3D = Node3D.new()
+	root.name = "Dog"
+	var dark_c: Color = col.darkened(0.35)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(0.20, 0.24, 0.52), Vector3(0.0, 0.34, 0.0), col)
+	kit.box(Vector3(0.19, 0.19, 0.20), Vector3(0.0, 0.44, -0.33), col)
+	kit.box(Vector3(0.11, 0.11, 0.15), Vector3(0.0, 0.39, -0.48), col.lightened(0.08))
+	kit.box(Vector3(0.05, 0.12, 0.06), Vector3(-0.10, 0.52, -0.33), dark_c)
+	kit.box(Vector3(0.05, 0.12, 0.06), Vector3(0.10, 0.52, -0.33), dark_c)
+	for sx: float in [-0.07, 0.07]:
+		for sz: float in [-0.17, 0.17]:
+			kit.box(Vector3(0.06, 0.30, 0.06), Vector3(sx, 0.15, sz), dark_c)
+	kit.commit(root, 0.85, 0.0, false, "DogMesh")
+	var tail: Node3D = Node3D.new()
+	tail.name = "Tail"
+	tail.position = Vector3(0.0, 0.44, 0.27)
+	root.add_child(tail)
+	var tkit: MeshKit = MeshKit.new()
+	tkit.box(Vector3(0.05, 0.05, 0.27), Vector3(0.0, 0.03, 0.12), col)
+	tkit.commit(tail, 0.85, 0.0, false, "TailMesh")
+	return root
+
+
 func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 95.0) -> bool:
 	if civilian_count() >= max_civilians:
 		return false
@@ -212,11 +242,19 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 	var yaw: float = atan2(-dir_vec.x, -dir_vec.y)
 	node.position = Vector3(pos.x, WorldData.driving_surface_height(pos), pos.y)
 	node.rotation.y = yaw
+	var dog: Node3D = null
+	var dog_phase: float = randf() * TAU
+	if randf() < 0.16:
+		# one walker in six has a dog trotting alongside
+		dog = _make_dog(DOG_COLORS[randi() % DOG_COLORS.size()])
+		dog.position = Vector3(0.62, 0.0, -0.10)
+		dog.rotation.y = randf_range(-0.25, 0.25)
+		node.add_child(dog)
 	var walk_speed: float = randf_range(2.5, 3.2) if is_jogger else randf_range(1.15, 1.65)
 	_peds.append({
 		"node": node, "kind": "civilian", "road": road, "road_index": int(spot["index"]),
 		"offset": float(spot["offset"]), "dir": float(spot["dir"]), "side": float(spot["side"]),
-		"pos": pos, "walk_speed": walk_speed, "state": "walk",
+		"pos": pos, "walk_speed": walk_speed, "state": "walk", "dog": dog, "dog_phase": dog_phase,
 		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
 		"yaw": yaw, "health": 100.0, "attack_cd": 0.0, "punch_t": 0.0, "reported": false,
 		"name": NAMES[randi() % NAMES.size()], "line_seed": randi() % TALK_LINES.size(),
@@ -438,6 +476,15 @@ func _physics_process(delta: float) -> void:
 			delta, speed_now, fighting, float(p["punch_t"]),
 			String(p["state"]) == "down", String(p["state"]) == "dodge"
 		)
+		var dog: Node3D = p.get("dog", null) as Node3D
+		if dog != null and is_instance_valid(dog):
+			var dph: float = float(p.get("dog_phase", 0.0))
+			var dog_moving: bool = speed_now > 0.3 and String(p["state"]) != "down"
+			dog.position.y = absf(sin(dph)) * 0.035 if dog_moving else 0.0
+			var tail: Node3D = dog.get_node_or_null("Tail") as Node3D
+			if tail != null:
+				tail.rotation.y = sin(dph * 1.7) * 0.55
+			p["dog_phase"] = dph + delta * (11.0 if dog_moving else 5.0)
 		_peds[i] = p
 
 
