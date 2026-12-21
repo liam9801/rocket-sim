@@ -1105,7 +1105,15 @@ func _load_game(force: bool = false) -> bool:
 	player.look_yaw = player_yaw
 	if sky_controller != null:
 		sky_controller.set_time(float(cfg.get_value("save", "time_of_day", sky_controller.time_of_day)))
-		sky_controller.set_weather(SkyController.Weather(int(cfg.get_value("save", "weather", int(sky_controller.weather)))))
+		var weather_v: SkyController.Weather = SkyController.Weather.CLEAR
+		match int(cfg.get_value("save", "weather", int(sky_controller.weather))):
+			SkyController.Weather.OVERCAST:
+				weather_v = SkyController.Weather.OVERCAST
+			SkyController.Weather.DRIZZLE:
+				weather_v = SkyController.Weather.DRIZZLE
+			SkyController.Weather.RAIN:
+				weather_v = SkyController.Weather.RAIN
+		sky_controller.set_weather(weather_v)
 	if mission != null:
 		mission.apply_saved_state(int(cfg.get_value("save", "mission_step", mission.step)), bool(cfg.get_value("save", "mission_completed", mission.completed)), bool(cfg.get_value("save", "mission_ishaan", mission.completed_ishaan)), bool(cfg.get_value("save", "mission_parcel", mission.completed_parcel)), bool(cfg.get_value("save", "mission_big", mission.completed_big)))
 	return true
@@ -2791,7 +2799,7 @@ func _selftest_tick(delta: float) -> void:
 				var ts: Dictionary = traffic.debug_stats()
 				var music_ok: bool = _music_player != null and _music_player.stream != null
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
-				var ao_ok: bool = CarMesh.paint_material().vertex_color_use_as_albedo
+				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
 				print("SELFTEST stage2 music=%s parked=%d ao=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok)])
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
