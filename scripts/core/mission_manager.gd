@@ -45,6 +45,7 @@ const RACE_ARRIVE_RANGE: float = 16.0
 const RACE_CHECKPOINT_SPACING: float = 130.0
 const RACE_BASE_REWARD: int = 300
 const RACE_PER_CHECKPOINT: int = 150
+const RACE_TIME_BONUS_MAX: int = 300
 const RACE_DEST_MIN: float = 850.0
 const RACE_DEST_MAX: float = 1700.0
 const PARCEL_REWARD: int = 400
@@ -90,6 +91,8 @@ var _race_points: Array[Vector2] = []
 var _race_index: int = 0
 var _race_timer: float = 0.0
 var _race_reward: int = 0
+var _race_time_total: float = 0.0
+var _race_bonus: int = 0
 var _race_dest_name: String = ""
 var _race_marker_root: Node3D = null
 var talking: bool = false
@@ -456,9 +459,10 @@ func update(_delta: float, on_foot: bool, wanted: int) -> void:
 					_jobs_done += 1
 					step = STEP_ALL_DONE
 					_hide_race_marker()
-					reward.emit(_race_reward)
+					_race_bonus = int(roundf(float(RACE_TIME_BONUS_MAX) * clampf(_race_timer / maxf(_race_time_total, 1.0), 0.0, 1.0)))
+					reward.emit(_race_reward + _race_bonus)
 					objective_changed.emit()
-					notice.emit("RACE WON · +$%d · Ishaan has more work whenever you're ready" % _race_reward)
+					notice.emit("RACE WON · +$%d%s · Ishaan has more work whenever you're ready" % [_race_reward + _race_bonus, " (time bonus +$%d)" % _race_bonus if _race_bonus > 0 else ""])
 				else:
 					_place_race_marker(_race_points[_race_index])
 					objective_changed.emit()
@@ -719,6 +723,8 @@ func _start_race() -> void:
 	_race_dest_name = dest_name
 	_race_reward = RACE_BASE_REWARD + RACE_PER_CHECKPOINT * _race_points.size()
 	_race_timer = maxf(60.0, total / 13.0 * 1.7)
+	_race_time_total = _race_timer
+	_race_bonus = 0
 	step = STEP_RACE
 	_place_race_marker(_race_points[0])
 	objective_changed.emit()
@@ -783,6 +789,10 @@ func race_checkpoint_count() -> int:
 
 func race_reward_value() -> int:
 	return _race_reward
+
+
+func race_bonus_value() -> int:
+	return _race_bonus
 
 
 func current_race_point() -> Vector3:
@@ -1076,7 +1086,7 @@ func mission_text() -> String:
 		STEP_WHEELMAN:
 			return "Drive a car to Ishaan at Station Pier"
 		STEP_RACE:
-			return "Hit every checkpoint to %s before time runs out" % _race_dest_name
+			return "Hit every checkpoint to %s · %ds left" % [_race_dest_name, maxi(0, int(ceil(_race_timer)))]
 	return ""
 
 

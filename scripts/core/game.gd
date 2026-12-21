@@ -3153,10 +3153,10 @@ func _selftest_tick(delta: float) -> void:
 					player.teleport_on_foot(mission.current_race_point())
 					mission.update(0.05, true, 0)
 				race_ok = race_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_race \
-					and player.cash == cash_before_race + mission.race_reward_value()
-				print("SELFTEST mission_parts talk=%s rob=%s robpop=%s ret=%s rettalk=%s done=%s flavor=%s ishaan_setup=%s ishaan_done=%s courier=%s extended=%s repeat=%s wheel=%s race=%s cash=%s race_count=%d race_iters=%d race_step=%d race_completed=%s race_cash_delta=%d race_reward=%d" % [
+					and player.cash == cash_before_race + mission.race_reward_value() + mission.race_bonus_value()
+				print("SELFTEST mission_parts talk=%s rob=%s robpop=%s ret=%s rettalk=%s done=%s flavor=%s ishaan_setup=%s ishaan_done=%s courier=%s extended=%s repeat=%s wheel=%s race=%s cash=%s race_count=%d race_iters=%d race_step=%d race_completed=%s race_cash_delta=%d race_reward=%d race_bonus=%d" % [
 					str(talk_ok), str(step_rob_ok), str(rob_popup_ok), str(step_ret_ok), str(ret_talk), str(done_ok), str(flavor_ok),
-					str(ishaan_setup_ok), str(ishaan_done_ok), str(courier_ok), str(extended_ok), str(repeat_ok), str(wheel_ok), str(race_ok), str(cash_path_ok), race_count0, race_guard, mission.step, str(mission.completed_race), player.cash - cash_before_race, mission.race_reward_value()])
+					str(ishaan_setup_ok), str(ishaan_done_ok), str(courier_ok), str(extended_ok), str(repeat_ok), str(wheel_ok), str(race_ok), str(cash_path_ok), race_count0, race_guard, mission.step, str(mission.completed_race), player.cash - cash_before_race, mission.race_reward_value(), mission.race_bonus_value()])
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
 					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok and wheel_ok and race_ok
 				# Traffic must be out on the roads and driving.
