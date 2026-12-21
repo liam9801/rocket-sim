@@ -70,6 +70,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_holster()
 		"splash":
 			return _build_splash()
+		"whoosh":
+			return _build_whoosh()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -569,6 +571,21 @@ static func _build_holster() -> AudioStreamWAV:
 	_add_click(out, 0.16, 0.4, 1250.0, 0.009, rng)
 	return _finish(out, 0.5)
 
+
+## Air rushing past at speed: filtered noise swelling and falling.
+static func _build_whoosh() -> AudioStreamWAV:
+	var dur: float = 0.35
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 777
+	for i in range(out.size()):
+		var t: float = float(i) / float(maxi(out.size(), 1))
+		var env: float = sin(t * PI)
+		var cutoff: float = lerpf(0.06, 0.45, env)
+		lp += cutoff * (rng.randf_range(-1.0, 1.0) - lp)
+		out[i] = lp * env
+	return _finish(out, 0.5)
 
 static func _build_splash() -> AudioStreamWAV:
 	var out: PackedFloat32Array = _make_out(0.55)

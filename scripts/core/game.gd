@@ -61,6 +61,11 @@ var weather_effects: WeatherEffects
 var respray_pos: Vector3 = Vector3.ZERO
 var _respray_root: Node3D = null
 var _respray_hint_shown: bool = false
+## Near-miss style bonus: squeezing past moving traffic at speed pays
+## a small cash reward, GTA-style. Cooldown per traffic body.
+const NEAR_MISS_REWARD: int = 20
+const NEAR_MISS_MIN_SPEED_KMH: float = 48.0
+var _near_miss_cooldowns: Dictionary = {}
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -251,7 +256,7 @@ func _ready() -> void:
 		car.warmup_fx()
 	# Synthesise the common one-shot sounds now, at load, so the first
 	# crash / honk / door does not hitch while its WAV is built.
-	for kind: String in ["crash", "horn", "door", "thump", "cash", "punch"]:
+	for kind: String in ["crash", "horn", "door", "thump", "cash", "punch", "whoosh"]:
 		Sfx.stream(kind)
 	# Restore the autosave (cash/health/weapons/position/mission/time).
 	_load_game()
@@ -688,6 +693,7 @@ func _physics_process(_delta: float) -> void:
 		if not _paused and not _map_open and not _shop_open and not _dying_active:
 			player.drink_zombik()
 	_update_focus_state()
+	_update_near_miss()
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -1932,6 +1938,53 @@ func _in_respray_bay() -> bool:
 		return false
 	var cp: Vector3 = car.global_position
 	return Vector2(cp.x, cp.z).distance_to(Vector2(respray_pos.x, respray_pos.z)) < 3.4
+
+
+## True when `rel` (target minus car, XZ) is a close alongside pass:
+## alongside the car (not ahead/behind) within the squeeze band.
+func _near_miss_geometry(rel: Vector2, fwd: Vector2, right: Vector2) -> bool:
+	var along: float = rel.dot(fwd)
+	var lat: float = absf(rel.dot(right))
+	return absf(along) <= 2.2 and lat >= 1.9 and lat <= 2.9
+
+
+## Pay the near-miss bonus for one traffic body, respecting its cooldown.
+func _award_near_miss(key_id: int) -> bool:
+	var now: int = Time.get_ticks_msec()
+	if now < int(_near_miss_cooldowns.get(key_id, 0)):
+		return false
+	_near_miss_cooldowns[key_id] = now + 8000
+	if player != null:
+		player.change_cash(NEAR_MISS_REWARD, "Near miss")
+	if hud != null:
+		hud.show_toast("NEAR MISS · +$%d" % NEAR_MISS_REWARD, 1.6)
+	Sfx.play(self, "whoosh", -10.0, randf_range(0.95, 1.1))
+	return true
+
+
+func _update_near_miss() -> void:
+	if not in_vehicle or car == null or not is_instance_valid(car) or traffic == null or player == null:
+		return
+	if car.speed_kmh < NEAR_MISS_MIN_SPEED_KMH:
+		return
+	var car2: Vector2 = Vector2(car.global_position.x, car.global_position.z)
+	var fwd3: Vector3 = -car.global_transform.basis.z
+	var fwd2: Vector2 = Vector2(fwd3.x, fwd3.z).normalized()
+	if fwd2.length_squared() < 0.01:
+		return
+	var right2: Vector2 = Vector2(-fwd2.y, fwd2.x)
+	for entry_v: Variant in traffic._cars:
+		var entry: Dictionary = entry_v as Dictionary
+		if bool(entry.get("parked", false)) or bool(entry.get("wreck", false)):
+			continue
+		var body: RigidBody3D = entry.get("body", null) as RigidBody3D
+		if body == null or not is_instance_valid(body):
+			continue
+		var rel: Vector2 = Vector2(body.global_position.x, body.global_position.z) - car2
+		if rel.length() > 4.5:
+			continue
+		if _near_miss_geometry(rel, fwd2, right2):
+			_award_near_miss(body.get_instance_id())
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -3483,8 +3536,20 @@ func _selftest_tick(delta: float) -> void:
 						mod_ok = mod_ok and not bool(r7.get("ok", false)) and car.mod_grip == 1
 						car.set_mods(0, 0, 0)
 						player.change_cash(mod_cash0 - player.cash, "test")
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok
+				var near_ok: bool = false
+				var ng_fwd: Vector2 = Vector2(1.0, 0.0)
+				var ng_right: Vector2 = Vector2(0.0, 1.0)
+				near_ok = _near_miss_geometry(Vector2(0.0, 2.3), ng_fwd, ng_right) \
+					and not _near_miss_geometry(Vector2(0.0, 3.4), ng_fwd, ng_right) \
+					and not _near_miss_geometry(Vector2(3.0, 2.3), ng_fwd, ng_right) \
+					and not _near_miss_geometry(Vector2(0.0, 1.2), ng_fwd, ng_right)
+				if near_ok and player != null:
+					var near_cash0: int = player.cash
+					var near_first: bool = _award_near_miss(987654321)
+					var near_second: bool = _award_near_miss(987654321)
+					near_ok = near_first and not near_second and player.cash == near_cash0 + NEAR_MISS_REWARD
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
