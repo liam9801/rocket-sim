@@ -1,13 +1,19 @@
 class_name MissionManager
 extends Node3D
-## First story mission: "First Day".
+## Story missions.
+##
+## "First Day":
 ## 1. Meet Finn and Oscar outside Guzman y Gomez (GYG) on Bay Street.
 ## 2. Hold up (or shoot) a cashier at a robbery shop and take the register cash.
 ## 3. Lose the police and bring the cash back to Finn and Oscar at GYG.
+##
+## "Meet Ishaan" (starts as soon as First Day passes):
+## 4. Drive to Station Pier and talk to Ishaan.
+##
 ## The GYG restaurant is a custom shopfront at its real address, 49 Bay Street
-## (OSM node for Guzman y Gomez), and Finn and Oscar are named PedestrianManager
-## actors. GPS routing to the current objective is drawn by Minimap / MapScreen
-## through MapScreen.set_objective().
+## (OSM node for Guzman y Gomez). Finn, Oscar and Ishaan are named
+## PedestrianManager actors. GPS routing to the current objective is drawn by
+## Minimap / MapScreen through MapScreen.set_objective().
 
 signal objective_changed
 signal dialogue_requested(speaker: String, text: String)
@@ -19,10 +25,19 @@ const STEP_NONE: int = 0
 const STEP_MEET: int = 1
 const STEP_ROB: int = 2
 const STEP_RETURN: int = 3
-const STEP_DONE: int = 4
+const STEP_ISHAAN_MEET: int = 5
+const STEP_ISHAAN_DONE: int = 6
 
 const REWARD_CASH: int = 600
+const ISHAAN_REWARD: int = 350
 const INTERACT_RANGE: float = 3.6
+const ISHAAN_INTERACT_RANGE: float = 3.6
+const ISHAAN_NAME: String = "Ishaan"
+const ISHAAN_LABEL: String = "Ishaan · Station Pier"
+## Real position of the Station Pier gatehouse, metres (OSM point of interest).
+const STATION_PIER_GATE: Vector2 = Vector2(506.6, 125.6)
+## Furthest Ishaan may stand from the gatehouse (the pier approach road).
+const STATION_PIER_RANGE: float = 140.0
 const GYG_MEET_FORWARD: float = 0.35
 const GYG_MARKER_TEXT: String = "GYG · MEXICAN"
 const GYG_FASCIA: Color = Color(0.06, 0.06, 0.07)
@@ -38,8 +53,13 @@ const GYG_HEIGHT: float = 8.6
 const GYG_FALLBACK: Vector2 = Vector2(1163.3, 32.1)
 
 var step: int = STEP_NONE
+## True once "First Day" has been handed in.
 var completed: bool = false
+## True once "Meet Ishaan" has been completed.
+var completed_ishaan: bool = false
 var talking: bool = false
+## Where Ishaan stands near Station Pier (flat XZ).
+var ishaan_pos: Vector2 = Vector2.ZERO
 var player: Player
 var people: PedestrianManager
 var robberies: RobberyManager
@@ -50,6 +70,9 @@ var _gyg_out: Vector2 = Vector2(0.0, 1.0)
 var _gyg_root: Node3D
 var _gyg_site: Dictionary = {}
 var _actors_ok: bool = false
+var _ishaan_spot: Vector3 = Vector3.ZERO
+var _ishaan_yaw: float = 0.0
+var _ishaan_ok: bool = false
 
 var _rob_spot: int = -1
 var _rob_target: Vector2 = Vector2.ZERO
@@ -60,6 +83,7 @@ var _wanted: int = 0
 var _on_foot: bool = false
 
 var _dialogue_kind: String = ""
+var _talk_anchor: Vector3 = Vector3.ZERO
 var _lines: Array[Dictionary] = []
 var _line_index: int = 0
 
@@ -71,6 +95,7 @@ func setup(_used_points: Array[Vector2] = []) -> void:
 	# own fixed site at 49 Bay Street, clear of every shop and robbery.
 	_build_gyg(_gyg_site_bay_street())
 	_spawn_cast()
+	_place_ishaan()
 	step = STEP_MEET
 	objective_changed.emit()
 
@@ -256,6 +281,88 @@ func _spawn_cast() -> void:
 
 
 # ---------------------------------------------------------------------------
+# Ishaan at Station Pier (second mission: Meet Ishaan)
+# ---------------------------------------------------------------------------
+
+## Put Ishaan on the footpath at the Station Pier entrance, beside the street
+## that comes closest to the real Station Pier gatehouse. Real streets (class
+## 1-5) are tried nearest first; on each one the first footpath spot that is
+## dry, raised like a pavement and clear of every carriageway wins, so he never
+## stands in a lane or in the water. Class 6 and up are service roads, pier
+## deck lanes and laneways: the narrow pier lanes are skipped so traffic and
+## the GPS route reach him on a real street. When no spot passes he is not
+## spawned at all; the self-test's `ishaan_ready` check then fails loudly.
+func _place_ishaan() -> void:
+	var spot: Vector2 = STATION_PIER_GATE
+	var face_yaw: float = 0.0
+	var found: bool = false
+	for street: Dictionary in _nearest_streets(STATION_PIER_GATE, STATION_PIER_RANGE, 4):
+		if found:
+			break
+		var road: RoadData = street["road"] as RoadData
+		var off: float = float(street["offset"])
+		var half: float = road.width * 0.5
+		var walk: float = 2.4 if road.road_class >= 4 else 3.2
+		for along: float in [0.0, 4.0, -4.0, 8.0, -8.0, 12.0, -12.0, 16.0, -16.0]:
+			if found:
+				break
+			var o: float = clampf(off + along, 2.0, maxf(2.0, road.length - 2.0))
+			var base: Vector2 = road.point_at_offset(o)
+			var dir: Vector2 = road.direction_at_offset(o)
+			var right: Vector2 = Vector2(-dir.y, dir.x)
+			for side: float in [1.0, -1.0]:
+				var cand: Vector2 = base + right * side * (half + walk * 0.55 + 0.35)
+				if _ishaan_spot_ok(cand):
+					spot = cand
+					# Face the road so he watches traffic, then turns to Liam.
+					face_yaw = atan2(-right.x * side, -right.y * side)
+					found = true
+					break
+	if not found:
+		push_error("Ishaan: no dry footpath spot near Station Pier")
+	ishaan_pos = spot
+	_ishaan_spot = Vector3(spot.x, WorldData.driving_surface_height(spot), spot.y)
+	_ishaan_yaw = face_yaw
+	if people != null and found:
+		var look: Dictionary = {
+			"jacket": Color(0.17, 0.40, 0.32), "pants": Color(0.16, 0.15, 0.14),
+			"skin": Color(0.56, 0.38, 0.26), "hair": Color(0.03, 0.03, 0.03),
+			"style": 2, "look_seed": 4093,
+		}
+		_ishaan_ok = people.spawn_actor("ishaan", ISHAAN_NAME, _ishaan_spot, _ishaan_yaw, look)
+
+
+## Real streets (class 1-5, drivable, not a bridge) within `radius` metres of
+## `hint`, nearest first, at most `limit` of them.
+func _nearest_streets(hint: Vector2, radius: float, limit: int) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for road_index: int in WorldData.roads_in_radius(hint, radius, 240):
+		var road: RoadData = WorldData.roads[road_index]
+		if road.road_class > 5 or road.is_bridge or not road.is_drivable():
+			continue
+		var hit: Dictionary = road.closest_point(hint)
+		var dist: float = float(hit["distance"])
+		if dist <= radius:
+			found.append({"road": road, "offset": float(hit["offset"]), "distance": dist})
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["distance"]) < float(b["distance"])
+	)
+	if found.size() > limit:
+		found.resize(limit)
+	return found
+
+
+## A footpath spot for Ishaan: on the pavement, off every carriageway, dry
+## and away from bridges.
+func _ishaan_spot_ok(p: Vector2) -> bool:
+	if WorldData.is_water(p) or WorldData.ground_height(p) > 0.01:
+		return false
+	if not ShopSite.clear_of_road(p, 0.45):
+		return false
+	return absf(WorldData.driving_surface_height(p) - WorldData.SIDEWALK_Y) < 0.03
+
+
+# ---------------------------------------------------------------------------
 # Per-frame state (called from game.gd)
 # ---------------------------------------------------------------------------
 
@@ -281,8 +388,11 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				if _wanted > 0:
 					return "Y  Talk to Finn & Oscar  (lose the cops first)"
 				return "Y  Talk to Finn & Oscar  ·  hand over the cash"
-			STEP_DONE:
+			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE:
 				return "Y  Talk to Finn & Oscar"
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE:
+		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
+			return "Y  Talk to Ishaan"
 	return ""
 
 
@@ -293,8 +403,9 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 	if people == null or player == null:
 		return false
 	var flat: Vector2 = Vector2(pos.x, pos.z)
+	# Finn & Oscar at GYG and Ishaan at Station Pier are separate meeting spots.
 	if flat.distance_to(Vector2(_gyg_meet.x, _gyg_meet.z)) > INTERACT_RANGE:
-		return false
+		return _try_ishaan_interact(flat)
 	match step:
 		STEP_MEET:
 			_start_dialogue("meet", [
@@ -325,13 +436,43 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 					{"s": "Finn", "t": "Keep the phone handy. We will call you for the next job."},
 				])
 			return true
-		STEP_DONE:
+		STEP_ISHAAN_MEET:
 			_start_dialogue("flavor", [
-				{"s": "Finn", "t": "There is our money maker. You need something, you call us."},
-				{"s": "Oscar", "t": "Stay out of trouble. Or do not. Just do not get caught."},
+				{"s": "Finn", "t": "Ishaan is down at Station Pier. Go say hello."},
+				{"s": "Oscar", "t": "And do not keep him waiting. The man does not like waiting."},
 			])
 			return true
-	return false
+		STEP_ISHAAN_DONE:
+			_start_dialogue("flavor_done", [
+				{"s": "Finn", "t": "Ishaan called. He says you kept a cool head."},
+				{"s": "Oscar", "t": "More work is coming. Keep that phone close."},
+			])
+			return true
+	return _try_ishaan_interact(flat)
+
+
+## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
+func _try_ishaan_interact(flat: Vector2) -> bool:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE:
+		return false
+	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
+		return false
+	if step == STEP_ISHAAN_MEET:
+		_start_dialogue("ishaan_meet", [
+			{"s": "Ishaan", "t": "Liam, right? Finn said you would be the one in the red car."},
+			{"s": "Liam", "t": "That is me. You must be Ishaan."},
+			{"s": "Ishaan", "t": "Guilty. I find the jobs around here, and I have been watching this pier all morning."},
+			{"s": "Ishaan", "t": "Cars come and go through these streets that nobody reports missing. I need a driver who keeps a cool head."},
+			{"s": "Liam", "t": "So what is the job?"},
+			{"s": "Ishaan", "t": "Not today. Learn the streets and keep your phone close. I will call you."},
+			{"s": "Ishaan", "t": "Take this for your time. We will talk again soon."},
+		])
+	else:
+		_start_dialogue("ishaan_flavor", [
+			{"s": "Ishaan", "t": "The pier is quiet today. Enjoy it while it lasts."},
+			{"s": "Ishaan", "t": "Stay ready, Liam. I will call."},
+		])
+	return true
 
 
 # ---------------------------------------------------------------------------
@@ -340,20 +481,41 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 func _start_dialogue(kind: String, lines: Array) -> void:
 	_dialogue_kind = kind
+	# Stay close to the person Liam started this chat with, whatever the step
+	# changes to while the lines play.
+	_talk_anchor = _ishaan_spot if ishaan_kind(kind) else _gyg_meet
 	_lines.clear()
 	for entry_v: Variant in lines:
 		var entry: Dictionary = entry_v as Dictionary
 		_lines.append({"s": String(entry["s"]), "t": String(entry["t"])})
 	_line_index = 0
 	talking = true
-	if _dialogue_kind == "meet":
-		people.actor_set_hands_up("finn", false)
-	if _actors_ok:
-		people.actor_set_talking("finn", true)
-		people.actor_set_talking("oscar", false)
-		people.actor_face("finn", player.global_position)
-		people.actor_face("oscar", player.global_position)
+	if ishaan_kind(kind):
+		if _ishaan_ok and people != null and player != null:
+			people.actor_face("ishaan", player.global_position)
+	else:
+		if kind == "meet" and _actors_ok:
+			people.actor_set_hands_up("finn", false)
+		if _actors_ok and people != null and player != null:
+			people.actor_face("finn", player.global_position)
+			people.actor_face("oscar", player.global_position)
 	_emit_line()
+
+
+static func ishaan_kind(kind: String) -> bool:
+	return kind == "ishaan_meet" or kind == "ishaan_flavor"
+
+
+## Animate the actor whose line is showing, or every actor to idle when
+## `speaker` is empty.
+func _set_speaker_anim(speaker: String) -> void:
+	if people == null:
+		return
+	if _actors_ok:
+		people.actor_set_talking("finn", speaker == "Finn")
+		people.actor_set_talking("oscar", speaker == "Oscar")
+	if _ishaan_ok:
+		people.actor_set_talking("ishaan", speaker == ISHAAN_NAME)
 
 
 func _emit_line() -> void:
@@ -361,9 +523,7 @@ func _emit_line() -> void:
 		return
 	var line: Dictionary = _lines[_line_index]
 	var speaker: String = String(line["s"])
-	if _actors_ok:
-		people.actor_set_talking("finn", speaker == "Finn")
-		people.actor_set_talking("oscar", speaker == "Oscar")
+	_set_speaker_anim(speaker)
 	dialogue_requested.emit(speaker, String(line["t"]))
 
 
@@ -404,9 +564,7 @@ func end_talk() -> void:
 	_lines.clear()
 	_line_index = 0
 	_dialogue_kind = ""
-	if _actors_ok and people != null:
-		people.actor_set_talking("finn", false)
-		people.actor_set_talking("oscar", false)
+	_set_speaker_anim("")
 	dialogue_ended.emit()
 
 
@@ -416,9 +574,7 @@ func _finish_dialogue() -> void:
 	_lines.clear()
 	_line_index = 0
 	_dialogue_kind = ""
-	if _actors_ok and people != null:
-		people.actor_set_talking("finn", false)
-		people.actor_set_talking("oscar", false)
+	_set_speaker_anim("")
 	dialogue_ended.emit()
 	match kind:
 		"meet":
@@ -427,11 +583,19 @@ func _finish_dialogue() -> void:
 			objective_changed.emit()
 			notice.emit("FIRST DAY  ·  Rob a store, then bring the cash back to GYG")
 		"return":
-			step = STEP_DONE
+			# First Day is done. Ishaan is already waiting at Station Pier, so
+			# the next job starts at once.
 			completed = true
+			step = STEP_ISHAAN_MEET
 			reward.emit(REWARD_CASH)
 			objective_changed.emit()
-			notice.emit("MISSION PASSED  ·  FIRST DAY  ·  +$%d" % REWARD_CASH)
+			notice.emit("MISSION PASSED  ·  FIRST DAY  ·  +$%d  ·  NEW JOB: meet Ishaan at Station Pier" % REWARD_CASH)
+		"ishaan_meet":
+			completed_ishaan = true
+			step = STEP_ISHAAN_DONE
+			reward.emit(ISHAAN_REWARD)
+			objective_changed.emit()
+			notice.emit("MISSION PASSED  ·  MEET ISHAAN  ·  +$%d" % ISHAAN_REWARD)
 
 
 # ---------------------------------------------------------------------------
@@ -484,7 +648,7 @@ func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func has_objective() -> bool:
-	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET
 
 
 func objective_pos() -> Vector2:
@@ -495,6 +659,8 @@ func objective_pos() -> Vector2:
 			return _rob_target
 		STEP_RETURN:
 			return _gyg_pos
+		STEP_ISHAAN_MEET:
+			return ishaan_pos
 	return _gyg_pos
 
 
@@ -506,10 +672,14 @@ func objective_label() -> String:
 			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
 		STEP_RETURN:
 			return "Guzman y Gomez (GYG)"
+		STEP_ISHAAN_MEET:
+			return ISHAAN_LABEL
 	return ""
 
 
 func mission_title() -> String:
+	if step >= STEP_ISHAAN_MEET:
+		return "MEET ISHAAN"
 	return "FIRST DAY"
 
 
@@ -523,8 +693,10 @@ func mission_text() -> String:
 			if _wanted > 0:
 				return "Lose the police, then bring the $%d back to Finn & Oscar at GYG" % _haul
 			return "Bring the $%d back to Finn & Oscar at GYG" % _haul
-		STEP_DONE:
-			return "Mission passed. Free roam, or talk to Finn & Oscar at GYG"
+		STEP_ISHAAN_MEET:
+			return "Drive to Station Pier and talk to Ishaan"
+		STEP_ISHAAN_DONE:
+			return "Mission passed. Free roam, or talk to Ishaan at Station Pier"
 	return ""
 
 
@@ -536,8 +708,10 @@ func mission_state() -> String:
 			return "rob"
 		STEP_RETURN:
 			return "return"
-		STEP_DONE:
-			return "done"
+		STEP_ISHAAN_MEET:
+			return "ishaan_meet"
+		STEP_ISHAAN_DONE:
+			return "ishaan_done"
 	return "none"
 
 
@@ -584,3 +758,35 @@ func actors_ready() -> bool:
 
 func reward_amount() -> int:
 	return REWARD_CASH
+
+
+## Point where the current mission conversation is happening: walking far
+## away from it ends the chat by itself. It is fixed when the chat starts, so
+## a talk with Finn & Oscar does not end early after First Day is passed.
+func talk_anchor_pos() -> Vector3:
+	if talking:
+		return _talk_anchor
+	return _ishaan_spot if step >= STEP_ISHAAN_MEET else _gyg_meet
+
+
+## Distance from Ishaan to the real Station Pier gatehouse, metres.
+func ishaan_pier_distance() -> float:
+	return ishaan_pos.distance_to(STATION_PIER_GATE)
+
+
+func ishaan_meet_pos() -> Vector3:
+	return _ishaan_spot
+
+
+func ishaan_ready() -> bool:
+	return _ishaan_ok and people != null and people.actor_exists("ishaan")
+
+
+## True when Ishaan stands on a walkable footpath, off the road and dry.
+## Uses the same rule as placement, so the two can never drift apart.
+func ishaan_spot_clear() -> bool:
+	return _ishaan_spot_ok(ishaan_pos)
+
+
+func ishaan_reward_amount() -> int:
+	return ISHAAN_REWARD

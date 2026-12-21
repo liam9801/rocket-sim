@@ -87,6 +87,19 @@ const CREEP_TORQUE: float = 42.0
 const CONVERTER_STALL: float = 1500.0
 const SHIFT_UP_TIME: float = 0.14
 const SHIFT_DOWN_TIME: float = 0.12
+const KICKDOWN_TIME: float = 0.10
+## Kickdown: the pedal pressed past KICKDOWN_PEDAL while the engine sits low in
+## its power band picks the lowest gear whose rpm stays under
+## KICKDOWN_CEILING_RPM, so the box drops straight to one gear instead of
+## stepping down one gear at a time. A kickdown never picks a gear its own
+## pedal would upshift from soon (KICKDOWN_MARGIN_RPM below the upshift rpm),
+## so the box cannot upshift and kick straight back down at part throttle.
+const KICKDOWN_PEDAL: float = 0.85
+const KICKDOWN_CEILING_RPM: float = 4700.0
+const KICKDOWN_MARGIN_RPM: float = 600.0
+## Automatic upshift rpm at no pedal and at full pedal.
+const UPSHIFT_LOW_RPM: float = 2700.0
+const UPSHIFT_HIGH_RPM: float = 6750.0
 
 # ---- brakes and steering ----
 const MAX_STEER: float = 0.55
@@ -167,6 +180,11 @@ var _prev_velocity: Vector3 = Vector3.ZERO
 var _move_velocity: Vector3 = Vector3.ZERO
 var _frozen_shove_speed: float = 0.0
 var _frozen_shove_dir: Vector3 = Vector3.ZERO
+## Chassis-to-road contact seen by the contact callback this step.
+var _floor_scrape_speed: float = 0.0
+var _floor_scrape_point: Vector3 = Vector3.ZERO
+var _floor_scrape_normal: Vector3 = Vector3.UP
+var _floor_scrape_timer: float = 0.0
 var _floor_body: StaticBody3D = null
 var _crash_cd: float = 0.0
 var _crash_player: AudioStreamPlayer = null
@@ -207,6 +225,10 @@ var _contact_impact: float = 0.0
 var _contact_point: Vector3 = Vector3.ZERO
 var _contact_normal: Vector3 = Vector3.UP
 var _fx: Array[Dictionary] = []
+## Sparks thrown so far. The self-test reads it to check floor scrapes.
+var fx_sparks_spawned: int = 0
+## Torque-cut time chosen by the last `auto_shift()` call, seconds.
+var _auto_shift_time: float = 0.0
 var _fx_spark_mat: StandardMaterial3D = null
 var _fx_smoke_mat: StandardMaterial3D = null
 var _fx_dust_mat: StandardMaterial3D = null
@@ -362,6 +384,10 @@ func respawn() -> void:
 	_move_velocity = Vector3.ZERO
 	_frozen_shove_speed = 0.0
 	_frozen_shove_dir = Vector3.ZERO
+	_floor_scrape_speed = 0.0
+	_floor_scrape_point = Vector3.ZERO
+	_floor_scrape_normal = Vector3.UP
+	_floor_scrape_timer = 0.0
 	_ground_ready = false
 	_crash_cd = 0.0
 	_contact_impact = 0.0
@@ -431,6 +457,7 @@ func _physics_process(delta: float) -> void:
 	_update_wheel_visuals()
 	_update_crash(delta)
 	_apply_traffic_shove()
+	_update_floor_scrape(delta)
 	_update_fx(delta)
 	_update_tyre_fx(delta)
 	_update_damage_fx(delta)
@@ -478,6 +505,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			tell_other = other
 			tell_rel = report_rel
 			tell_point = state.transform * state.get_contact_local_position(i)
+		# Chassis corner or side touching the road floor: remember the slide
+		# speed so `_update_floor_scrape` can throw sparks along the road.
+		if _floor_body != null and other == _floor_body:
+			var slide_speed: float = Vector2(_move_velocity.x, _move_velocity.z).length()
+			if slide_speed > _floor_scrape_speed:
+				_floor_scrape_speed = slide_speed
+				_floor_scrape_point = state.transform * state.get_contact_local_position(i)
+				_floor_scrape_normal = normal
 		# A frozen traffic car is about to be set free by the traffic manager:
 		# remember the speed Liam had before this wall-like first contact.
 		if other is RigidBody3D and (other as RigidBody3D).freeze and closing > TRAFFIC_SHOVE_MIN_CLOSING:
@@ -554,6 +589,26 @@ func chassis_clearance() -> float:
 		var w: Vector3 = xf * c
 		lo = minf(lo, w.y - WorldData.driving_surface_height(Vector2(w.x, w.z)))
 	return lo
+
+
+## Sparks and dust where the chassis scrapes along the road after a hard
+## crash, so a body slide reads as metal on asphalt rather than a silent glide.
+func _update_floor_scrape(delta: float) -> void:
+	_floor_scrape_timer = maxf(0.0, _floor_scrape_timer - delta)
+	var speed: float = _floor_scrape_speed
+	_floor_scrape_speed = 0.0
+	if speed < 4.0 or not driver_inside or _floor_scrape_timer > 0.0:
+		return
+	_floor_scrape_timer = 0.05
+	var v: Vector3 = linear_velocity
+	var along: Vector3 = Vector3(v.x, 0.0, v.z)
+	var back: Vector3 = -along.normalized() if along.length_squared() > 0.01 else Vector3.ZERO
+	var origin: Vector3 = _floor_scrape_point + _floor_scrape_normal * 0.05
+	var count: int = clampi(int(round(1.0 + speed * 0.16)), 1, 5)
+	for i in range(count):
+		var dir: Vector3 = (_floor_scrape_normal * randf_range(0.5, 1.1) + back * randf_range(0.4, 1.0) \
+			+ Vector3(randf_range(-0.5, 0.5), 0.0, randf_range(-0.5, 0.5))).normalized()
+		_spawn_spark(origin, dir * randf_range(2.0, 3.5 + speed * 0.14), randf_range(0.5, 1.0), randf_range(0.16, 0.32))
 
 
 ## Give back the momentum lost in the first solver step against a frozen
@@ -801,21 +856,10 @@ func _update_drivetrain(delta: float) -> void:
 
 	# Automatic shift schedule from road speed and pedal position.
 	if gear >= 1 and _manual_timer <= 0.0 and _shift_timer <= 0.0:
-		var pedal_t: float = clampf(throttle, 0.0, 1.0)
-		var up_rpm: float = lerpf(2700.0, 6750.0, pedal_t)
-		var down_rpm: float = lerpf(1400.0, 3000.0, pedal_t)
-		var next_road_rpm: float = 0.0
-		if gear < GEAR_RATIOS.size():
-			next_road_rpm = road_wheel_rpm * GEAR_RATIOS[gear] * FINAL_DRIVE
-		var want_up: bool = road_rpm > up_rpm or (rpm > REDLINE_RPM - 100.0 and road_rpm > up_rpm * 0.85)
-		if want_up and gear < GEAR_RATIOS.size() and next_road_rpm > 1500.0:
-			gear += 1
-			_shift_timer = SHIFT_UP_TIME
-		elif gear > 1 and road_rpm < down_rpm:
-			var lower_ratio: float = GEAR_RATIOS[gear - 2]
-			if road_wheel_rpm * lower_ratio * FINAL_DRIVE < REDLINE_RPM - 400.0:
-				gear -= 1
-				_shift_timer = SHIFT_DOWN_TIME
+		var chosen: int = auto_shift(gear, clampf(throttle, 0.0, 1.0), road_wheel_rpm, rpm)
+		if chosen != gear:
+			gear = chosen
+			_shift_timer = _auto_shift_time
 
 	var limiter: float = clampf((REDLINE_RPM + 40.0 - rpm) / 160.0, 0.0, 1.0)
 	_axle_torque = 0.0
@@ -847,6 +891,62 @@ func _update_drivetrain(delta: float) -> void:
 		_brake_material.emission_energy_multiplier = brake_light
 	if _reverse_material != null:
 		_reverse_material.emission_energy_multiplier = 2.6 if gear == -1 else 0.0
+
+
+## Next gear for the automatic from the pedal, road speed and engine rpm, or
+## the gear it is in when no shift is wanted. `_auto_shift_time` is set to the
+## torque-cut time of the shift. Pure, so the self-test can check the shift
+## points without driving.
+func auto_shift(gear_in: int, pedal: float, road_wheel_rpm: float, engine_rpm: float) -> int:
+	_auto_shift_time = 0.0
+	if gear_in < 1:
+		return gear_in
+	var ratio: float = GEAR_RATIOS[clampi(gear_in - 1, 0, GEAR_RATIOS.size() - 1)]
+	var road_rpm: float = road_wheel_rpm * ratio * FINAL_DRIVE
+	var up_rpm: float = lerpf(UPSHIFT_LOW_RPM, UPSHIFT_HIGH_RPM, pedal)
+	var down_rpm: float = lerpf(1400.0, 3000.0, pedal)
+	var next_road_rpm: float = 0.0
+	if gear_in < GEAR_RATIOS.size():
+		next_road_rpm = road_wheel_rpm * GEAR_RATIOS[gear_in] * FINAL_DRIVE
+	var want_up: bool = road_rpm > up_rpm or (engine_rpm > REDLINE_RPM - 100.0 and road_rpm > up_rpm * 0.85)
+	if want_up and gear_in < GEAR_RATIOS.size() and next_road_rpm > 1500.0:
+		_auto_shift_time = SHIFT_UP_TIME
+		return gear_in + 1
+	var kick_gear: int = kickdown_target_gear(gear_in, pedal, road_wheel_rpm)
+	if kick_gear < gear_in:
+		# One torque cut covers the whole jump, a little longer for each
+		# extra gear dropped.
+		_auto_shift_time = KICKDOWN_TIME + 0.05 * float(gear_in - kick_gear - 1)
+		return kick_gear
+	if gear_in > 1 and road_rpm < down_rpm:
+		var lower_ratio: float = GEAR_RATIOS[gear_in - 2]
+		if road_wheel_rpm * lower_ratio * FINAL_DRIVE < REDLINE_RPM - 400.0:
+			_auto_shift_time = SHIFT_DOWN_TIME
+			return gear_in - 1
+	return gear_in
+
+
+## Gear the automatic should kick down to for this pedal and road speed, or
+## `current_gear` when no downshift is wanted. The pedal must be pressed past
+## KICKDOWN_PEDAL while the engine sits below its power band. The answer is the
+## lowest gear whose rpm stays under KICKDOWN_CEILING_RPM, well below the
+## redline and at least KICKDOWN_MARGIN_RPM under the upshift rpm for this
+## pedal, so a kickdown never fights a fresh upshift.
+func kickdown_target_gear(current_gear: int, pedal: float, road_wheel_rpm: float) -> int:
+	if pedal < KICKDOWN_PEDAL or current_gear <= 1:
+		return current_gear
+	var gear_rpm: float = road_wheel_rpm * GEAR_RATIOS[current_gear - 1] * FINAL_DRIVE
+	if gear_rpm >= 4400.0:
+		return current_gear
+	var up_rpm: float = lerpf(UPSHIFT_LOW_RPM, UPSHIFT_HIGH_RPM, clampf(pedal, 0.0, 1.0))
+	var limit: float = minf(KICKDOWN_CEILING_RPM, up_rpm - KICKDOWN_MARGIN_RPM)
+	var target: int = current_gear
+	while target > 1:
+		var lower_rpm: float = road_wheel_rpm * GEAR_RATIOS[target - 2] * FINAL_DRIVE
+		if lower_rpm > limit or lower_rpm > REDLINE_RPM - 700.0:
+			break
+		target -= 1
+	return target
 
 
 func _current_ratio() -> float:
@@ -1247,6 +1347,7 @@ func _spawn_smoke_puff(pos: Vector3, velocity: Vector3, scale: float, material: 
 func _spawn_spark(pos: Vector3, velocity: Vector3, scale: float, ttl: float) -> void:
 	if _fx_spark_mesh == null:
 		return
+	fx_sparks_spawned += 1
 	var spark: MeshInstance3D = MeshInstance3D.new()
 	spark.mesh = _fx_spark_mesh
 	spark.material_override = _fx_spark_mat
@@ -1346,6 +1447,16 @@ func _update_damage_fx(delta: float) -> void:
 
 func _exit_tree() -> void:
 	_clear_fx()
+
+
+## Forward heading in radians around +Y, taken from the direction the nose
+## points on the road plane. Unlike rotation.y it stays steady while the body
+## pitches or rolls in a crash, so the minimap never twists with the suspension.
+func heading_yaw() -> float:
+	var f: Vector3 = -global_transform.basis.z
+	if f.x * f.x + f.z * f.z < 0.0001:
+		return global_rotation.y
+	return atan2(-f.x, -f.z)
 
 
 func gear_label() -> String:

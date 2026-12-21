@@ -1018,7 +1018,9 @@ func _draw() -> void:
 		draw_circle(pscreen, 30.0, Color(0.26, 0.52, 0.95, 0.14))
 		draw_circle(pscreen, 21.0, Color(0.03, 0.05, 0.09, 0.86))
 		draw_arc(pscreen, 21.0, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.92), 2.4, true)
-		var rot_y: float = -player.look_yaw if player.active_on_foot else car.global_rotation.y
+		# Liam's look yaw and the car's forward yaw share one convention: the
+		# forward direction on the map plane is (-sin yaw, -cos yaw).
+		var rot_y: float = player.look_yaw if player.active_on_foot else car.heading_yaw()
 		var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
 		var tip: Vector2 = pscreen + fwd * 17.0
 		var left_v: Vector2 = pscreen + fwd.rotated(-2.55) * 12.0

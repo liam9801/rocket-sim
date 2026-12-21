@@ -150,7 +150,7 @@ func _entry_pos(entry: Dictionary) -> Vector2:
 
 ## Contact reported by Liam's car. Remember the hit; it is applied at the start
 ## of the next physics step, outside the solver callback.
-func _on_player_contact(other: Object, closing: float, rel_velocity: Vector3, _point: Vector3) -> void:
+func _on_player_contact(other: Object, closing: float, rel_velocity: Vector3, point: Vector3) -> void:
 	if other == null or closing < 0.8:
 		return
 	var index: int = _entry_index_for_body(other)
@@ -173,7 +173,7 @@ func _on_player_contact(other: Object, closing: float, rel_velocity: Vector3, _p
 	var old: Dictionary = entry.get("pending", {}) as Dictionary
 	if not old.is_empty() and float(old.get("closing", 0.0)) >= closing:
 		return
-	entry["pending"] = {"closing": closing, "rel": rel_velocity, "away": away}
+	entry["pending"] = {"closing": closing, "rel": rel_velocity, "away": away, "point": point}
 
 
 func _entry_index_for_body(other: Object) -> int:
@@ -181,6 +181,26 @@ func _entry_index_for_body(other: Object) -> int:
 		if _cars[i].get("body") == other:
 			return i
 	return -1
+
+
+## Yaw rate (rad/s, signed) for a freed traffic car hit at `hit_point` with
+## Liam's relative velocity `rel` at `closing` m/s. The torque comes from where
+## the contact was, so a corner clip turns the car and a square rear-end shunts
+## it mostly straight ahead. The fallback sign uses the push direction when the
+## contact point is not known. Pure, so the self-test can check both cases.
+static func hit_spin_rate(body_xf: Transform3D, hit_point: Vector3, rel: Vector3, away: Vector2, closing: float) -> float:
+	var rel2: Vector2 = Vector2(rel.x, rel.z)
+	var spin_sign: float = 1.0 if rel2.cross(away) > 0.0 else -1.0
+	var spin_mag: float = clampf(0.30 + closing * 0.09, 0.3, 2.2)
+	if hit_point != Vector3.ZERO:
+		var inv: Transform3D = body_xf.affine_inverse()
+		var local_hit: Vector3 = inv * hit_point
+		var local_rel: Vector3 = inv.basis * rel
+		var torque: float = local_hit.z * local_rel.x - local_hit.x * local_rel.z
+		if absf(torque) > 0.05:
+			spin_sign = 1.0 if torque > 0.0 else -1.0
+		spin_mag = clampf(spin_mag + absf(local_hit.x) * closing * 0.05, 0.3, 2.8)
+	return spin_sign * spin_mag
 
 
 ## Set the hit car free: it becomes a dynamic rigid body with the shove from
@@ -205,10 +225,10 @@ func _release_hit(entry: Dictionary) -> void:
 	var push: Vector2 = rel2 * 0.50 + away * closing * 0.35 + cruise * 0.4
 	if push.length() > 24.0:
 		push = push.normalized() * 24.0
-	var spin_sign: float = 1.0 if rel2.cross(away) > 0.0 else -1.0
+	var spin: float = hit_spin_rate(body.global_transform, pend.get("point", Vector3.ZERO) as Vector3, rel, away, closing)
 	body.freeze = false
 	body.linear_velocity = Vector3(push.x, 0.0, push.y)
-	body.angular_velocity = Vector3(0.0, spin_sign * clampf(0.30 + closing * 0.09, 0.3, 2.2), 0.0)
+	body.angular_velocity = Vector3(0.0, spin, 0.0)
 	entry["free"] = true
 	entry["free_time"] = 0.0
 	entry["settle_time"] = 0.0

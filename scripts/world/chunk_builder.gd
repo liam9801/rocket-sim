@@ -162,7 +162,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_grass_tufts = 0
 	_shrubs = 0
 	for idx: Variant in data["roads"] as Array:
-		_build_road(_world.roads[int(idx)] as RoadData, padded, rect)
+		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
 	for idx: Variant in data["green"] as Array:
 		var entry: Dictionary = (_world.green[int(idx)] as Dictionary)
 		var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
@@ -193,11 +193,15 @@ func build_chunk(key: Vector2i) -> Dictionary:
 # Roads
 # ---------------------------------------------------------------------------
 
-func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
+func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int = 0) -> void:
 	var pieces: Array = _clip_polyline(road.points, road.heights, rect)
 	if pieces.is_empty():
 		return
 	var half: float = road.width * 0.5
+	# Each carriageway sits a few millimetres above or below its neighbours
+	# (main roads on top, then by index), so roads that cross at a junction
+	# never z-fight. Driving heights come from WorldData, not from this lift.
+	var lift: float = ROAD_Y + _road_lift(road, road_index)
 	var surface_color: Color = Color(
 		float(road.road_class) / 8.0,
 		float(road.surface) / 2.0,
@@ -210,7 +214,8 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 		var ys: PackedFloat32Array = p["ys"] as PackedFloat32Array
 		if pts.size() < 2:
 			continue
-		_ribbon(road_st, pts, ys, -half, half, ROAD_Y, surface_color)
+		_ribbon(road_st, pts, ys, -half, half, lift, surface_color)
+		_build_junction_paint(road, pts, half, lift)
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
@@ -233,6 +238,163 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 				_wall(flat_st, rp, ry, -half, ROAD_Y, WALK_Y, kerb_color, true)
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
+
+
+## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
+## for more important roads and spread over 16 steps by road index, so two roads
+## that cross at a junction almost never share a height. Driving heights come
+## from WorldData, not from this lift.
+func _road_lift(road: RoadData, road_index: int) -> float:
+	var class_part: float = clampf(6.0 - float(road.road_class), 0.0, 4.0) * 0.002
+	return class_part + float((road_index * 7 + 3) % 16) * 0.0004
+
+
+## Zebra crossing and stop line on the approach to a junction for local
+## streets (class 3-5). They are flat, pale vertex-coloured quads just above
+## the carriageway, merged into the same flat surface as the footpaths, so
+## they add no draw calls and no materials. Main roads keep their lane lines
+## only; bridges and dead ends get nothing.
+func _build_junction_paint(road: RoadData, pts: PackedVector2Array, half: float, lift: float) -> void:
+	if road.road_class < 3 or road.road_class > 5 or road.is_bridge or not road.is_drivable():
+		return
+	if road.width < 4.6 or road.width > 15.0 or road.length < 16.0:
+		return
+	for at_start: bool in [true, false]:
+		var end_pt: Vector2 = pts[0] if at_start else pts[pts.size() - 1]
+		var road_end: Vector2 = road.points[0] if at_start else road.points[road.points.size() - 1]
+		if end_pt.distance_squared_to(road_end) > 0.01:
+			continue
+		if not _junction_end(road, at_start):
+			continue
+		# The piece must run far enough into the chunk for the paint to fit.
+		var piece_len: float = 0.0
+		for i in range(pts.size() - 1):
+			piece_len += pts[i].distance_to(pts[i + 1])
+		if piece_len < 24.0:
+			continue
+		# Walk in from the road end and remember the farthest point still on
+		# another carriageway: that is the edge of the junction mouth. The
+		# mouth is not always square to the road (a street can join at an
+		# angle or clip the side of a wide crossing), so take the last hit
+		# rather than the first clear sample.
+		var mouth: float = -1.0
+		var d: float = 0.5
+		while d <= 16.0:
+			var step_pt: Array = _inward_point(pts, at_start, d)
+			var q: Vector2 = step_pt[0] as Vector2
+			if (step_pt[1] as Vector2) == Vector2.ZERO:
+				break
+			if _world.on_other_road(q, road, 0.25):
+				mouth = d
+			d += 0.5
+		if mouth < 0.0:
+			continue
+		# Paint window: zebra (2.6 m), a 0.35 m gap and the 0.4 m stop line.
+		var window_len: float = 3.35
+		var z0: float = mouth + 0.6
+		var limit: float = minf(16.0, piece_len - 1.0)
+		# Slide the paint further in until no part of it touches another
+		# carriageway: a side street joining at an angle can cover one half
+		# of the road while the centre line stays clear.
+		while z0 + window_len <= limit and not _paint_window_clear(road, pts, at_start, z0, z0 + window_len):
+			z0 += 0.5
+		if z0 + window_len > limit:
+			continue
+		var z1: float = z0 + 2.6
+		var paint: Color = Color(0.88, 0.88, 0.84)
+		var y: float = lift + 0.012
+		# Zebra stripes run along the road and repeat across its width.
+		var stripe_w: float = 0.46
+		var gap_w: float = 0.46
+		var usable: float = road.width - 0.8
+		var stripes: int = int(floor((usable + gap_w) / (stripe_w + gap_w)))
+		if stripes >= 2:
+			var span: float = float(stripes) * stripe_w + float(stripes - 1) * gap_w
+			var lat: float = -span * 0.5 + stripe_w * 0.5
+			for s in range(stripes):
+				_paint_bar(pts, at_start, z0, z1, lat, stripe_w, y, paint)
+				lat += stripe_w + gap_w
+		# Stop line across the left half of the approach (left-hand traffic).
+		var stop_lat: float = (half - 0.45 + 0.55) * 0.5
+		var stop_w: float = maxf(1.0, half - 0.45 - 0.55)
+		_paint_bar(pts, at_start, z1 + 0.35, z1 + 0.75, stop_lat, stop_w, y, paint)
+
+
+## True when the whole paint window [d0, d1] across the road width lies clear
+## of every other carriageway. The sample grid is finer than the paint and
+## asks for a 0.55 m gap instead of the 0.25 m a bar needs, so a curved road
+## chord or a crossing street's corner cannot slip between samples.
+func _paint_window_clear(road: RoadData, pts: PackedVector2Array, at_start: bool, d0: float, d1: float) -> bool:
+	var half: float = road.width * 0.5 - 0.2
+	var lat: float = -half
+	while lat <= half + 0.001:
+		for d: float in [d0, (d0 + d1) * 0.5, d1]:
+			var p: Vector3 = _paint_point(pts, at_start, d, lat)
+			if _world.on_other_road(Vector2(p.x, p.z), road, 0.55):
+				return false
+		lat += 0.6
+	return true
+
+
+## True when this end of the road meets other streets: the OSM road graph
+## links three or more drivable ways at that node, or the end touches another
+## drivable street. Side streets often end on a node in the middle of a longer
+## way (the way is not split there), so the graph has only two links at that
+## point even though the streets really meet.
+func _junction_end(road: RoadData, at_start: bool) -> bool:
+	var key: Vector2i = road.node_start if at_start else road.node_end
+	var links: Array = _world.road_links.get(key, []) as Array
+	if links.size() >= 3:
+		return true
+	var end_pt: Vector2 = road.points[0] if at_start else road.points[road.points.size() - 1]
+	return _world.on_other_road(end_pt, road, 0.8)
+
+
+## Point and direction `dist` metres along the polyline from one end, heading
+## into the road. Returns [point, dir]; dir is zero when the piece is shorter.
+func _inward_point(pts: PackedVector2Array, at_start: bool, dist: float) -> Array:
+	var n: int = pts.size()
+	var left: float = dist
+	var i: int = 0 if at_start else n - 2
+	while i >= 0 and i < n - 1:
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var seg: float = a.distance_to(b)
+		var from_pt: Vector2 = a if at_start else b
+		var to_pt: Vector2 = b if at_start else a
+		var dir: Vector2 = (to_pt - from_pt) / seg if seg > 0.0001 else Vector2.ZERO
+		if seg >= left and seg > 0.0001:
+			return [from_pt + dir * left, dir]
+		left -= seg
+		i += 1 if at_start else -1
+	return [pts[n - 1] if at_start else pts[0], Vector2.ZERO]
+
+
+## A point on the road plane `dist` metres in from the junction end and `lat`
+## metres to the left of the traffic that drives toward that end.
+func _paint_point(pts: PackedVector2Array, at_start: bool, dist: float, lat: float) -> Vector3:
+	var id: Array = _inward_point(pts, at_start, dist)
+	var q: Vector2 = id[0] as Vector2
+	var inward: Vector2 = id[1] as Vector2
+	var travel: Vector2 = -inward if at_start else inward
+	var left_n: Vector2 = Vector2(travel.y, -travel.x)
+	return Vector3(q.x + left_n.x * lat, 0.0, q.y + left_n.y * lat)
+
+
+## One flat paint bar: from `d0` to `d1` metres in from the end, `width`
+## metres wide, centred `lat` metres left of the approaching traffic.
+func _paint_bar(pts: PackedVector2Array, at_start: bool, d0: float, d1: float, lat: float, width: float, y: float, color: Color) -> void:
+	var l0: float = lat - width * 0.5
+	var l1: float = lat + width * 0.5
+	var a3: Vector3 = _paint_point(pts, at_start, d0, l0)
+	var b3: Vector3 = _paint_point(pts, at_start, d0, l1)
+	var c3: Vector3 = _paint_point(pts, at_start, d1, l1)
+	var d3: Vector3 = _paint_point(pts, at_start, d1, l0)
+	a3.y = y
+	b3.y = y
+	c3.y = y
+	d3.y = y
+	_flat_quad(a3, b3, c3, d3, color, Vector3.UP)
 
 
 ## Split a road polyline where other streets cross it. Footpaths and kerb

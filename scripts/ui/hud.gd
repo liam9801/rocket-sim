@@ -6,7 +6,7 @@ extends CanvasLayer
 const DRIVE_HINT: String = "RT/LT drive · A handbrake · Y exit · LB wheel · RB shoot · View MAP · Hold L3+R3 FOCUS · MENU pause"
 const WALK_HINT: String = "Stick move · LT aim/talk · Y talk/use · RT shoot/fight · LB wheel · View MAP · B closes map · MENU pause"
 
-const HELP_TEXT: String = "DRIVING - CONTROLLER\nLT brake · RT go · Stick steer · A handbrake · Y exit · X reload\nLB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights\nView map · Hold L3 + R3 FOCUS · Menu pause\n\nDRIVING - KEYBOARD\nW/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit\nTab wheel · Click shoot · V reload · C camera · R reset\nT time · Y weather · L lights · N map · H help · P pause\n\nON FOOT - CONTROLLER\nStick move · L3 sprint · R3 cover · A jump · Right stick look (eases back)\nLT aim · RT shoot/fight · LB wheel (hold) · B reload · X melee\nY use / talk / enter / open register · Hold LT + Y to talk to people\nD-pad: up phone, left/right weapon, down Zombik · Menu pause\n\nON FOOT - KEYBOARD / MOUSE\nWASD move · Shift sprint · Space jump · C cover · Mouse look\nRMB aim · LMB shoot/fight · Tab wheel · V reload · X melee\nF use/talk/enter · Z/B weapon · G Zombik · M phone · N map · Esc pause\n\nWEAPON WHEEL\nHold LB (car or foot). Right stick or D-pad picks a slot; let go.\nUnarmed, melee, pistol, SMG, shotgun, rifle, heavy, thrown.\n\nMAP (View or N)\nStick / drag pans the map under the reticle circle in the middle.\nA or click/tap: drop the pin (locks on to places, gold ring).\nLT / RT zoom · LB / RB step · pinch zoom · X clear · Y centre\nB / View / Backspace closes. Cyan line = the roads to follow.\nThe corner map turns with the car so the way ahead is always up; N shows north.\n\nFIRST MISSION - FIRST DAY\nFinn and Oscar wait outside Guzman y Gomez (GYG), Bay Street.\nPress Y to talk, hold up a $ store, lose the cops, bring the cash back.\n\nSHOPS, HOME, ROBBERIES, PHONE\nY at a shop door enters; Y at the counter shops; Y at the inside door leaves.\nRobbery ($): aim your gun (LT) at the cashier until they hand over the\ncash, or shoot them and press Y at the register. Robbing calls the police.\nYour home is 139 Cruikshank St: Y at the door enters, Y inside leaves.\nInside: Y at the stairs goes up or down; Y at Mum, Dad or Zara talks.\nIt heals you; you start there and wake up there after WASTED.\nPhone: D-pad up opens and closes it, B puts it away, Y also closes it.\nPause > TOUCH CONTROLS switches the on-screen buttons ON or OFF.\n\nPOLICE AND RADIO\nCrimes add heat; stars appear after enough heat and police take time to\narrive. Break line of sight and wait to lose stars. Police call out on\nthe radio. Stop a car beside police for 2.6 s and you are BUSTED.\n\nGRAPHICS AND FPS\nPause > QUALITY switches HIGH and LOW. Top left shows FPS and quality.\nLOW turns shadows and glow off, shortens the view and uses fewer cars."
+const HELP_TEXT: String = "DRIVING - CONTROLLER\nLT brake · RT go · Stick steer · A handbrake · Y exit · X reload\nLB wheel (hold) · RB shoot · B camera · D-pad: shift/time/lights\nView map · Hold L3 + R3 FOCUS · Menu pause\n\nDRIVING - KEYBOARD\nW/S go/brake · A/D steer · Space handbrake · Q/E shift · F exit\nTab wheel · Click shoot · V reload · C camera · R reset\nT time · Y weather · L lights · N map · H help · P pause\n\nON FOOT - CONTROLLER\nStick move · L3 sprint · R3 cover · A jump · Right stick look (eases back)\nLT aim · RT shoot/fight · LB wheel (hold) · B reload · X melee\nY use / talk / enter / open register · Hold LT + Y to talk to people\nD-pad: up phone, left/right weapon, down Zombik · Menu pause\n\nON FOOT - KEYBOARD / MOUSE\nWASD move · Shift sprint · Space jump · C cover · Mouse look\nRMB aim · LMB shoot/fight · Tab wheel · V reload · X melee\nF use/talk/enter · Z/B weapon · G Zombik · M phone · N map · Esc pause\n\nWEAPON WHEEL\nHold LB (car or foot). Right stick or D-pad picks a slot; let go.\nUnarmed, melee, pistol, SMG, shotgun, rifle, heavy, thrown.\n\nMAP (View or N)\nStick / drag pans the map under the reticle circle in the middle.\nA or click/tap: drop the pin (locks on to places, gold ring).\nLT / RT zoom · LB / RB step · pinch zoom · X clear · Y centre\nB / View / Backspace closes. Cyan line = the roads to follow.\nThe corner map turns with Liam so the way ahead is always up; N shows north.\n\nMISSIONS\nFIRST DAY: Finn and Oscar wait outside Guzman y Gomez (GYG), Bay Street.\nPress Y to talk, hold up a $ store, lose the cops, bring the cash back.\nMEET ISHAAN: after First Day, drive to Station Pier\nand talk to Ishaan.\n\nSHOPS, HOME, ROBBERIES, PHONE\nY at a shop door enters; Y at the counter shops; Y at the inside door leaves.\nRobbery ($): aim your gun (LT) at the cashier until they hand over the\ncash, or shoot them and press Y at the register. Robbing calls the police.\nCash you gain or spend shows as +$N or -$N on the right of the screen.\nYour home is 139 Cruikshank St: Y at the door enters, Y inside leaves.\nInside: Y at the stairs goes up or down; Y at Mum, Dad or Zara talks.\nIt heals you; you start there and wake up there after WASTED.\nPhone: D-pad up opens and closes it, B puts it away, Y also closes it.\nPause > TOUCH CONTROLS switches the on-screen buttons ON or OFF.\n\nPOLICE AND RADIO\nCrimes add heat; stars appear after enough heat and police take time to\narrive. Break line of sight and wait to lose stars. Police call out on\nthe radio. Stop a car beside police for 2.6 s and you are BUSTED.\n\nGRAPHICS AND FPS\nPause > QUALITY switches HIGH and LOW. Top left shows FPS and quality.\nLOW turns shadows and glow off, shortens the view and uses fewer cars."
 
 var car: Car
 var camera_rig: CarCamera
@@ -35,6 +35,7 @@ var _hint: Label
 var _prompt: Label
 var _weapon: Label
 var _weapon_sub: Label
+var _money: MoneyPopup
 var _toast: Label
 var _help: PanelContainer
 var _dialogue: PanelContainer
@@ -119,7 +120,7 @@ func _build() -> void:
 	_fps_label.position = Vector2(28.0, 164.0)
 	_fps_label.text = "FPS -- · HIGH"
 
-	# First mission card under the FPS line.
+	# Mission card under the FPS line.
 	_mission_title = _make_label(root, 12, Color(0.98, 0.82, 0.40, 0.96))
 	_mission_title.position = Vector2(28.0, 190.0)
 	_mission_title.text = ""
@@ -190,6 +191,30 @@ func _build() -> void:
 	_weapon_sub.offset_right = -22.0
 	_weapon_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_weapon_sub.text = "CASH $0"
+
+	# Cash notes ("+$450") float on the right edge under the cash line. They
+	# sit on their own top layer so a shop purchase shows above the shop menu
+	# and still animates while the game is paused there.
+	var money_layer: CanvasLayer = CanvasLayer.new()
+	money_layer.name = "MoneyLayer"
+	money_layer.layer = 9
+	money_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(money_layer)
+	var money_root: Control = Control.new()
+	money_root.name = "MoneyRoot"
+	money_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	money_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	money_root.process_mode = Node.PROCESS_MODE_ALWAYS
+	money_layer.add_child(money_root)
+	_money = MoneyPopup.new()
+	_money.name = "MoneyPopup"
+	_money.anchor_left = 1.0
+	_money.anchor_right = 1.0
+	_money.offset_left = -420.0
+	_money.offset_top = 412.0
+	_money.offset_right = -20.0
+	_money.offset_bottom = 612.0
+	money_root.add_child(_money)
 
 	_hint = _make_label(root, 12, Color(0.85, 0.88, 0.92, 0.62))
 	_hint.anchor_left = 0.5
@@ -425,6 +450,17 @@ func show_toast(text: String, duration: float = 2.6) -> void:
 	_toast.text = text
 	_toast_timer = duration
 	_toast.modulate.a = 1.0
+
+
+## Show a cash change as a note such as "+$450" on the right of the screen.
+func show_money(amount: int) -> void:
+	if _money != null:
+		_money.pop(amount)
+
+
+## Text of the newest cash note ("" when none is showing).
+func money_popup_text() -> String:
+	return _money.active_text() if _money != null else ""
 
 
 func toggle_help() -> void:

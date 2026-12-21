@@ -10,6 +10,8 @@ signal enter_vehicle_requested
 signal water_reset_requested
 signal knocked_out
 signal shot_fired(from_pos: Vector3, dir: Vector3, max_dist: float, damage: float)
+## Liam's cash changed by `delta` (positive = in, negative = out).
+signal cash_changed(delta: int, reason: String)
 
 const MAX_HEALTH: float = 100.0
 const REGEN_DELAY: float = 5.0
@@ -1596,7 +1598,7 @@ func _collect_pickup(index: int) -> void:
 			add_ammo("smg", 60)
 			notice.emit("Took SMG ammo (+60)")
 		"cash":
-			cash += 250
+			change_cash(250, "pickup")
 			notice.emit("Took cash (+$250)")
 		_:
 			notice.emit("Took " + label)
@@ -1604,6 +1606,19 @@ func _collect_pickup(index: int) -> void:
 	if is_instance_valid(node):
 		node.queue_free()
 	_pickups.remove_at(index)
+
+
+## The only place Liam's cash changes. `delta` may be negative; the balance
+## never drops below zero. Emits `cash_changed` with the real change so the
+## HUD shows one note for every gain or spend.
+func change_cash(delta: int, reason: String = "") -> void:
+	if delta == 0:
+		return
+	var before: int = cash
+	cash = maxi(0, cash + delta)
+	var real_delta: int = cash - before
+	if real_delta != 0:
+		cash_changed.emit(real_delta, reason)
 
 
 func distance_to_car() -> float:

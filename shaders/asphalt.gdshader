@@ -89,6 +89,10 @@ void fragment() {
 	float track = smoothstep(0.10, 0.0, abs(u - 0.27)) + smoothstep(0.10, 0.0, abs(u - 0.73));
 	base *= 1.0 - 0.18 * clamp(track, 0.0, 1.0);
 	base *= 1.0 - 0.07 * smoothstep(0.10, 0.0, abs(u - 0.5)) * smoothstep(0.45, 0.80, macro);
+	// Grime and rubber collect at the kerb edge of the carriageway; a cheap
+	// dark band there gives the lane more depth (no extra noise lookups).
+	float edge_grime = 1.0 - smoothstep(0.008, 0.038, min(u, 1.0 - u));
+	base *= 1.0 - 0.16 * edge_grime;
 
 	// surface variety
 	if (v_surface > 0.25 && v_surface < 0.75) {
@@ -100,7 +104,9 @@ void fragment() {
 	// ---- markings -------------------------------------------------------
 	// Every real street gets solid white edge lines so the carriageway reads
 	// clearly against the pale footpaths and the grass. Wider roads add dashed
-	// lane dividers and a centre line.
+	// lane dividers. Main roads (OSM class 1-3) carry a solid double centre
+	// line; local streets carry a dashed centre line.
+	float main_road = step(0.001, v_class) * step(v_class, 0.40);
 	float line = 0.0;
 	if (width > 2.5) {
 		// Solid white edge lines sit just inside both sides of the carriageway.
@@ -112,13 +118,20 @@ void fragment() {
 			float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
 			for (int i = 1; i < 6; i++) {
 				float lane_u = float(i) / lanes;
-				if (lane_u < 0.97) {
+				float off_centre = step(0.02, abs(lane_u - 0.5));
+				if (lane_u < 0.97 && (main_road < 0.5 || off_centre > 0.5)) {
 					float d_lane = abs(u - lane_u);
 					float lane_line = (1.0 - smoothstep(0.007, 0.016, d_lane)) * dash;
 					line = max(line, lane_line);
 				}
 			}
-			if (width < 9.5) {
+			if (main_road > 0.5) {
+				// Solid double centre line: two 11 cm lines with a 10 cm gap,
+				// sized in real metres whatever the road width is.
+				float u_m = 1.0 / max(width, 1.0);
+				float d_mid = min(abs(u - (0.5 - 0.105 * u_m)), abs(u - (0.5 + 0.105 * u_m)));
+				line = max(line, 1.0 - smoothstep(0.030 * u_m, 0.055 * u_m, d_mid));
+			} else if (width < 9.5) {
 				float d_mid = abs(u - 0.5);
 				line = max(line, (1.0 - smoothstep(0.011, 0.023, d_mid)) * dash);
 			}
@@ -147,7 +160,7 @@ void fragment() {
 		wet = clamp(puddle + damp * 0.55, 0.0, 1.0);
 	}
 
-	vec3 col = mix(base, line_color * (0.90 + 0.12 * grain), line);
+	vec3 col = mix(base, line_color * (0.93 + 0.09 * grain), line);
 	// Wet asphalt darkens and picks up a cool sky sheen; puddles are darkest.
 	col = mix(col, col * 0.56, clamp(wet + damp * 0.30, 0.0, 1.0));
 	col = mix(col, wet_tint * 0.72, wet * 0.20);
