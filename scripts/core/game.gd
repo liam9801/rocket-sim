@@ -2854,7 +2854,8 @@ func _selftest_tick(delta: float) -> void:
 				var music_toggle_ok: bool = _music_on != music_pref_before and pause_menu.music_button_text() == ("MUSIC: OFF" if not _music_on else "MUSIC: ON")
 				_toggle_music()
 				music_toggle_ok = music_toggle_ok and _music_on == music_pref_before
-				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok
+				var horn_ok: bool = Sfx.stream("horn") != null
+				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
 				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok)])

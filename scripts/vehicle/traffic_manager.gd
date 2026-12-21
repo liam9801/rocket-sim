@@ -92,6 +92,7 @@ var _lamp_head_mat: StandardMaterial3D = null
 var _lamp_tail_mat: StandardMaterial3D = null
 var _lamp_pool_mat: StandardMaterial3D = null
 var _lamp_t: float = 0.0
+var _horn_cd_global: float = 0.0
 
 
 func _ready() -> void:
@@ -334,7 +335,18 @@ func _process(delta: float) -> void:
 	_lamp_pool_mat.albedo_color.a = lerpf(0.0, 0.36, night)
 
 
+## Occasional, distance-attenuated honk when a car is held up. Globally
+## rate-limited so a jam does not become a chorus.
+func _try_honk(body: RigidBody3D, dist: float) -> void:
+	if _horn_cd_global > 0.0 or randf() > 0.45:
+		return
+	_horn_cd_global = randf_range(2.5, 5.0)
+	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0)
+	Sfx.play(body, "horn", vol, randf_range(0.94, 1.06))
+
+
 func _physics_process(delta: float) -> void:
+	_horn_cd_global = maxf(0.0, _horn_cd_global - delta)
 	if target == null or not WorldData.loaded:
 		return
 	if not _parked_built:
@@ -825,6 +837,8 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			var ahead: float = (pcar - my_pos).dot(dir_now)
 			var side: float = absf((pcar - my_pos).dot(right_now))
 			if ahead > 2.0 and ahead < 16.0 and side < 2.1:
+				if p_speed < 1.5:
+					_try_honk(entry["body"] as RigidBody3D, ahead)
 				speed = minf(speed, maxf(2.0, float(entry["speed"]) * 0.25))
 				evade_active = true
 				entry["evade_hold"] = maxf(float(entry["evade_hold"]), 0.7)
@@ -843,6 +857,7 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 
 	# keep a gap behind the car in front in the same lane and direction
 	var follow_cap: float = speed if think_now else float(entry.get("follow_cap", speed))
+	var held_up_dist: float = -1.0
 	for other: Dictionary in _cars:
 		if not think_now:
 			break
@@ -850,14 +865,18 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			continue
 		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
 			continue
-		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)):
+		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)) or bool(other.get("parked", false)):
 			continue
 		var gap: float = (float(other["offset"]) - offset) * direction
 		if gap > 0.0 and gap < FOLLOW_GAP and absf(float(other["lateral"]) - lateral) < FOLLOW_LANE_WIDTH:
 			var lead_speed: float = float(other.get("cur_speed", 0.0))
 			var cap: float = lead_speed + maxf(0.0, gap - 6.0) * 1.6
 			follow_cap = minf(follow_cap, cap)
+			if lead_speed < 2.0 and gap < 6.5 and float(entry.get("cur_speed", 0.0)) > 2.5:
+				held_up_dist = gap
 	entry["follow_cap"] = follow_cap
+	if held_up_dist > 0.0:
+		_try_honk(entry["body"] as RigidBody3D, held_up_dist)
 	speed = maxf(0.0, minf(speed, follow_cap))
 
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)
