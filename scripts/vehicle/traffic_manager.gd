@@ -659,6 +659,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else (7 if style_roll < 32 else randi() % 4))
 	if style_roll >= 88 and best_road.width >= 6.5:
 		style = 6
+	if style_roll >= 93 and best_road.width >= 6.5:
+		style = 8  # rigid truck: cab + box trailer
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -667,6 +669,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.8  # buses amble
 	elif style == 7:
 		speed *= 0.92  # taxis cruise a touch slower
+	elif style == 8:
+		speed *= 0.85  # trucks take it steady
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -742,7 +746,7 @@ func steal_car(index: int) -> Dictionary:
 	_cars.remove_at(index)
 	body.queue_free()
 	var sty: int = int(entry.get("style", 0))
-	return {"transform": tf, "paint": paint, "handling_profile": 0 if sty == 7 else (2 if sty == 4 or sty == 6 else sty)}
+	return {"transform": tf, "paint": paint, "handling_profile": 0 if sty == 7 else (2 if sty == 4 or sty == 6 or sty == 8 else sty)}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their
@@ -993,6 +997,48 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 
 ## Motorcycle traffic (style 5): slim frame, two wheels and a boxy rider,
 ## all in the same single vertex-coloured mesh as the cars.
+## Rigid truck: separate cab over a long box trailer, tandem rear axles
+## and a vertical exhaust stack — the heavy end of Port Melbourne traffic.
+func _build_truck(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Color, hub: Color, head_c: Color, tail_c: Color, plate_c: Color, glass: Color) -> RigidBody3D:
+	var trailer_col: Color = Color(0.80, 0.81, 0.82)
+	# chassis and tanks
+	kit.box(Vector3(2.20, 0.50, 9.40), Vector3(0.0, 0.78, 0.0), dark)
+	kit.cylinder(0.30, 1.50, Vector3(-1.02, 0.82, -2.55), hub, 10, Vector3(PI * 0.5, 0.0, 0.0))
+	# cab: lower block, upper block, glass
+	kit.box(Vector3(2.30, 0.98, 2.50), Vector3(0.0, 1.47, -3.55), paint)
+	kit.box(Vector3(2.26, 0.86, 2.30), Vector3(0.0, 2.33, -3.50), paint)
+	kit.box(Vector3(2.02, 0.64, 0.06), Vector3(0.0, 2.36, -4.67), glass)
+	for sx: float in [-1.15, 1.15]:
+		kit.box(Vector3(0.05, 0.56, 1.70), Vector3(sx, 2.36, -3.52), glass)
+		kit.box(Vector3(0.08, 0.32, 0.20), Vector3(sx + signf(sx) * 0.14, 2.42, -4.42), dark)
+	# grille, bumper, headlights, exhaust stack
+	kit.box(Vector3(1.80, 0.52, 0.08), Vector3(0.0, 1.38, -4.83), dark)
+	kit.box(Vector3(2.34, 0.30, 0.12), Vector3(0.0, 0.88, -4.86), dark)
+	for sx: float in [-0.85, 0.85]:
+		kit.box(Vector3(0.44, 0.24, 0.05), Vector3(sx, 1.48, -4.84), head_c)
+	kit.cylinder(0.07, 2.30, Vector3(1.08, 2.25, -2.18), dark, 8)
+	kit.cylinder(0.09, 0.30, Vector3(1.08, 3.45, -2.18), hub, 8)
+	# box trailer with a paint-coloured stripe and rear door seam
+	kit.box(Vector3(2.42, 2.30, 6.60), Vector3(0.0, 2.02, 1.45), trailer_col)
+	kit.box(Vector3(2.46, 0.34, 6.60), Vector3(0.0, 1.52, 1.45), paint)
+	kit.box(Vector3(2.42, 0.18, 6.62), Vector3(0.0, 3.22, 1.45), trailer_col.darkened(0.18))
+	kit.box(Vector3(2.24, 2.05, 0.04), Vector3(0.0, 2.02, 4.77), trailer_col.darkened(0.10))
+	kit.box(Vector3(0.05, 2.05, 0.05), Vector3(0.0, 2.02, 4.80), dark)
+	# rear under-run bar, tail lights and plate
+	kit.box(Vector3(2.30, 0.26, 0.10), Vector3(0.0, 0.72, 4.83), dark)
+	for sx: float in [-0.95, 0.95]:
+		kit.box(Vector3(0.38, 0.20, 0.05), Vector3(sx, 1.18, 4.80), tail_c)
+	kit.box(Vector3(0.52, 0.13, 0.03), Vector3(0.0, 0.98, 4.86), plate_c)
+	# wheels: steer axle + tandem drive axles
+	for sx: float in [-0.98, 0.98]:
+		for sz: float in [-3.70, 2.70, 4.05]:
+			kit.cylinder(0.48, 0.34, Vector3(sx, 0.48, sz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+			kit.cylinder(0.24, 0.04, Vector3(sx + signf(sx) * 0.19, 0.48, sz), hub, 10, Vector3(0.0, 0.0, PI * 0.5))
+	kit.commit(body, 0.42, 0.18, true, "TruckMesh")
+	_add_lamp_glow(body, 4.80, 1.62, 0.85)
+	return body
+
+
 func _build_motorcycle(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Color, hub: Color, head_c: Color, tail_c: Color) -> RigidBody3D:
 	for wz: float in [-0.88, 0.88]:
 		kit.cylinder(0.33, 0.13, Vector3(0.0, 0.33, wz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
@@ -1058,10 +1104,14 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		shape.size = Vector3(0.55, 1.15, 2.15)
 		collision.position = Vector3(0.0, 0.80, 0.0)
 		return _build_motorcycle(body, kit, paint, dark, hub, head_c, tail_c)
+	if style == 8:
+		shape.size = Vector3(2.42, 2.50, 9.70)
+		collision.position = Vector3(0.0, 1.55, 0.0)
+		return _build_truck(body, kit, paint, dark, hub, head_c, tail_c, plate_c, glass)
 	if style == 7:
 		paint = Color(0.93, 0.72, 0.14)  # taxi yellow over any rolled paint
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base).
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -1189,17 +1239,17 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 ## Additive lamp glows + headlight pool for one traffic car. The vertex
 ## -coloured body mesh above has no emission, so at night traffic was
 ## nearly invisible; these shared-material quads fix that for 1 draw call.
-func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float) -> void:
+func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float, lamp_x: float = 0.58) -> void:
 	if _lamp_head_mat == null:
 		_make_lamp_materials()
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for sx: float in [-0.58, 0.58]:
+	for sx: float in [-lamp_x, lamp_x]:
 		_add_glow_quad(st, Vector3(sx, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.34, 0.19, Vector3(0.0, 0.0, -1.0))
 	st.commit(mesh)
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for sx: float in [-0.58, 0.58]:
+	for sx: float in [-lamp_x, lamp_x]:
 		_add_glow_quad(st, Vector3(sx, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.32, 0.17, Vector3(0.0, 0.0, 1.0))
 	st.commit(mesh)
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

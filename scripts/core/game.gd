@@ -3243,8 +3243,11 @@ func _selftest_tick(delta: float) -> void:
 				var exh_body: RigidBody3D = traffic._build_car(Color.WHITE, 0)
 				var exh_ok: bool = exh_body != null
 				exh_body.queue_free()
+				var truck_body: RigidBody3D = traffic._build_car(Color.WHITE, 8)
+				var truck_ok: bool = truck_body != null and truck_body.has_meta("tail_mat") and truck_body.get_child_count() >= 3
+				truck_body.queue_free()
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
