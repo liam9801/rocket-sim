@@ -552,6 +552,8 @@ func _build_ui() -> void:
 	map_screen.shops = shops
 	hud.map_screen = map_screen
 	hud.set_world_markers(home, shops)
+	if respray_pos != Vector3.ZERO:
+		hud.set_respray_marker(Vector2(respray_pos.x, respray_pos.z))
 	if police != null and police.radio != null:
 		police.radio.radio_line.connect(_on_radio_line)
 	if phone_ui != null:
@@ -2886,6 +2888,7 @@ func _selftest_tick(delta: float) -> void:
 				car.angular_velocity = Vector3.ZERO
 				car.speed_kmh = 0.0
 				var respray_ok: bool = _try_respray() and car.paint_color != paint_before and player.cash == cash_before_respray - RESPRAY_PRICE and wanted_stars == 0
+				respray_ok = respray_ok and hud.respray_marker_shown() and hud.respray_marker_pos().distance_to(RESPRAY_ANCHOR) <= 95.0
 				car.global_transform = car_tf_before
 				car.linear_velocity = Vector3.ZERO
 				car.set_paint(paint_before)

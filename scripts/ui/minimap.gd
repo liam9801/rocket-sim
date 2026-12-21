@@ -22,6 +22,8 @@ var player: Player
 var map_screen: MapScreen
 var home: HomeManager
 var shops: ShopManager
+var respray_pos: Vector2 = Vector2.ZERO
+var show_respray: bool = false
 
 var _heading: float = 0.0
 var _drawn_heading: float = 0.0
@@ -287,6 +289,12 @@ func _draw() -> void:
 			var col: Color = Color(0.25, 0.75, 0.42) if String(spot["kind"]) == "supermarket" else Color(0.96, 0.55, 0.18)
 			draw_circle(sp, 6.2, Color(0.04, 0.05, 0.07, 0.9))
 			draw_circle(sp, 4.6, col)
+	if show_respray:
+		var rrel: Vector2 = (respray_pos - _cached_origin).rotated(_heading) * scale
+		if rrel.length() < rect_size * 0.5 - 10.0:
+			var rp: Vector2 = origin_offset + rrel
+			draw_circle(rp, 6.2, Color(0.05, 0.04, 0.07, 0.9))
+			draw_circle(rp, 4.6, Color(0.95, 0.35, 0.72))
 
 	# player arrow: always points straight up because the map turns with Liam
 	if player != null or car != null:

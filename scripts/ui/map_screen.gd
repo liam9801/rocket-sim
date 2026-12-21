@@ -40,6 +40,8 @@ var police: PoliceManager
 var robberies: RobberyManager
 var home: HomeManager
 var shops: ShopManager
+var respray_pos: Vector2 = Vector2.ZERO
+var show_respray: bool = false
 
 var _center: Vector2 = Vector2.ZERO
 var _radius: float = DEFAULT_RADIUS
@@ -646,6 +648,8 @@ func _build_pois() -> void:
 		for spot: Dictionary in shops.spots():
 			var is_super: bool = String(spot["kind"]) == "supermarket"
 			_add_poi(spot["pos"] as Vector2, String(spot["name"]), String(spot["kind"]), "Z" if is_super else "G", Color(0.30, 0.82, 0.46) if is_super else Color(0.98, 0.58, 0.20))
+	if show_respray:
+		_add_poi(respray_pos, "Pay'n'Spray", "respray", "S", Color(0.95, 0.35, 0.72))
 	if robberies != null:
 		for spot: Dictionary in robberies.spots():
 			_add_poi(spot["pos"] as Vector2, String(spot["name"]), "robbery", "$", Color(1.0, 0.82, 0.22))
@@ -983,6 +987,17 @@ func _draw() -> void:
 			var lw: float = font.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 			draw_string(font, sw + Vector2(-lw * 0.5, 27.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.93, 0.95, 0.9, 0.92))
 
+	if show_respray:
+		var rp2: Vector2 = _to_screen(respray_pos)
+		if rp2.x > 12.0 and rp2.x < size.x - 170.0 and rp2.y > 96.0 and rp2.y < size.y - 46.0:
+			draw_circle(rp2, 13.0, Color(0.03, 0.04, 0.05, 0.9))
+			draw_circle(rp2, 10.5, Color(0.95, 0.35, 0.72))
+			var sgw: float = font.get_string_size("S", HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+			draw_string(font, rp2 + Vector2(-sgw * 0.5, 4.6), "S", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.08, 0.03, 0.06))
+			var rlabel: String = "PAY'N'SPRAY · $250"
+			var rlw: float = font.get_string_size(rlabel, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			draw_string(font, rp2 + Vector2(-rlw * 0.5, 27.0), rlabel, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.85, 0.94, 0.95))
+	
 	# landmark points of interest (diamonds)
 	for poi_v: Dictionary in _pois:
 		if String(poi_v["kind"]) != "landmark":

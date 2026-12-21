@@ -482,6 +482,23 @@ func set_world_markers(home_ref: HomeManager, shops_ref: ShopManager) -> void:
 		_map.shops = shops_ref
 
 
+func set_respray_marker(p: Vector2) -> void:
+	if _map != null:
+		_map.respray_pos = p
+		_map.show_respray = true
+	if map_screen != null:
+		map_screen.respray_pos = p
+		map_screen.show_respray = true
+
+
+func respray_marker_shown() -> bool:
+	return _map != null and _map.show_respray and map_screen != null and map_screen.show_respray
+
+
+func respray_marker_pos() -> Vector2:
+	return _map.respray_pos if _map != null else Vector2.ZERO
+
+
 func set_dialogue(speaker: String, text: String) -> void:
 	_dialogue_name.text = speaker.to_upper()
 	_dialogue_text.text = text
