@@ -522,7 +522,7 @@ func _build_parked() -> void:
 		if not _clear_of_cars(point):
 			continue
 		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
-		var style: int = placed % 4
+		var style: int = (placed * 7) % 5
 		var body: RigidBody3D = _build_car(paint, style)
 		add_child(body)
 		var direction: float = _pick_spawn_direction(road, offset)
@@ -646,7 +646,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
-	var style: int = randi() % 4
+	var style: int = 4 if randi() % 100 < 12 else randi() % 4
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -723,7 +723,8 @@ func steal_car(index: int) -> Dictionary:
 	var paint: Color = entry["paint"] as Color
 	_cars.remove_at(index)
 	body.queue_free()
-	return {"transform": tf, "paint": paint, "handling_profile": int(entry.get("style", 0))}
+	var sty: int = int(entry.get("style", 0))
+	return {"transform": tf, "paint": paint, "handling_profile": 2 if sty == 4 else sty}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their
@@ -1008,7 +1009,7 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var tail_c: Color = Color(0.80, 0.08, 0.06)
 	var plate_c: Color = Color(0.88, 0.89, 0.90)
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -1045,6 +1046,17 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 			cabin_y = 1.26
 			cabin_z = -0.60
 			wheel_r = 0.34
+		4:
+			length = 4.90
+			body_h = 0.95
+			body_y = 0.85
+			cabin_len = 3.90
+			cabin_h = 0.95
+			cabin_y = 1.55
+			cabin_z = 0.15
+			wheel_r = 0.36
+	# Collision follows the body length/height (vans are longer and taller).
+	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
 	var half_len: float = length * 0.5
 	var top_y: float = body_y + body_h * 0.5
 	var roof_top: float = cabin_y + cabin_h * 0.5
