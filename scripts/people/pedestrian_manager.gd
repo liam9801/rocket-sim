@@ -798,7 +798,7 @@ func set_rain_umbrellas(on: bool) -> void:
 		if str(ped.get("kind", "")) != "civilian":
 			continue
 		var node: PedMesh = ped.get("node", null) as PedMesh
-		if node != null and node.set_umbrella(on):
+		if on and node != null and node.set_umbrella(on):
 			_umbrellas_up += 1
 
 
