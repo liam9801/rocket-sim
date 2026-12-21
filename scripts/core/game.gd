@@ -186,6 +186,9 @@ var _selftest_crash_setup_ok: bool = false
 var _selftest_crash_ok: bool = false
 var _crash_body: RigidBody3D = null
 var _crash_hit_pos: Vector3 = Vector3.ZERO
+var _crash_launch_speed: float = 0.0
+var _crash_target_speed0: float = 0.0
+var _crash_pass: int = -1
 var _crash_hit_speed: float = 0.0
 var _crash_free_seen: bool = false
 var _crash_car_min_up: float = 1.0
@@ -3538,6 +3541,7 @@ func _selftest_prepare_crash() -> void:
 			pick = i
 			break
 		if pick >= 0:
+			_crash_pass = pass_i
 			break
 	if pick < 0:
 		return
@@ -3558,6 +3562,8 @@ func _selftest_prepare_crash() -> void:
 	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
 	car._ground_ready = false
 	car.linear_velocity = -back * launch
+	_crash_launch_speed = launch
+	_crash_target_speed0 = float(entry.get("cur_speed", 0.0))
 	_crash_body = tbody
 	_crash_hit_pos = tbody.global_position
 	_selftest_crash_setup_ok = true
@@ -3580,9 +3586,9 @@ func _selftest_check_crash() -> bool:
 		var ce2: int = traffic._entry_index_for_body(_crash_body)
 		if ce2 >= 0:
 			crash_style = int(traffic._cars[ce2].get("style", -1))
-	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d ok=%s" % [
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d launch=%.1f target0=%.1f pass=%d ok=%s" % [
 		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air,
-		_crash_car_min_clear, _crash_car_after_speed, crash_style, str(ok)
+		_crash_car_min_clear, _crash_car_after_speed, crash_style, _crash_launch_speed, _crash_target_speed0, _crash_pass, str(ok)
 	])
 	return ok
 
