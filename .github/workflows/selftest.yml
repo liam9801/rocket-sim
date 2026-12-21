@@ -29,7 +29,8 @@ jobs:
       - name: Run the in-game self-test
         run: |
           code=0
-          ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest > selftest.log 2>&1 || code=$?
+          timeout -s KILL 240 ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest > selftest.log 2>&1 || code=$?
+          if [ $code -eq 124 ] || [ $code -eq 137 ]; then echo "SELFTEST KILLED by 240s timeout - last log lines:"; tail -n 40 selftest.log; fi
           cat selftest.log
           # Surface the results as check annotations (visible via the API).
           # Priority lines first: only the first 10 annotations are kept.
