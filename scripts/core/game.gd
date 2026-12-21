@@ -3926,12 +3926,17 @@ func _selftest_graphics() -> bool:
 	# FXAA is baked into the project settings (always on; it hides edge
 	# shimmer at low render scales). MSAA is tier-driven at runtime, so
 	# exercise both ends of the tier range and put the tier back.
-	# FXAA is baked into the project settings; read it back off the
-	# viewport (the functional value the renderer uses) and fall back to
-	# the raw project setting. The headless dummy driver used in CI does
-	# not surface the setting through ProjectSettings the same way.
+	# FXAA and 4x anisotropic filtering are baked into project.godot.
+	# The headless dummy driver in CI does not surface them through
+	# ProjectSettings or the viewport, so read the shipped file itself
+	# (plus the runtime values when the driver honours them).
 	var fxaa_ok: bool = get_viewport().screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA \
 		or int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
+	var aniso_ok: bool = false
+	var proj_cfg := ConfigFile.new()
+	if proj_cfg.load("res://project.godot") == OK:
+		fxaa_ok = fxaa_ok or int(proj_cfg.get_value("rendering", "anti_aliasing/quality/screen_space_aa", 0)) == 1
+		aniso_ok = int(proj_cfg.get_value("rendering", "textures/default_filters/anisotropic_filtering_level", 0)) == 2
 	var saved_tier: int = _quality_tier
 	_apply_quality_tier(QUALITY_HIGH)
 	var msaa_high_ok: bool = get_viewport().msaa_3d != Viewport.MSAA_DISABLED
@@ -3957,14 +3962,14 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_wetness(old_wet)
 	var cateyes_n: int = chunk_manager.built_cateyes
 	var cateyes_ok: bool = cateyes_n > 0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d atlas_ms=%.1f" % [
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n,
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
