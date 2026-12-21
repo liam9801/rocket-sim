@@ -1903,6 +1903,30 @@ func _build_street_trees(pieces: Array, road: RoadData, chunk_rect: Rect2) -> vo
 
 func _build_trees(poly: PackedVector2Array, rect: Rect2, data: Dictionary) -> void:
 	var count: int = 0
+	var checks: int = 0
+	# Prefilter the chunk's paths to those that can possibly fall near this
+	# green, once, instead of rescanning every path for every candidate
+	# tree (that scan dominated chunk build times in park-heavy areas).
+	var glo: Vector2 = poly[0]
+	var ghi: Vector2 = poly[0]
+	for pt: Vector2 in poly:
+		glo = glo.min(pt)
+		ghi = ghi.max(pt)
+	var near_paths: Array = []
+	for idx: Variant in data.get("paths", []) as Array:
+		var pe: Dictionary = _world.paths[int(idx)] as Dictionary
+		var pp: PackedVector2Array = pe["poly"] as PackedVector2Array
+		if pp.size() < 2:
+			continue
+		var plo: Vector2 = pp[0]
+		var phi: Vector2 = pp[0]
+		for pt2: Vector2 in pp:
+			plo = plo.min(pt2)
+			phi = phi.max(pt2)
+		var dist: float = float(pe["width"]) * 0.5 + 1.0
+		var pb: Rect2 = Rect2(plo, phi - plo).grow(dist)
+		if pb.intersects(Rect2(glo, ghi - glo)):
+			near_paths.append([pp, dist, pb])
 	var gx0: int = int(floor(rect.position.x / TREE_SPACING))
 	var gx1: int = int(floor(rect.end.x / TREE_SPACING))
 	var gz0: int = int(floor(rect.position.y / TREE_SPACING))
@@ -1920,7 +1944,10 @@ func _build_trees(poly: PackedVector2Array, rect: Rect2, data: Dictionary) -> vo
 			)
 			if not rect.has_point(p):
 				continue
-			if not _tree_spot_ok(p, poly, data):
+			checks += 1
+			if checks > 280:
+				return
+			if not _tree_spot_ok(p, poly, near_paths):
 				continue
 			_add_tree(p)
 			count += 1
@@ -2029,7 +2056,7 @@ func _near_polyline(p: Vector2, pts: PackedVector2Array, max_dist: float) -> boo
 	return false
 
 
-func _tree_spot_ok(p: Vector2, poly: PackedVector2Array, data: Dictionary) -> bool:
+func _tree_spot_ok(p: Vector2, poly: PackedVector2Array, near_paths: Array) -> bool:
 	# keep a little clear of the park edge so canopies do not overhang roads or water
 	if not Geometry2D.is_point_in_polygon(p, poly):
 		return false
@@ -2041,8 +2068,10 @@ func _tree_spot_ok(p: Vector2, poly: PackedVector2Array, data: Dictionary) -> bo
 	if _world.is_water(p):
 		return false
 	# no tree in the middle of a park path, so paths stay clear to walk and drive
-	if _near_chunk_path(p, data, 1.0):
-		return false
+	for near_v: Variant in near_paths:
+		var near_a: Array = near_v as Array
+		if (near_a[2] as Rect2).has_point(p) and _near_polyline(p, near_a[0] as PackedVector2Array, float(near_a[1])):
+			return false
 	var hit: Dictionary = _world.nearest_road(p, 16.0)
 	if not hit.is_empty():
 		var road: RoadData = hit["road"] as RoadData
