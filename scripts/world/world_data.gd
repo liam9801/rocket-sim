@@ -412,6 +412,43 @@ func ground_height(p: Vector2) -> float:
 	return 0.0
 
 
+## True when p lies inside the carriageway of a drivable road other than
+## self_road (plus margin), where that road crosses self_road at an angle.
+## ChunkBuilder uses it to stop footpaths and kerb faces at junctions, so a
+## side street's gutter never runs out across the main road (and the main
+## road's kerb stops at the side street mouth). Parallel ways (dual
+## carriageways, shared centre lines) do not count as a crossing.
+func on_other_road(p: Vector2, self_road: RoadData, margin: float = 0.3) -> bool:
+	if self_road == null or self_road.points.size() < 2:
+		return false
+	var self_dir: Vector2 = Vector2.ZERO
+	var base: Vector2i = chunk_of(p)
+	for cx in range(base.x - 1, base.x + 2):
+		for cz in range(base.y - 1, base.y + 2):
+			var data: Dictionary = chunk_data(Vector2i(cx, cz))
+			if data.is_empty():
+				continue
+			for idx: Variant in data["roads"] as Array:
+				var road: RoadData = roads[int(idx)]
+				if road == self_road or road.is_bridge or not road.is_drivable():
+					continue
+				if not road.bounds.grow(road.width * 0.5 + margin).has_point(p):
+					continue
+				var hit: Dictionary = road.closest_point(p)
+				if float(hit["distance"]) > road.width * 0.5 + margin:
+					continue
+				if road.points.size() < 2:
+					continue
+				if self_dir == Vector2.ZERO:
+					var self_hit: Dictionary = self_road.closest_point(p)
+					self_dir = self_road.direction_at_offset(float(self_hit["offset"]))
+				var other_dir: Vector2 = road.direction_at_offset(float(hit["offset"]))
+				if absf(other_dir.dot(self_dir)) > 0.90:
+					continue
+				return true
+	return false
+
+
 ## Height of the surface a car rides on: bridge deck, road, footpath, park
 ## kerb or open ground.
 func driving_surface_height(p: Vector2) -> float:

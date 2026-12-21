@@ -8,16 +8,16 @@ extends Node3D
 const BUILD_RADIUS: float = 800.0
 const UNLOAD_RADIUS: float = 1100.0
 const COLLIDER_RADIUS: float = 320.0
-const LOW_BUILD_RADIUS: float = 520.0
-const LOW_UNLOAD_RADIUS: float = 760.0
-const LOW_COLLIDER_RADIUS: float = 200.0
+const LOW_BUILD_RADIUS: float = 470.0
+const LOW_UNLOAD_RADIUS: float = 700.0
+const LOW_COLLIDER_RADIUS: float = 190.0
 const SHADOW_RADIUS: float = 230.0
 const MAX_BUILDS_PER_FRAME: int = 1
 ## Low trim steps from the 30 FPS governor: [0] is the Low default, [3] is the
 ## lightest city (short view, few colliders, one chunk built every other frame).
-const TRIM_BUILD: Array[float] = [520.0, 430.0, 350.0, 280.0]
-const TRIM_UNLOAD: Array[float] = [760.0, 640.0, 520.0, 420.0]
-const TRIM_COLLIDER: Array[float] = [200.0, 160.0, 120.0, 100.0]
+const TRIM_BUILD: Array[float] = [470.0, 400.0, 330.0, 260.0]
+const TRIM_UNLOAD: Array[float] = [700.0, 600.0, 490.0, 390.0]
+const TRIM_COLLIDER: Array[float] = [190.0, 150.0, 115.0, 95.0]
 const TRIM_COUNT: int = 4
 
 var target: Node3D
@@ -98,6 +98,7 @@ func _refresh(p: Vector2) -> void:
 		var key: Vector2i = key_v
 		if WorldData.chunk_rect(key).get_center().distance_to(p) > unload_radius:
 			var entry: Dictionary = _chunks[key]
+			built_triangles = maxi(0, built_triangles - int(entry.get("tris", 0)))
 			(entry["node"] as Node3D).queue_free()
 			_chunks.erase(key)
 
@@ -136,6 +137,7 @@ func _build_chunk(key: Vector2i) -> void:
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var mesh: ArrayMesh = result["mesh"] as ArrayMesh
 	var instance: MeshInstance3D = null
+	var tri_count: int = 0
 	if mesh != null and mesh.get_surface_count() > 0:
 		instance = MeshInstance3D.new()
 		instance.mesh = mesh
@@ -144,11 +146,14 @@ func _build_chunk(key: Vector2i) -> void:
 		for surface in range(mesh.get_surface_count()):
 			var arrays: Array = mesh.surface_get_arrays(surface)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			built_triangles += verts.size() / 3
+			tri_count += verts.size() / 3
+	# Count only chunks that are loaded right now (unloaded ones subtract again).
+	built_triangles += tri_count
 	add_child(node)
 	_chunks[key] = {
 		"node": node,
 		"instance": instance,
+		"tris": tri_count,
 		"colliders": result["colliders"],
 		"body": null,
 	}
@@ -212,4 +217,5 @@ func clear_all() -> void:
 		(entry["node"] as Node3D).queue_free()
 	_chunks.clear()
 	_queue.clear()
+	built_triangles = 0
 	_center = Vector2i(999999, 999999)

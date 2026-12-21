@@ -1,8 +1,7 @@
 class_name Sfx
 extends RefCounted
 ## Procedural sound bank (gunshots, crashes, punches, door, till, slurp, horn,
-## police siren, footsteps, reload clicks, radio squelch and a fallback radio
-## voice). Every sound is generated once at runtime as 16-bit mono WAV and
+## police siren, footsteps, reload clicks and radio squelch). Every sound is generated once at runtime as 16-bit mono WAV and
 ## cached, so the project ships no audio files.
 
 const RATE: int = 22050
@@ -63,8 +62,6 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_radio_on()
 		"radio_off":
 			return _build_radio_off()
-		"radio_garble":
-			return _build_garble()
 		"hit":
 			return _build_hit()
 		"holster":
@@ -629,116 +626,7 @@ static func _build_radio_off() -> AudioStreamWAV:
 	return _finish(out, 0.48)
 
 
-## Unintelligible police-radio babble: glottal pulse train through two moving
-## formant band-passes (state-variable filters), chopped into syllables and
-## band-limited like a car radio speaker. Used when OS text-to-speech is not
-## available.
-static func _build_garble() -> AudioStreamWAV:
-	var duration: float = 0.82
-	var out: PackedFloat32Array = _make_out(duration)
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 0x1ad10
-	var f0: float = rng.randf_range(104.0, 124.0)
-	var glot_phase: float = 0.0
-	var syll_left: float = 0.0
-	var syll_len: float = 0.1
-	var pause_left: float = 0.0
-	var syll_since_pause: int = 0
-	var f1: float = 620.0
-	var f2: float = 1400.0
-	var f1_target: float = 620.0
-	var f2_target: float = 1400.0
-	var band1: float = 0.0
-	var band2: float = 0.0
-	var low1: float = 0.0
-	var low2: float = 0.0
-	var radio_hp: float = 0.0
-	var radio_lp: float = 0.0
-	var dt: float = 1.0 / float(RATE)
-	for i in range(out.size()):
-		var t: float = float(i) / float(RATE)
-		# syllable / gap sequencing with a breath pause every few syllables
-		if syll_left > 0.0:
-			syll_left -= dt
-		elif pause_left > 0.0:
-			pause_left -= dt
-		elif t < duration - 0.14:
-			if syll_since_pause >= rng.randi_range(4, 7):
-				pause_left = rng.randf_range(0.055, 0.095)
-				syll_since_pause = 0
-			else:
-				syll_len = rng.randf_range(0.058, 0.120)
-				syll_left = syll_len
-				syll_since_pause += 1
-				# vowel targets (approximate F1/F2 for a range of vowels)
-				match rng.randi_range(0, 5):
-					0:
-						f1_target = 730.0
-						f2_target = 1090.0
-					1:
-						f1_target = 530.0
-						f2_target = 1840.0
-					2:
-						f1_target = 390.0
-						f2_target = 1990.0
-					3:
-						f1_target = 570.0
-						f2_target = 840.0
-					4:
-						f1_target = 440.0
-						f2_target = 1020.0
-					_:
-						f1_target = 660.0
-						f2_target = 1720.0
-				if rng.randf() < 0.16:
-					# fricative-like hiss instead of a vowel
-					f1_target = 1900.0
-					f2_target = 2800.0
-					syll_left = minf(rng.randf_range(0.035, 0.060), syll_len)
-					syll_len = syll_left
-		# quick attack and release inside each syllable
-		var env: float = 0.0
-		if syll_left > 0.0:
-			var elapsed: float = syll_len - syll_left
-			env = minf(1.0, elapsed / 0.014) * minf(1.0, syll_left / 0.026)
-		f1 = lerpf(f1, f1_target, 0.0030)
-		f2 = lerpf(f2, f2_target, 0.0038)
-		# glottal source: band-limited pulse train with slight pitch movement
-		var pitch: float = f0 * (1.0 + 0.06 * sin(t * 9.0) + 0.04 * sin(t * 23.0))
-		glot_phase += pitch / float(RATE)
-		if glot_phase >= 1.0:
-			glot_phase -= 1.0
-		var g: float = glot_phase * TAU
-		var source: float = sin(g) * 0.62 + sin(g * 2.0) * 0.34 + sin(g * 3.0) * 0.22 + sin(g * 4.0) * 0.14 + sin(g * 5.0) * 0.08
-		source += (rng.randf() * 2.0 - 1.0) * 0.24
-		# state-variable band-passes at F1 and F2 (formants)
-		var fc1: float = 2.0 * sin(PI * clampf(f1, 180.0, 3000.0) / float(RATE))
-		var fc2: float = 2.0 * sin(PI * clampf(f2, 300.0, 3200.0) / float(RATE))
-		low1 += fc1 * band1
-		var high1: float = source - low1 - 0.30 * band1
-		band1 += fc1 * high1
-		low2 += fc2 * band2
-		var high2: float = source - low2 - 0.22 * band2
-		band2 += fc2 * high2
-		var voiced: float = band1 * 0.85 + band2 * 0.50 + source * 0.05
-		# radio speaker band-limit (cut lows, roll off highs) + soft overdrive
-		radio_hp = lerpf(radio_hp, voiced, 0.10)
-		radio_lp = lerpf(radio_lp, voiced - radio_hp, 0.52)
-		var radio: float = clampf((radio_lp * 2.2 + radio_hp * 0.3) * 1.5, -1.25, 1.25)
-		var hiss: float = (rng.randf() * 2.0 - 1.0) * 0.035
-		out[i] = radio * env + hiss * (0.35 + 0.65 * env)
-	# fade in/out to avoid clicks
-	var fade: int = int(0.012 * float(RATE))
-	for i in range(fade):
-		var k: float = float(i) / float(fade)
-		out[i] *= k
-		out[out.size() - 1 - i] *= k
-	return _finish(out, 0.55)
 
-
-# ---------------------------------------------------------------------------
-# Siren: looping wail (3.0 s = two 1.5 s sweeps), rich horn harmonics.
-# ---------------------------------------------------------------------------
 
 static func _build_siren() -> AudioStreamWAV:
 	# 3.0 s = two 1.5 s wail sweeps. The mean frequency is 930 Hz, so each
