@@ -5,14 +5,6 @@ name: Self-test
 # 0 on pass / 1 on fail, so the job conclusion mirrors the result.
 on:
   workflow_dispatch:
-  # TEMPORARY (removed after the Stage 1 test run): lets this branch trigger
-  # the workflow on push, since dispatch-by-filename needs the default branch.
-  push:
-    branches: [arena/dad76269-rocket-sim]
-    paths:
-      - ".github/workflows/selftest.yml"
-      - "scripts/**"
-      - "project.godot"
 
 jobs:
   selftest:
