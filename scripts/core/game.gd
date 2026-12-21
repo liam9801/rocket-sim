@@ -1795,6 +1795,18 @@ func _update_external_hints() -> void:
 ## Pay'n'Spray-style respray bay snapped to the road near Bay Street:
 ## pink canopy, drive in, stop, press interact. Repaints, repairs and
 ## clears the wanted level for RESPRAY_PRICE.
+## Resting at home (inside the house) heals faster than the slow natural
+## regen: the safehouse breather between jobs.
+const REST_HEAL_RATE: float = 8.0
+
+
+func _rest_heal_tick(delta: float) -> void:
+	if home == null or player == null or not home.at_home:
+		return
+	if player.health > 0.0 and not player.dying and player.health < Player.MAX_HEALTH:
+		player.health = minf(Player.MAX_HEALTH, player.health + REST_HEAL_RATE * delta)
+
+
 func _build_respray() -> void:
 	var hit: Dictionary = WorldData.nearest_road(RESPRAY_ANCHOR, 80.0)
 	if hit.is_empty():
@@ -2301,6 +2313,7 @@ func _update_mission(delta: float) -> void:
 		return
 	var on_foot: bool = (not in_vehicle) and player != null and player.active_on_foot
 	mission.update(delta, on_foot, wanted_stars)
+	_rest_heal_tick(delta)
 	if mission.talking and on_foot and player != null:
 		# Walk away from the person Liam is talking to and the chat ends.
 		var mp: Vector3 = mission.talk_anchor_pos()
@@ -2964,6 +2977,11 @@ func _selftest_tick(delta: float) -> void:
 					and not WorldData.is_water(Vector2(player.global_position.x, player.global_position.z))
 				# House life: stairs up and down, and a chat with Leah, then Zara upstairs.
 				_selftest_home_life_ok = _selftest_home_inside_ok and _selftest_home_life()
+				player.health = 40.0
+				_rest_heal_tick(2.0)
+				var heal_ok: bool = player.health > 51.0 and player.health <= Player.MAX_HEALTH
+				player.health = Player.MAX_HEALTH
+				_selftest_home_life_ok = _selftest_home_life_ok and heal_ok
 				# Leave through the inside door: back on Cruikshank St.
 				player.teleport_on_foot(home.interior_spawn_pos())
 				_interact_pressed()
