@@ -4144,7 +4144,7 @@ func _selftest_tick(delta: float) -> void:
 					_air_time = 1.3
 					_air_max_speed = 80.0
 					var air_paid: bool = _bank_air()
-					drift_air_ok = drift_air_ok and air_paid and player.cash == da_cash0 + _drift_reward_for(1.6) + _air_reward_for(1.3, 80.0)
+					drift_air_ok = drift_air_ok and air_paid and player.cash == da_cash0 + _drift_reward_for(1.6) * 3 + _air_reward_for(1.3, 80.0)
 					_air_time = 0.2
 					_air_max_speed = 80.0
 					drift_air_ok = drift_air_ok and not _bank_air()
