@@ -92,6 +92,7 @@ var _balloon_angle: float = 0.4
 var _balloon_t: float = 0.0
 var _gull_cry_timer: float = 4.0
 var _foghorns_played: int = 0
+var _beach_sets: int = 0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -472,6 +473,7 @@ func _build_world_life() -> void:
 	_build_steam_vents()
 	_build_pigeons()
 	_build_busker()
+	_build_beach_props()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -2574,6 +2576,62 @@ func _update_busker(delta: float, force_audible: bool = false) -> void:
 	_busker_notes_played += 1
 
 
+## Beach life on the sand west of Bay Street: striped towels under bright
+## umbrellas along the waterline, a couple of them with a sunbather lying
+## out. Static sets built once at load.
+func _build_beach_props() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
+	var shore: Vector2 = anchor
+	var found: bool = false
+	for i in range(48):
+		var p: Vector2 = anchor + to_water * float(i) * 25.0
+		if WorldData.is_water(p):
+			shore = p
+			found = true
+			break
+	if not found:
+		return
+	var along: Vector2 = Vector2(-to_water.y, to_water.x)
+	var base_pt: Vector2 = shore - to_water * 9.0
+	var umb_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.75, 0.20), Color(0.20, 0.60, 0.85), Color(0.30, 0.80, 0.50)]
+	var towel_cols: Array[Color] = [Color(0.85, 0.45, 0.30), Color(0.30, 0.55, 0.80), Color(0.90, 0.85, 0.70)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4711
+	var root: Node3D = Node3D.new()
+	root.name = "Beach"
+	add_child(root)
+	for k in range(4):
+		var lat: float = float(k - 2) * 13.0 + rng.randf_range(-2.0, 2.0)
+		var wp: Vector2 = base_pt + along * lat
+		if WorldData.is_water(wp):
+			continue
+		var gy: float = WorldData.driving_surface_height(wp)
+		var yaw: float = rng.randf_range(0.0, TAU)
+		var kit: MeshKit = MeshKit.new()
+		var umb_col: Color = umb_cols[k % umb_cols.size()]
+		var towel_col: Color = towel_cols[k % towel_cols.size()]
+		kit.cylinder(0.035, 2.1, Vector3(0.0, 1.05, 0.0), Color(0.75, 0.75, 0.78), 6)
+		kit.cylinder(1.15, 0.55, Vector3(0.0, 2.1, 0.0), umb_col, 8, Vector3.ZERO, 0.06)
+		kit.box(Vector3(1.8, 0.05, 0.85), Vector3(0.3, 0.03, 0.0), towel_col, Vector3(0.0, 0.12, 0.0))
+		kit.box(Vector3(1.8, 0.055, 0.22), Vector3(0.3, 0.032, 0.0), towel_col.lightened(0.35), Vector3(0.0, 0.12, 0.0))
+		var inst: MeshInstance3D = kit.commit(root, 0.8, 0.0, true, "BeachSet%d" % k)
+		inst.position = Vector3(wp.x, gy, wp.y)
+		inst.rotation.y = yaw
+		_beach_sets += 1
+		if k % 2 == 0:
+			# a sunbather lying out on the towel
+			var sun: PedMesh = PedMesh.new()
+			sun.setup(Color(0.85, 0.55, 0.40), Color(0.30, 0.45, 0.65), Color(0.72, 0.52, 0.38), Color(0.20, 0.14, 0.10), false, 0, 100 + k)
+			sun.knock_down()
+			sun.animate(10.0, 0.0, false, 0.0, true, false)
+			var fwd: Vector3 = Vector3(sin(yaw), 0.0, cos(yaw))
+			var sp: Vector2 = wp + Vector2(fwd.x, fwd.z) * 0.3
+			sun.position = Vector3(sp.x, WorldData.driving_surface_height(sp) + 0.06, sp.y)
+			sun.rotation.y = yaw + PI
+			root.add_child(sun)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -3771,6 +3829,7 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var beach_ok: bool = _beach_sets >= 3
 				var busker_ok: bool = _busker != null and _busker.has_guitar()
 				if busker_ok:
 					_busker_note_timer = 0.0
@@ -3804,11 +3863,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
