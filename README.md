@@ -66,7 +66,8 @@ the graphics pass (the runtime noise texture tiles without a seam and feeds
 the road, grass and building shaders, the street lamps and their night glow
 layer are built into the chunks, the car has its contact shadow, skid-marks
 mesh and soft smoke quads, and the glow trim is on),
-the controller bindings, the traffic (cars moving, on the road),
+the controller bindings, the traffic (cars moving, on the road, incl. vans, motorcycles,
+buses and taxis),
 the radio subtitle (and that text-to-speech is switched on), and two real
 crashes: a rear-end at about 80 km/h into a moving traffic car, and a door hit
 at about 86 km/h into a parked test car. In both, Liam's car must stay
@@ -108,6 +109,8 @@ not at random traffic. After new `class_name` scripts are added, run
 | In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
 | Close map | N or Backspace | B |
 | Graphics quality Low / Balanced / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
+| Photo mode (orbit camera, save a PNG) | Pause menu: PHOTO MODE | Pause menu: PHOTO MODE |
+| FOV / look sensitivity / invert look / speedo units | Pause menu: FOV, LOOK SENS, INVERT LOOK, SPEEDO | Pause menu (same) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
