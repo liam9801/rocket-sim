@@ -336,6 +336,12 @@ func _process(delta: float) -> void:
 	_lamp_head_mat.albedo_color.a = lerpf(0.10, 0.85, night)
 	_lamp_tail_mat.albedo_color.a = lerpf(0.08, 0.70, night)
 	_lamp_pool_mat.albedo_color.a = lerpf(0.0, 0.36, night)
+	for entry: Dictionary in _cars:
+		var car_body: RigidBody3D = entry.get("body", null) as RigidBody3D
+		if car_body != null and is_instance_valid(car_body) and car_body.has_meta("tail_mat"):
+			var tmat: StandardMaterial3D = car_body.get_meta("tail_mat") as StandardMaterial3D
+			if tmat != null:
+				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
 
 
 ## Occasional, distance-attenuated honk when a car is held up. Globally
@@ -895,8 +901,9 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)
 	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else 2.6) * delta)
 	entry["lateral"] = lateral
-	var cur_speed: float = float(entry.get("cur_speed", speed))
-	cur_speed = move_toward(cur_speed, speed, (3.2 if speed > cur_speed else 9.0) * delta)
+	var prev_speed: float = float(entry.get("cur_speed", speed))
+	var cur_speed: float = move_toward(prev_speed, speed, (3.2 if speed > prev_speed else 9.0) * delta)
+	entry["braking"] = speed < prev_speed - 0.05 and prev_speed > 0.5
 	offset += direction * cur_speed * delta
 
 	if offset > road.length + 0.5 or offset < -0.5:
@@ -1124,7 +1131,10 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	kit.box(Vector3(1.615, cabin_h * 0.66, cabin_len - 0.62), Vector3(0.0, cabin_y + 0.01, cabin_z), glass)
 	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z - cabin_len * 0.5 + 0.02), glass)
 	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z + cabin_len * 0.5 - 0.02), glass)
-	kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), paint)
+	var roof_col: Color = paint
+	if (style == 0 or style == 1 or style == 2 or style == 3 or style == 7) and randf() < 0.55:
+		roof_col = Color(0.07, 0.07, 0.08)  # contrast black roof
+	kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), roof_col)
 	# B pillar
 	kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z + 0.12), paint)
 	if style == 2:
@@ -1196,8 +1206,10 @@ func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float) -> void:
 	_add_glow_quad(st, Vector3(0.0, 0.04, -half_len - 3.6), Vector3.RIGHT, Vector3(0.0, 0.0, 1.0), 1.15, 3.6, Vector3.UP)
 	st.commit(mesh)
 	mesh.surface_set_material(0, _lamp_head_mat)
-	mesh.surface_set_material(1, _lamp_tail_mat)
+	var tail_mat: StandardMaterial3D = _lamp_tail_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(1, tail_mat)
 	mesh.surface_set_material(2, _lamp_pool_mat)
+	body.set_meta("tail_mat", tail_mat)
 	var glow: MeshInstance3D = MeshInstance3D.new()
 	glow.name = "LampGlow"
 	glow.mesh = mesh
@@ -1223,6 +1235,12 @@ func _add_glow_quad(st: SurfaceTool, center: Vector3, axis_u: Vector3, axis_v: V
 	st.add_vertex(c11)
 	st.set_uv(Vector2(0.0, 1.0))
 	st.add_vertex(c01)
+
+
+## Tail-light glow strength: dim running lights, bright when braking.
+func _tail_alpha(night: float, braking: bool) -> float:
+	var base: float = lerpf(0.08, 0.62, night)
+	return clampf(base * (3.0 if braking else 1.0), 0.0, 1.0)
 
 
 func _make_lamp_materials() -> void:
