@@ -61,6 +61,7 @@ var _respray_root: Node3D = null
 var _respray_hint_shown: bool = false
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
+var _music_on: bool = true
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
@@ -233,6 +234,7 @@ func _ready() -> void:
 	_load_game()
 	# Looping procedural music, audible while driving. Generated once at
 	# load (a 16 s loop) and paused on foot / in menus by _process.
+	_music_on = _load_music_pref()
 	_music_player = AudioStreamPlayer.new()
 	_music_player.stream = Sfx.stream("music")
 	_music_player.volume_db = -15.0
@@ -508,6 +510,8 @@ func _build_ui() -> void:
 	pause_menu.weather_requested.connect(_pause_weather)
 	pause_menu.quality_requested.connect(_pause_quality)
 	pause_menu.touch_controls_requested.connect(_toggle_touch_controls)
+	pause_menu.music_requested.connect(_toggle_music)
+	pause_menu.set_music_text(_music_on)
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -593,7 +597,7 @@ func _process(delta: float) -> void:
 		_save_timer = 30.0
 		_save_game()
 	if _music_player != null:
-		_music_player.stream_paused = not in_vehicle or _paused or _map_open
+		_music_player.stream_paused = not in_vehicle or _paused or _map_open or not _music_on
 	_update_talk_state()
 	_update_mission(delta)
 	_update_wanted(delta)
@@ -997,6 +1001,29 @@ func _apply_touch_setting() -> void:
 		pause_menu.set_touch_text(_touch_on)
 	if phone_ui != null:
 		phone_ui.touch_hint = _touch_on and _is_touch_platform()
+
+
+func _load_music_pref() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return true
+	return bool(cfg.get_value("audio", "music_on", true))
+
+
+func _save_music_pref() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("audio", "music_on", _music_on)
+	cfg.save(_quality_path())
+
+
+func _toggle_music() -> void:
+	_music_on = not _music_on
+	_save_music_pref()
+	if pause_menu != null:
+		pause_menu.set_music_text(_music_on)
+	if hud != null:
+		hud.show_toast("MUSIC: %s" % ("ON" if _music_on else "OFF"))
 
 
 func _toggle_touch_controls() -> void:
@@ -2793,14 +2820,32 @@ func _selftest_tick(delta: float) -> void:
 					_interact_pressed()
 					guard += 1
 				var extended_ok: bool = courier_ok and mission.completed_big and mission.step == MissionManager.STEP_ALL_DONE
+				# After the Big Score the courier loop repeats for the same fee.
+				var cash_before_repeat: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var repeat_ok: bool = mission.step == MissionManager.STEP_PARCEL_DELIVER
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				mission.update(0.05, true, 0)
+				repeat_ok = repeat_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_big \
+					and player.cash == cash_before_repeat + MissionManager.PARCEL_REWARD
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
-					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
-				var music_ok: bool = _music_player != null and _music_player.stream != null
+				var music_pref_before: bool = _music_on
+				_toggle_music()
+				var music_toggle_ok: bool = _music_on != music_pref_before and pause_menu.music_button_text() == ("MUSIC: OFF" if not _music_on else "MUSIC: ON")
+				_toggle_music()
+				music_toggle_ok = music_toggle_ok and _music_on == music_pref_before
+				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
 				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
-				print("SELFTEST stage2 music=%s parked=%d ao=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok)])
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok)])
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()

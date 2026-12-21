@@ -702,6 +702,4 @@ static func _chord_pad(freqs: Array, t: float) -> float:
 		var f: float = float(freqs[k])
 		var amp: float = 0.26 / (1.0 + float(k) * 0.45)
 		sum += sin(TAU * f * t + float(k) * 1.7) * amp
-		# a whisper of the octave-up shimmer keeps the pad from going flat
-		sum += sin(TAU * f * 2.0 * t + float(k)) * amp * 0.12
 	return sum * sway

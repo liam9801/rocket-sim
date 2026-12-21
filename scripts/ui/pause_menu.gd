@@ -11,6 +11,7 @@ signal time_requested
 signal weather_requested
 signal quality_requested
 signal touch_controls_requested
+signal music_requested
 signal reset_car_requested
 signal quit_requested
 
@@ -95,6 +96,7 @@ func _build() -> void:
 	_add_button(box, "weather", "WEATHER", func() -> void: weather_requested.emit())
 	_add_button(box, "quality", "QUALITY: HIGH", func() -> void: quality_requested.emit())
 	_add_button(box, "touch", "TOUCH CONTROLS: OFF", func() -> void: touch_controls_requested.emit())
+	_add_button(box, "music", "MUSIC: ON", func() -> void: music_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
@@ -187,6 +189,17 @@ func set_quality_text(tier: int) -> void:
 func set_touch_text(on: bool) -> void:
 	if _buttons.has("touch"):
 		(_buttons["touch"] as Button).text = "TOUCH CONTROLS: ON" if on else "TOUCH CONTROLS: OFF"
+
+
+func set_music_text(on: bool) -> void:
+	if _buttons.has("music"):
+		(_buttons["music"] as Button).text = "MUSIC: ON" if on else "MUSIC: OFF"
+
+
+func music_button_text() -> String:
+	if _buttons.has("music"):
+		return (_buttons["music"] as Button).text
+	return ""
 
 
 func touch_button_text() -> String:

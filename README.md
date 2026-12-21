@@ -665,7 +665,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   drives differently (hatchbacks grip, utes pull, police intercepts bite).
 - **Parked cars and music** - a dozen cars sit at the kerbs around Port
   (all stealable, and ramming one shoves it into traffic), and a laid-back
-  procedural loop plays while you drive. Aim assist snaps shots onto nearby
+  procedural loop plays while you drive (toggle it in the pause menu; the
+  choice is remembered). After the story jobs, Ishaan's courier runs
+  repeat for the same fee. Aim assist snaps shots onto nearby
   pedestrians, and baked vertex-colour ambient occlusion grounds the hero
   car with no extra draw calls.
 - **Look and sound polish** - the sky shader has a layered dome with horizon

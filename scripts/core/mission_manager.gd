@@ -423,11 +423,19 @@ func update(_delta: float, on_foot: bool, wanted: int) -> void:
 			var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
 			if pp.distance_to(_gyg_pos) <= PARCEL_ARRIVE_RANGE:
 				completed_parcel = true
-				step = STEP_BIG_ROB
-				_choose_rob_target()
-				reward.emit(PARCEL_REWARD)
-				objective_changed.emit()
-				notice.emit("COURIER DONE · +$%d · NEW JOB: BIG SCORE · rob a store" % PARCEL_REWARD)
+				if completed_big:
+					# Endless loop: after the Big Score, Ishaan keeps the
+					# courier runs coming for the same fee.
+					step = STEP_ALL_DONE
+					reward.emit(PARCEL_REWARD)
+					objective_changed.emit()
+					notice.emit("COURIER DONE · +$%d · Ishaan has another parcel whenever you are ready" % PARCEL_REWARD)
+				else:
+					step = STEP_BIG_ROB
+					_choose_rob_target()
+					reward.emit(PARCEL_REWARD)
+					objective_changed.emit()
+					notice.emit("COURIER DONE · +$%d · NEW JOB: BIG SCORE · rob a store" % PARCEL_REWARD)
 
 
 func hint_at(pos: Vector3, on_foot: bool) -> String:
@@ -455,7 +463,7 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				return "Y  Talk to Finn & Oscar  ·  hand over the cut"
 			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_ALL_DONE:
 				return "Y  Talk to Finn & Oscar"
-	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP:
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE:
 		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
 			return "Y  Talk to Ishaan"
 	return ""
@@ -542,7 +550,7 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 ## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
 func _try_ishaan_interact(flat: Vector2) -> bool:
-	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE:
 		return false
 	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
 		return false
