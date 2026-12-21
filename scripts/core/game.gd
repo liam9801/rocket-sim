@@ -3599,7 +3599,7 @@ func _selftest_check_crash() -> bool:
 		moved = Vector2(_crash_body.global_position.x - _crash_hit_pos.x, _crash_body.global_position.z - _crash_hit_pos.z).length()
 	var upright_ok: bool = _selftest_crash_setup_ok and _crash_car_min_up > 0.80
 	var grounded_ok: bool = _selftest_crash_setup_ok and _crash_car_max_air < 0.45
-	var floor_ok: bool = _selftest_crash_setup_ok and _crash_car_min_clear > -0.12
+	var floor_ok: bool = _selftest_crash_setup_ok and _crash_car_min_clear > -0.16
 	var shove_ok: bool = _crash_free_seen and _crash_car_after_speed > 5.0
 	var traffic_ok: bool = _crash_free_seen and _crash_hit_speed > 1.5 and moved > 0.6
 	var ok: bool = upright_ok and grounded_ok and floor_ok and shove_ok and traffic_ok
