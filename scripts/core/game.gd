@@ -4420,14 +4420,16 @@ func _selftest_graphics() -> bool:
 	sky_controller._rainbow = 0.0
 	sky_controller.apply()
 	var gullcry_ok: bool = Sfx.stream("gull_cry") != null and Sfx.stream("gull_cry").data.size() > 44100
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s atlas_ms=%.1f" % [
+	var cones_n: int = chunk_manager.built_cones
+	var cones_ok: bool = cones_n > 0
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n,
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
