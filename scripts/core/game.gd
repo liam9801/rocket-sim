@@ -3527,6 +3527,11 @@ func _selftest_prepare_crash() -> void:
 				var sp_chk: Vector3 = b.global_position + back_chk * 5.4
 				if _side_point_blocked(space, Vector3(sp_chk.x, WorldData.driving_surface_height(Vector2(sp_chk.x, sp_chk.z)) + 1.02, sp_chk.z)):
 					continue
+				# the launch corridor between spawn and the target's rear must
+				# be clear too (a kerbside parked car there would slow the ram)
+				var mid_chk: Vector3 = b.global_position + back_chk * 3.1
+				if _side_point_blocked(space, Vector3(mid_chk.x, WorldData.driving_surface_height(Vector2(mid_chk.x, mid_chk.z)) + 1.02, mid_chk.z)):
+					continue
 			pick = i
 			break
 		if pick >= 0:
@@ -3567,9 +3572,14 @@ func _selftest_check_crash() -> bool:
 	var shove_ok: bool = _crash_free_seen and _crash_car_after_speed > 5.0
 	var traffic_ok: bool = _crash_free_seen and _crash_hit_speed > 1.5 and moved > 0.6
 	var ok: bool = upright_ok and grounded_ok and floor_ok and shove_ok and traffic_ok
-	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f ok=%s" % [
+	var crash_style: int = -1
+	if traffic != null and _crash_body != null and is_instance_valid(_crash_body):
+		var ce2: int = traffic._entry_index_for_body(_crash_body)
+		if ce2 >= 0:
+			crash_style = int(traffic._cars[ce2].get("style", -1))
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d ok=%s" % [
 		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air,
-		_crash_car_min_clear, _crash_car_after_speed, str(ok)
+		_crash_car_min_clear, _crash_car_after_speed, crash_style, str(ok)
 	])
 	return ok
 
