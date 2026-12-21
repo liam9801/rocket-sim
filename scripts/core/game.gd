@@ -3570,6 +3570,10 @@ func _selftest_prepare_crash() -> void:
 	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
 	car._ground_ready = false
 	car.linear_velocity = -back * launch
+	# Hold the throttle through the ram, like a real drive: launched
+	# ballistically the drivetrain drag would kill the speed before the
+	# frozen traffic body registers the hit and the shove reads weak.
+	Input.action_press("accelerate")
 	_crash_launch_speed = launch
 	_crash_target_speed0 = float(entry.get("cur_speed", 0.0))
 	_crash_body = tbody
@@ -3580,6 +3584,7 @@ func _selftest_prepare_crash() -> void:
 ## Crash check: the traffic car must be shoved (free, moving), and Liam's car
 ## must stay upright and on the road (no flying, no flips).
 func _selftest_check_crash() -> bool:
+	Input.action_release("accelerate")
 	var moved: float = 0.0
 	if _crash_free_seen and _crash_body != null and is_instance_valid(_crash_body):
 		moved = Vector2(_crash_body.global_position.x - _crash_hit_pos.x, _crash_body.global_position.z - _crash_hit_pos.z).length()
