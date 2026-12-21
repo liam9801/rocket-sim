@@ -648,10 +648,14 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
 	var style_roll: int = randi() % 100
 	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else randi() % 4)
+	if style_roll >= 88 and best_road.width >= 6.5:
+		style = 6
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
 	speed = clampf(speed, 6.5, 13.8)
+	if style == 6:
+		speed *= 0.8  # buses amble
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -727,7 +731,7 @@ func steal_car(index: int) -> Dictionary:
 	_cars.remove_at(index)
 	body.queue_free()
 	var sty: int = int(entry.get("style", 0))
-	return {"transform": tf, "paint": paint, "handling_profile": 2 if sty == 4 else sty}
+	return {"transform": tf, "paint": paint, "handling_profile": 2 if sty == 4 or sty == 6 else sty}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their
@@ -1043,7 +1047,7 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		collision.position = Vector3(0.0, 0.80, 0.0)
 		return _build_motorcycle(body, kit, paint, dark, hub, head_c, tail_c)
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -1052,6 +1056,7 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var cabin_y: float = 1.20
 	var cabin_z: float = 0.20
 	var wheel_r: float = 0.33
+	var wheel_base: float = 1.35
 	match style:
 		1:
 			length = 4.05
@@ -1089,6 +1094,16 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 			cabin_y = 1.55
 			cabin_z = 0.15
 			wheel_r = 0.36
+		6:
+			length = 9.20
+			body_h = 1.55
+			body_y = 1.15
+			cabin_len = 8.20
+			cabin_h = 1.10
+			cabin_y = 1.95
+			cabin_z = -1.20
+			wheel_r = 0.46
+			wheel_base = 3.40
 	# Collision follows the body length/height (vans are longer and taller).
 	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
 	var half_len: float = length * 0.5
@@ -1140,7 +1155,7 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		_add_occupant_kit(kit, -0.36, false, cabin_z + 0.08, roof_top)
 	# wheels with hub caps
 	for sx: float in [-0.82, 0.82]:
-		for sz: float in [-1.35, 1.35]:
+		for sz: float in [-wheel_base, wheel_base]:
 			kit.cylinder(wheel_r, 0.22, Vector3(sx, wheel_r, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
