@@ -135,6 +135,13 @@ static func set_night(amount: float) -> void:
 
 static func set_wetness(amount: float) -> void:
 	road().set_shader_parameter("wetness", amount)
+	# Wet asphalt mirrors street lights: lamp pools and lenses brighten.
+	glow().set_shader_parameter("wet_boost", lerpf(1.0, 1.55, amount))
+
+
+## Rain rings on the water surface while rain is falling (0 = calm day).
+static func set_rain_rings(amount: float) -> void:
+	water().set_shader_parameter("rain_rings", amount)
 
 
 ## Low quality switches the world shaders to their cheaper paths (fewer noise

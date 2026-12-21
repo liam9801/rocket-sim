@@ -39,6 +39,7 @@ var _last_night: float = -1.0
 ## 0 = full day, 1 = full night. Read by TrafficManager for lamp glows.
 var night_factor: float = 0.0
 var _last_wetness: float = -1.0
+var _last_rain_rings: float = -1.0
 
 
 func setup(p_sun: DirectionalLight3D, p_environment: Environment, p_sky: ShaderMaterial) -> void:
@@ -240,3 +241,6 @@ func apply() -> void:
 	if absf(night - _last_night) > 0.012:
 		_last_night = night
 		WorldMaterials.set_night(night)
+	if absf(rain_amount - _last_rain_rings) > 0.02:
+		_last_rain_rings = rain_amount
+		WorldMaterials.set_rain_rings(rain_amount)

@@ -3933,13 +3933,22 @@ func _selftest_graphics() -> bool:
 	_apply_quality_tier(QUALITY_LOW)
 	var msaa_low_ok: bool = get_viewport().msaa_3d == Viewport.MSAA_DISABLED
 	_apply_quality_tier(saved_tier)
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s atlas_ms=%.1f" % [
+	# Rain rings on the water and the wet-road glow boost round-trip.
+	WorldMaterials.set_rain_rings(0.66)
+	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
+	WorldMaterials.set_rain_rings(0.0)
+	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
+	WorldMaterials.set_wetness(0.8)
+	var wetglow_ok: bool = is_equal_approx(float(WorldMaterials.road().get_shader_parameter("wetness")), 0.8) \
+		and float(WorldMaterials.glow().get_shader_parameter("wet_boost")) > 1.3
+	WorldMaterials.set_wetness(old_wet)
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
-		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok),
+		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
