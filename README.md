@@ -603,13 +603,13 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   24). Pause menu > QUALITY or the GFX touch button cycles **Low** (shadows
   off, glow off, 55 % 3D render scale, 470 m view, lighter rain, 10 traffic
   cars, simpler shaders, speed post pass off), **Balanced** (locked 30 FPS
-  on touch devices, shadows out to 180 m, glow, 620 m view, 70 % render
+  on touch devices, shadows out to 180 m, glow, 620 m view, 66 % render
   scale, 520 rain drops, 13 cars, detailed world shaders with a cheap sky)
   and **High** (near shadows out to 230 m, glow, 800 m view, 78 % render
   scale on touch / 100 % on desktop, 16 cars). On touch devices the sun
   shadow atlas is 2048 (desktop 4096) and glow blurs two levels instead of
   three, to save fill on the tablet chip. Touch devices cap the engine at
-  30 FPS so a powerful iPad does not hold 60 FPS at full render scale| 70 % render resolution| 16 cars| 620 m view| 180 m sun shadows and a cheaper sky. So a fresh start on the Air is already close to the old High look, but far steadier; and on the desktop monitor it starts on High, full resolution.
+  30 FPS so a powerful iPad does not hold 60 FPS at full render scale| 66 % render resolution| 16 cars| 620 m view| 180 m sun shadows and a cheaper sky. So a fresh start on the Air is already close to the old High look, but far steadier; and on the desktop monitor it starts on High, full resolution.
 - **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
   clear, sunny morning (dry roads); press Y or use RAIN to cycle to overcast,
   drizzle or rain. Rain adds camera-following
@@ -790,7 +790,7 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   touch devices. Traffic evade/follow decisions and police sight raycasts
   run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
   pedestrians re-check their footpath side at about 5 Hz, which frees CPU
-  for the frame budget. Base 3D render scale is 55 % on Low, 70 % on touch
+  for the frame budget. Base 3D render scale is 55 % on Low, 66 % on touch
   Balanced and 78 % on touch High (100 % on desktop High); MSAA stays off.
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a

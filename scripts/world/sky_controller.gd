@@ -36,6 +36,8 @@ var _target_cloud_boost: float = 0.0
 var _target_fog_multiplier: float = 1.0
 var _target_sun_multiplier: float = 1.0
 var _last_night: float = -1.0
+## 0 = full day, 1 = full night. Read by TrafficManager for lamp glows.
+var night_factor: float = 0.0
 var _last_wetness: float = -1.0
 
 
@@ -166,6 +168,7 @@ func apply() -> void:
 	var daylight: float = clampf(sin(angle) * 1.7, 0.0, 1.0)
 	var horizon_glow: float = clampf(1.0 - absf(elevation) / 16.0, 0.0, 1.0)
 	var night: float = clampf(1.0 - daylight * 1.35, 0.0, 1.0)
+	night_factor = night
 	var golden: float = horizon_glow * daylight
 
 	# Sky dome colours: deep blue night, rich blue day, violet zenith and a
@@ -195,7 +198,7 @@ func apply() -> void:
 		# Moonlight from the far side of the sky keeps night streets readable
 		# once the sun is down. No shadows, so it costs almost nothing.
 		moon.rotation_degrees = Vector3(-48.0, azimuth + 150.0, 0.0)
-		moon.light_energy = 0.26 * clampf((night - 0.25) * 1.8, 0.0, 1.0) * lerpf(1.0, 0.45, rain_amount)
+		moon.light_energy = 0.42 * clampf((night - 0.25) * 1.8, 0.0, 1.0) * lerpf(1.0, 0.55, rain_amount)
 		moon.visible = moon.light_energy > 0.005
 
 	var cloud_amount: float = clampf(0.30 + 0.18 * (1.0 - daylight) + _cloud_boost, 0.0, 1.0)
@@ -214,10 +217,10 @@ func apply() -> void:
 	# fog takes the horizon colour so distant city blocks melt into the sky.
 	var rain_fog: Color = Color(0.40, 0.45, 0.52)
 	environment.background_energy_multiplier = lerpf(1.0, 0.62, night) * lerpf(1.0, 0.84, rain_amount)
-	environment.ambient_light_energy = lerpf(1.0, 0.46, night) * lerpf(1.0, 0.88, rain_amount)
+	environment.ambient_light_energy = lerpf(1.0, 0.62, night) * lerpf(1.0, 0.92, rain_amount)
 	environment.ambient_light_color = horizon.lerp(Color(0.36, 0.44, 0.64), night * 0.55).lerp(rain_fog, rain_amount * 0.30)
 	environment.fog_light_color = horizon.lerp(rain_fog, rain_amount * 0.60)
-	environment.fog_light_energy = lerpf(1.0, 0.52, night) * lerpf(1.0, 0.86, rain_amount)
+	environment.fog_light_energy = lerpf(1.0, 0.58, night) * lerpf(1.0, 0.88, rain_amount)
 	environment.fog_density = view_fog_density * _fog_multiplier
 	environment.fog_sky_affect = lerpf(0.35, 0.55, rain_amount)
 	environment.fog_aerial_perspective = lerpf(0.25, 0.40, 1.0 - night)

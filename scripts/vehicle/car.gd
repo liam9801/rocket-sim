@@ -144,6 +144,7 @@ const CRASH_COOLDOWN: float = 0.35
 const DAMAGE_BUCKET: float = 12.0
 const LIGHT_DAMAGE: float = 65.0
 const MAX_FX: int = 44
+const MAX_FX_POOL: int = 24
 
 var paint_color: Color = Color(0.62, 0.07, 0.08)
 
@@ -221,10 +222,19 @@ var _door_target: float = 0.0
 var _door_hold: float = 0.0
 var _body_instance: MeshInstance3D = null
 var _damage_bucket: int = 0
+## Damage mesh rebuilds are deferred and coalesced: rebuilding the whole
+## lofted body inside the crash moment caused a sharp FPS dip on iPad.
+var _pending_damage_bucket: int = -1
+var _damage_rebuild_t: float = 0.0
+var _headlight_pool: MeshInstance3D = null
 var _contact_impact: float = 0.0
 var _contact_point: Vector3 = Vector3.ZERO
 var _contact_normal: Vector3 = Vector3.UP
 var _fx: Array[Dictionary] = []
+## Pooled spark/puff instances, reused instead of allocating a node per
+## spark (floor scrapes can spawn ~100/s while sliding).
+var _spark_pool: Array[MeshInstance3D] = []
+var _puff_pool: Array[MeshInstance3D] = []
 ## Sparks thrown so far. The self-test reads it to check floor scrapes.
 var fx_sparks_spawned: int = 0
 ## Torque-cut time chosen by the last `auto_shift()` call, seconds.
@@ -336,11 +346,12 @@ func _ready() -> void:
 	for side: float in [-1.0, 1.0]:
 		var light: SpotLight3D = SpotLight3D.new()
 		light.position = Vector3(0.52 * side, 0.60, -2.05)
-		light.rotation_degrees = Vector3(-6.0, 0.0, 0.0)
-		light.spot_range = 55.0
-		light.spot_angle = 32.0
-		light.light_energy = 3.0
-		light.light_color = Color(0.92, 0.95, 1.0)
+		light.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
+		light.spot_range = 80.0
+		light.spot_angle = 40.0
+		light.spot_attenuation = 0.65
+		light.light_energy = 6.5
+		light.light_color = Color(1.0, 0.94, 0.82)
 		light.shadow_enabled = false
 		light.visible = false
 		add_child(light)
@@ -422,6 +433,7 @@ func respawn() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_update_damage_rebuild(delta)
 	_move_velocity = linear_velocity
 	_update_road_floor()
 	_read_input(delta)
@@ -660,9 +672,29 @@ func _refresh_damage_state(force: bool = false) -> void:
 
 func _refresh_body_damage(force: bool = false) -> void:
 	var bucket: int = clampi(int(floor(damage / DAMAGE_BUCKET)), 0, 8)
-	if not force and bucket == _damage_bucket:
+	if force:
+		_pending_damage_bucket = -1
+		_damage_bucket = bucket
+		if _body_instance != null and is_instance_valid(_body_instance):
+			_body_instance.mesh = CarMesh.build_body(paint_color, damage)
 		return
-	_damage_bucket = bucket
+	if bucket == _damage_bucket and _pending_damage_bucket < 0:
+		return
+	# Defer: a hard crash can cross several damage buckets in a burst, and
+	# rebuilding the lofted body mesh synchronously in that moment caused
+	# a sharp FPS dip on iPad. Coalesce into one rebuild just after.
+	_pending_damage_bucket = bucket
+	_damage_rebuild_t = 0.22
+
+
+func _update_damage_rebuild(delta: float) -> void:
+	if _pending_damage_bucket < 0:
+		return
+	_damage_rebuild_t -= delta
+	if _damage_rebuild_t > 0.0:
+		return
+	_damage_bucket = _pending_damage_bucket
+	_pending_damage_bucket = -1
 	if _body_instance != null and is_instance_valid(_body_instance):
 		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
 
@@ -1277,7 +1309,9 @@ func set_headlights(enabled: bool) -> void:
 		var light: SpotLight3D = _headlights[i]
 		var broken: bool = damage >= LIGHT_DAMAGE and i == 0
 		light.visible = enabled and not broken
-		light.light_energy = 3.0 * dim
+		light.light_energy = 6.5 * dim
+	if _headlight_pool != null and is_instance_valid(_headlight_pool):
+		_headlight_pool.visible = enabled
 
 
 func toggle_headlights() -> void:
@@ -1315,6 +1349,41 @@ func _build_fx() -> void:
 	# small sphere, with a round alpha mask so the edge fades out.
 	_fx_puff_mesh = QuadMesh.new()
 	_fx_puff_mesh.size = Vector2(0.62, 0.62)
+	# Fake headlight pool on the road ahead (additive, no light cost):
+	# keeps the lit stretch readable past where the spotlights fade.
+	var pool_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pool_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pool_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pool_mat.albedo_texture = CarMesh.beam_texture()
+	pool_mat.albedo_color = Color(1.0, 0.9, 0.7, 0.34)
+	var pool_st: SurfaceTool = SurfaceTool.new()
+	pool_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p_nl: Vector3 = Vector3(-1.2, 0.05, -2.1)
+	var p_nr: Vector3 = Vector3(1.2, 0.05, -2.1)
+	var p_fr: Vector3 = Vector3(1.2, 0.05, -10.5)
+	var p_fl: Vector3 = Vector3(-1.2, 0.05, -10.5)
+	pool_st.set_uv(Vector2(0.0, 1.0))
+	pool_st.add_vertex(p_nl)
+	pool_st.set_uv(Vector2(1.0, 1.0))
+	pool_st.add_vertex(p_nr)
+	pool_st.set_uv(Vector2(1.0, 0.0))
+	pool_st.add_vertex(p_fr)
+	pool_st.set_uv(Vector2(0.0, 1.0))
+	pool_st.add_vertex(p_nl)
+	pool_st.set_uv(Vector2(1.0, 0.0))
+	pool_st.add_vertex(p_fr)
+	pool_st.set_uv(Vector2(0.0, 0.0))
+	pool_st.add_vertex(p_fl)
+	_headlight_pool = MeshInstance3D.new()
+	_headlight_pool.name = "HeadlightPool"
+	_headlight_pool.mesh = pool_st.commit()
+	_headlight_pool.material_override = pool_mat
+	_headlight_pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_headlight_pool.visible = false
+	add_child(_headlight_pool)
 
 
 ## Soft oval contact shadow under the car. Low quality has no sun shadows, so
@@ -1440,47 +1509,87 @@ func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
 	return mat
 
 
-func _add_fx_node(node: Node3D, pos: Vector3, ttl: float, velocity: Vector3, gravity: float, grow: float, spin: Vector3, drag: float) -> void:
+func _add_fx_node(node: Node3D, pos: Vector3, ttl: float, velocity: Vector3, gravity: float, grow: float, spin: Vector3, drag: float, kind: String = "puff") -> void:
 	if _fx.size() >= MAX_FX:
 		var oldest: Dictionary = _fx.pop_front() as Dictionary
 		var old_node: Node3D = oldest.get("node") as Node3D
 		if old_node != null and is_instance_valid(old_node):
-			old_node.queue_free()
-	var parent: Node = get_parent()
-	if parent == null:
-		parent = self
-	parent.add_child(node)
+			_recycle_fx(old_node, String(oldest.get("kind", "puff")))
+	if node.get_parent() == null:
+		var parent: Node = get_parent()
+		if parent == null:
+			parent = self
+		parent.add_child(node)
+	node.visible = true
 	node.top_level = true
 	node.global_position = pos
 	_fx.append({
 		"node": node, "ttl": ttl, "life": ttl, "vel": velocity,
 		"gravity": gravity, "grow": grow, "spin": spin, "drag": drag,
-		"base_scale": node.scale,
+		"base_scale": node.scale, "kind": kind,
 	})
+
+
+func _recycle_fx(node: Node3D, kind: String) -> void:
+	var inst: MeshInstance3D = node as MeshInstance3D
+	if inst == null or not is_instance_valid(inst):
+		return
+	inst.visible = false
+	inst.scale = Vector3.ONE
+	var pool: Array[MeshInstance3D] = _spark_pool if kind == "spark" else _puff_pool
+	if pool.size() < MAX_FX_POOL:
+		pool.append(inst)
+	else:
+		inst.queue_free()
+
+
+func _take_fx(kind: String) -> MeshInstance3D:
+	var pool: Array[MeshInstance3D] = _spark_pool if kind == "spark" else _puff_pool
+	while not pool.is_empty():
+		var inst: MeshInstance3D = pool.pop_back() as MeshInstance3D
+		if inst != null and is_instance_valid(inst):
+			return inst
+	return null
+
+
+## Prime the crash-effect shaders and pools at spawn (underground and
+## unseen) so the first real crash does not hitch on shader compilation
+## or node allocation. Called by Game once the car is placed at spawn.
+func warmup_fx() -> void:
+	var below: Vector3 = global_position + Vector3(0.0, -3.0, 0.0)
+	_spawn_spark(below, Vector3.ZERO, 1.0, 0.5)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_dust_mat, 0.5, 0.0)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_smoke_mat, 0.5, 0.0)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_engine_mat, 0.5, 0.0)
 
 
 func _spawn_smoke_puff(pos: Vector3, velocity: Vector3, scale: float, material: StandardMaterial3D, ttl: float, grow: float) -> void:
 	if _fx_puff_mesh == null:
 		return
-	var puff: MeshInstance3D = MeshInstance3D.new()
-	puff.mesh = _fx_puff_mesh
+	var puff: MeshInstance3D = _take_fx("puff")
+	if puff == null:
+		puff = MeshInstance3D.new()
+		puff.mesh = _fx_puff_mesh
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	puff.material_override = material
-	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	puff.scale = Vector3.ONE * scale
-	_add_fx_node(puff, pos, ttl, velocity, -0.55, grow, Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)), 1.4)
+	puff.rotation = Vector3.ZERO
+	_add_fx_node(puff, pos, ttl, velocity, -0.55, grow, Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)), 1.4, "puff")
 
 
 func _spawn_spark(pos: Vector3, velocity: Vector3, scale: float, ttl: float) -> void:
 	if _fx_spark_mesh == null:
 		return
 	fx_sparks_spawned += 1
-	var spark: MeshInstance3D = MeshInstance3D.new()
-	spark.mesh = _fx_spark_mesh
+	var spark: MeshInstance3D = _take_fx("spark")
+	if spark == null:
+		spark = MeshInstance3D.new()
+		spark.mesh = _fx_spark_mesh
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spark.material_override = _fx_spark_mat
-	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spark.scale = Vector3.ONE * scale
 	spark.rotation = Vector3(randf_range(0.0, TAU), randf_range(0.0, TAU), randf_range(0.0, TAU))
-	_add_fx_node(spark, pos, ttl, velocity, 9.0, 0.0, Vector3(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0), randf_range(-12.0, 12.0)), 0.4)
+	_add_fx_node(spark, pos, ttl, velocity, 9.0, 0.0, Vector3(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0), randf_range(-12.0, 12.0)), 0.4, "spark")
 
 
 func _spawn_crash_fx(point: Vector3, normal: Vector3, strength: float) -> void:
@@ -1506,7 +1615,7 @@ func _update_fx(delta: float) -> void:
 		var ttl: float = float(entry["ttl"]) - delta
 		if ttl <= 0.0 or node == null or not is_instance_valid(node):
 			if node != null and is_instance_valid(node):
-				node.queue_free()
+				_recycle_fx(node, String(entry.get("kind", "puff")))
 			_fx.remove_at(i)
 			continue
 		entry["ttl"] = ttl
@@ -1532,7 +1641,7 @@ func _clear_fx() -> void:
 	for entry: Dictionary in _fx:
 		var node: Node3D = entry.get("node") as Node3D
 		if node != null and is_instance_valid(node):
-			node.queue_free()
+			_recycle_fx(node, String(entry.get("kind", "puff")))
 	_fx.clear()
 
 

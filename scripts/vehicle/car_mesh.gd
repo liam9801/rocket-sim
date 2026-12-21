@@ -196,6 +196,8 @@ static func caliper_material() -> StandardMaterial3D:
 const SOFT_MASK_SIZE: int = 64
 static var _soft_puff: ImageTexture = null
 static var _blob_shadow: ImageTexture = null
+static var _glow_tex: ImageTexture = null
+static var _beam_tex: ImageTexture = null
 
 
 ## Round white puff with alpha falling smoothly to zero at the edge. Used on
@@ -204,6 +206,38 @@ static func soft_puff_texture() -> ImageTexture:
 	if _soft_puff == null:
 		_soft_puff = _radial_mask(SOFT_MASK_SIZE, Color(1.0, 1.0, 1.0), 1.0)
 	return _soft_puff
+
+
+## Soft white radial falloff for additive lamp glows (head/tail lights).
+static func glow_texture() -> ImageTexture:
+	if _glow_tex == null:
+		_glow_tex = _radial_mask(SOFT_MASK_SIZE, Color(1.0, 1.0, 1.0), 1.0)
+	return _glow_tex
+
+
+## Headlight beam pool for the road ahead: brightest at the bottom of the
+## texture (v=1, nearest the car) fading forward, soft side falloff.
+static func beam_texture() -> ImageTexture:
+	if _beam_tex != null:
+		return _beam_tex
+	var size: int = SOFT_MASK_SIZE
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(size * size * 4)
+	for y in range(size):
+		var v: float = float(y) / float(size - 1)
+		var along: float = pow(v, 1.7)
+		for x in range(size):
+			var u: float = float(x) / float(size - 1)
+			var side: float = pow(sin(u * PI), 0.8)
+			var a: float = clampf(along * side, 0.0, 1.0)
+			var idx: int = (y * size + x) * 4
+			bytes[idx] = 255
+			bytes[idx + 1] = 255
+			bytes[idx + 2] = 255
+			bytes[idx + 3] = int(round(a * 255.0))
+	var image: Image = Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, bytes)
+	_beam_tex = ImageTexture.create_from_image(image)
+	return _beam_tex
 
 
 ## Dark oval contact shadow for under the car: near-black with a soft alpha

@@ -69,6 +69,8 @@ const PAINTS: Array[Color] = [
 
 var target: Node3D
 var player_car: Car
+## Set by Game; drives lamp-glow brightness at night.
+var sky: SkyController
 var max_cars: int = MAX_CARS
 
 var _cars: Array[Dictionary] = []
@@ -82,6 +84,11 @@ var _recycled: int = 0
 var _junction_turns: int = 0
 var _u_turns: int = 0
 var _tick_frame: int = 0
+## Shared lamp-glow materials for every traffic car (one draw call each).
+var _lamp_head_mat: StandardMaterial3D = null
+var _lamp_tail_mat: StandardMaterial3D = null
+var _lamp_pool_mat: StandardMaterial3D = null
+var _lamp_t: float = 0.0
 
 
 func _ready() -> void:
@@ -310,6 +317,17 @@ func _drive_free(entry: Dictionary, delta: float) -> void:
 	body.freeze = true
 	body.linear_velocity = Vector3.ZERO
 	body.angular_velocity = Vector3.ZERO
+
+
+func _process(delta: float) -> void:
+	_lamp_t -= delta
+	if _lamp_t > 0.0 or _lamp_head_mat == null:
+		return
+	_lamp_t = 0.25
+	var night: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+	_lamp_head_mat.albedo_color.a = lerpf(0.10, 0.85, night)
+	_lamp_tail_mat.albedo_color.a = lerpf(0.08, 0.70, night)
+	_lamp_pool_mat.albedo_color.a = lerpf(0.0, 0.36, night)
 
 
 func _physics_process(delta: float) -> void:
@@ -961,7 +979,75 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 			kit.cylinder(wheel_r, 0.22, Vector3(sx, wheel_r, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
+	_add_lamp_glow(body, half_len, top_y)
 	return body
+
+
+## Additive lamp glows + headlight pool for one traffic car. The vertex
+## -coloured body mesh above has no emission, so at night traffic was
+## nearly invisible; these shared-material quads fix that for 1 draw call.
+func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float) -> void:
+	if _lamp_head_mat == null:
+		_make_lamp_materials()
+	var mesh: ArrayMesh = ArrayMesh.new()
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx: float in [-0.58, 0.58]:
+		_add_glow_quad(st, Vector3(sx, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.34, 0.19, Vector3(0.0, 0.0, -1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx: float in [-0.58, 0.58]:
+		_add_glow_quad(st, Vector3(sx, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.32, 0.17, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(0.0, 0.04, -half_len - 3.6), Vector3.RIGHT, Vector3(0.0, 0.0, 1.0), 1.15, 3.6, Vector3.UP)
+	st.commit(mesh)
+	mesh.surface_set_material(0, _lamp_head_mat)
+	mesh.surface_set_material(1, _lamp_tail_mat)
+	mesh.surface_set_material(2, _lamp_pool_mat)
+	var glow: MeshInstance3D = MeshInstance3D.new()
+	glow.name = "LampGlow"
+	glow.mesh = mesh
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(glow)
+
+
+func _add_glow_quad(st: SurfaceTool, center: Vector3, axis_u: Vector3, axis_v: Vector3, hu: float, hv: float, normal: Vector3) -> void:
+	var c00: Vector3 = center - axis_u * hu - axis_v * hv
+	var c10: Vector3 = center + axis_u * hu - axis_v * hv
+	var c11: Vector3 = center + axis_u * hu + axis_v * hv
+	var c01: Vector3 = center - axis_u * hu + axis_v * hv
+	st.set_normal(normal)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(c00)
+	st.set_uv(Vector2(1.0, 0.0))
+	st.add_vertex(c10)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c11)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(c00)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c11)
+	st.set_uv(Vector2(0.0, 1.0))
+	st.add_vertex(c01)
+
+
+func _make_lamp_materials() -> void:
+	_lamp_head_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.93, 0.78, 0.10))
+	_lamp_tail_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.16, 0.10, 0.08))
+	_lamp_pool_mat = _make_glow_material(CarMesh.beam_texture(), Color(1.0, 0.86, 0.62, 0.0))
+
+
+func _make_glow_material(tex: Texture2D, col: Color) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = tex
+	mat.albedo_color = col
+	return mat
 
 
 func _add_occupant_kit(kit: MeshKit, x: float, is_driver: bool, cab_z: float, roof_top: float) -> void:

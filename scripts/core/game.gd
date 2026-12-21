@@ -29,7 +29,7 @@ var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var _post_rect: ColorRect
 ## Graphics quality tiers, lowest to highest. Balanced is the first-launch
-## default on touch devices (iPad Air class): locked 30 FPS with a 70 % 3D
+## default on touch devices (iPad Air class): locked 30 FPS with a 66 % 3D
 ## render scale, shadows and a mid-length view. The governor below trims
 ## resolution, view, cars, people and rain further if a device still lags.
 const QUALITY_LOW: int = 0
@@ -48,6 +48,9 @@ var _perf_clock: int = 0
 var _perf_frames: int = 0
 var _perf_trim: int = 0
 var _perf_grace_until: int = 0
+var _perf_grace_hard_until: int = 0
+var _perf_last_pos: Vector2 = Vector2.ZERO
+var _perf_pos_init: bool = false
 var _low_fps_time: float = 0.0
 var _high_fps_time: float = 0.0
 var surface: WorldSurface
@@ -71,7 +74,7 @@ const LOW_RENDER_SCALE: float = 0.55
 const MOBILE_HIGH_RENDER_SCALE: float = 0.78
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
 ## Per-tier 3D render scales: [LOW, BALANCED, HIGH].
-const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.70, 0.78]
+const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.66, 0.78]
 const TIER_DESKTOP_SCALES: Array[float] = [0.55, 0.80, 1.0]
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
@@ -89,6 +92,13 @@ const PERF_RELAX_FPS: float = 42.0
 ## exceeding it (which a capped engine never does).
 const PERF_LOW_FPS_LOCKED: float = 26.5
 const PERF_RELAX_FPS_LOCKED: float = 29.2
+## Seconds the governor stays hands-off after a quality change / first
+## load while chunks stream in (on-device testing showed the old 1 s let
+## transient build hitches slash the render scale, then take ~a minute
+## of slow relax steps to climb back). Stationary streaming may extend
+## the grace up to PERF_GRACE_MAX while the build queue drains.
+const PERF_GRACE_APPLY: float = 8.0
+const PERF_GRACE_MAX: float = 25.0
 const PERF_TRIM_LEVELS: int = 3
 ## Trim steps per tier: [0] is that tier's default; [3] is the lightest city.
 ## Low keeps TRIM_CARS / TRIM_PEDS names for the self-test. Ped caps now rise
@@ -207,6 +217,8 @@ func _ready() -> void:
 		spawn_t = home.drive_spawn_transform()
 	player.setup_pickups(spawn_t)
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
+	if car != null:
+		car.warmup_fx()
 	_sync_mission_ui()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	if not Input.get_connected_joypads().is_empty():
@@ -415,6 +427,7 @@ func _build_traffic() -> void:
 	add_child(traffic)
 	traffic.target = car
 	traffic.player_car = car
+	traffic.sky = sky_controller
 
 
 func _build_ui() -> void:
@@ -1012,7 +1025,7 @@ func _toggle_quality() -> void:
 			QUALITY_LOW:
 				text = "LOW · shadows/glow off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS
 			QUALITY_BALANCED:
-				var how: String = "locked 30 FPS, 70%% render" if _is_touch_platform() else "80%% render"
+				var how: String = "locked 30 FPS, 66%% render" if _is_touch_platform() else "80%% render"
 				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
 			_:
 				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
@@ -1067,8 +1080,10 @@ func _apply_quality_tier(tier: int) -> void:
 	_perf_reset_clock()
 	_low_fps_time = 0.0
 	_high_fps_time = 0.0
-	# Ignore the first second while chunks stream in after a quality change.
-	_perf_grace_until = Time.get_ticks_usec() + 1000000
+	# Stay hands-off while chunks stream in after a quality change/load.
+	var grace_now: int = Time.get_ticks_usec()
+	_perf_grace_until = grace_now + int(PERF_GRACE_APPLY * 1000000.0)
+	_perf_grace_hard_until = grace_now + int(PERF_GRACE_MAX * 1000000.0)
 	_apply_trim()
 
 
@@ -1104,6 +1119,20 @@ func _perf_reset_clock() -> void:
 	_perf_frames = 0
 
 
+## Keep the governor hands-off for a few more seconds (teleports,
+## respawns, interior jumps) while the world streams in around Liam.
+func _perf_extend_grace(seconds: float) -> void:
+	var until: int = Time.get_ticks_usec() + int(seconds * 1000000.0)
+	_perf_grace_until = maxi(_perf_grace_until, until)
+	_perf_grace_hard_until = maxi(_perf_grace_hard_until, until)
+
+
+func _perf_player_slow() -> bool:
+	if in_vehicle and car != null and is_instance_valid(car):
+		return car.linear_velocity.length() < 3.0
+	return true
+
+
 ## 30 FPS governor. It counts real frames over half-second windows (wall clock,
 ## so slow-motion moments do not fool it). Below the low threshold it lowers the
 ## 3D render scale at once; at the floor it steps the trim down (Low/Balanced)
@@ -1112,13 +1141,28 @@ func _perf_reset_clock() -> void:
 ## so the frame rate stays steady instead of swinging. On locked-30 touch
 ## devices the relax threshold is "holding the cap" (29.2 FPS measured), since
 ## a capped engine can never exceed 30; settings then creep back up after
-## 6-8 s of stable capped frames and step down again if that overshoots.
+## 4-5 s of stable capped frames and step down again if that overshoots.
+## It also stays hands-off for several seconds after loading, a quality
+## change, or a teleport while chunks stream in, so transient build
+## hitches do not trigger minutes of recovery steps.
 func _update_performance(_delta: float) -> void:
 	if _selftest or _paused or _map_open or _shop_open or _dying_active:
 		_perf_reset_clock()
 		return
 	var now: int = Time.get_ticks_usec()
+	# Teleports (respawn, interiors, tow-to-road) jump the player across
+	# the map: forgive the streaming hitch that follows.
+	if player != null and is_instance_valid(player):
+		var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+		if _perf_pos_init and pp.distance_to(_perf_last_pos) > 80.0:
+			_perf_extend_grace(6.0)
+		_perf_last_pos = pp
+		_perf_pos_init = true
 	if _perf_grace_until > now:
+		# Parked/paused streaming (first load, quality switch while stopped)
+		# can drag on; keep forgiving while the queue drains, capped.
+		if now < _perf_grace_hard_until and chunk_manager != null and chunk_manager.pending_chunk_count() > 20 and _perf_player_slow():
+			_perf_grace_until = now + 1000000
 		_perf_clock = 0
 		_perf_frames = 0
 		return
@@ -1175,13 +1219,13 @@ func _update_performance(_delta: float) -> void:
 		if _perf_trim > 0:
 			# Locked devices can never go far above the cap, so holding the
 			# cap steadily for 8 s is their signal to give trim back.
-			var trim_ready: bool = _high_fps_time >= 8.0 and (_fps_locked_30 or fps > PERF_RELAX_FPS + 8.0)
+			var trim_ready: bool = _high_fps_time >= (5.0 if _fps_locked_30 else 8.0) and (_fps_locked_30 or fps > PERF_RELAX_FPS + 8.0)
 			if trim_ready:
 				_perf_trim -= 1
 				_high_fps_time = 0.0
 				trim_changed = true
-		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= (6.0 if _fps_locked_30 else 4.0):
-			_render_scale = minf(_base_render_scale, _render_scale + 0.03)
+		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= (4.0 if _fps_locked_30 else 3.0):
+			_render_scale = minf(_base_render_scale, _render_scale + 0.04)
 			_high_fps_time = 0.0
 			scale_changed = true
 	else:
