@@ -93,7 +93,7 @@ const LOW_RENDER_SCALE: float = 0.55
 const MOBILE_HIGH_RENDER_SCALE: float = 0.78
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
 ## Per-tier 3D render scales: [LOW, BALANCED, HIGH].
-const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.66, 0.78]
+const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.60, 0.72]
 const TIER_DESKTOP_SCALES: Array[float] = [0.55, 0.80, 1.0]
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
@@ -242,9 +242,15 @@ func _ready() -> void:
 	if home != null:
 		spawn_t = home.drive_spawn_transform()
 	player.setup_pickups(spawn_t)
+	if _selftest and chunk_manager != null:
+		chunk_manager.stream_ramp_enabled = false
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
 	if car != null:
 		car.warmup_fx()
+	# Synthesise the common one-shot sounds now, at load, so the first
+	# crash / honk / door does not hitch while its WAV is built.
+	for kind: String in ["crash", "horn", "door", "thump", "cash", "punch"]:
+		Sfx.stream(kind)
 	# Restore the autosave (cash/health/weapons/position/mission/time).
 	_load_game()
 	# Looping procedural music, audible while driving. Generated once at
@@ -1502,7 +1508,7 @@ func _toggle_quality() -> void:
 			QUALITY_LOW:
 				text = "LOW · shadows/glow off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS
 			QUALITY_BALANCED:
-				var how: String = "locked 30 FPS, 66%% render" if _is_touch_platform() else "80%% render"
+				var how: String = "locked 30 FPS, 60%% render" if _is_touch_platform() else "80%% render"
 				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
 			_:
 				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
@@ -1523,8 +1529,13 @@ func _apply_quality_tier(tier: int) -> void:
 	# 60 only heats the chip until it throttles. Desktop keeps the 60 cap.
 	_fps_locked_30 = touch
 	Engine.max_fps = 30 if _fps_locked_30 else 60
+	# Cap physics catch-up steps: without this, a slow frame demands a
+	# burst of physics ticks that eats the CPU the render needs, and
+	# the frame rate spirals instead of recovering. The game simply
+	# dilates time slightly under heavy load. (CI keeps the default.)
+	Engine.max_physics_steps_per_frame = 8 if _selftest else 3
 	if world_environment != null and world_environment.environment != null:
-		world_environment.environment.glow_enabled = not _quality_low
+		world_environment.environment.glow_enabled = not _quality_low and not touch
 	_base_render_scale = (TIER_TOUCH_SCALES if touch else TIER_DESKTOP_SCALES)[_quality_tier]
 	_render_scale = _base_render_scale
 	if get_viewport() != null:
@@ -1654,9 +1665,9 @@ func _update_performance(_delta: float) -> void:
 	var frames: int = _perf_frames
 	_perf_clock = now
 	_perf_frames = 0
-	if span > 2.0:
-		# A long hitch (resuming the app, a chunk build) is not a frame rate.
-		return
+	# Long windows (a hitch, a chunk build) still count as low-FPS evidence
+	# below, with the credited time capped, so a device that is genuinely
+	# struggling trims promptly instead of the governor looking away.
 	var fps: float = float(frames) / span
 	var low_fps: float = PERF_LOW_FPS_LOCKED if _fps_locked_30 else PERF_LOW_FPS
 	var relax_fps: float = PERF_RELAX_FPS_LOCKED if _fps_locked_30 else PERF_RELAX_FPS
@@ -1664,7 +1675,7 @@ func _update_performance(_delta: float) -> void:
 	var trim_changed: bool = false
 	if fps < low_fps:
 		_high_fps_time = 0.0
-		_low_fps_time += span
+		_low_fps_time += minf(span, 2.0)
 		if _render_scale > MIN_RENDER_SCALE + 0.0005:
 			# Drop fast when far below 30, gently when just under it.
 			var drop: float = clampf((PERF_TARGET_FPS - fps) * 0.012, 0.05, 0.16)
