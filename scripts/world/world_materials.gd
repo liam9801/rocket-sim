@@ -152,6 +152,11 @@ static func set_cloud_shadow(amount: float) -> void:
 	ground().set_shader_parameter("cloud_shadow", amount)
 
 
+## Faulty-lamp flicker in the glow layer (1 = a few lamps buzz and sputter).
+static func set_lamp_flicker(amount: float) -> void:
+	glow().set_shader_parameter("flicker_amount", amount)
+
+
 ## Low quality switches the world shaders to their cheaper paths (fewer noise
 ## lookups, no water ripples).
 static func set_low_detail(low: bool) -> void:

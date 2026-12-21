@@ -4073,14 +4073,24 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_wetness(old_wet)
 	var cateyes_n: int = chunk_manager.built_cateyes
 	var cateyes_ok: bool = cateyes_n > 0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s atlas_ms=%.1f" % [
+	# Lightning flash lifts exposure; lamp flicker round-trips.
+	sky_controller.apply()
+	var exp_before: float = world_environment.environment.tonemap_exposure
+	sky_controller.trigger_lightning()
+	sky_controller.apply()
+	var bolt_ok: bool = sky_controller.flash_level() > 0.4 \
+		and world_environment.environment.tonemap_exposure > exp_before + 0.2
+	WorldMaterials.set_lamp_flicker(0.42)
+	var flick_ok: bool = is_equal_approx(float(WorldMaterials.glow().get_shader_parameter("flicker_amount")), 0.42)
+	WorldMaterials.set_lamp_flicker(1.0)
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

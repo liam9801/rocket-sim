@@ -74,6 +74,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_whoosh()
 		"alarm":
 			return _build_alarm()
+		"thunder":
+			return _build_thunder()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -604,6 +606,25 @@ static func _build_alarm() -> AudioStreamWAV:
 		var ph: float = fmod(t * freq, 1.0) * TAU
 		out[i] = (sin(ph) * 0.7 + sin(ph * 2.0) * 0.3) * env * 0.8
 	return _finish(out, 0.7)
+
+
+## Distant thunder: low-passed noise swelling and rolling off over ~2 s,
+## with a deep sine rumble underneath. Synthesised on first use.
+static func _build_thunder() -> AudioStreamWAV:
+	var dur: float = 2.2
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4242
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = clampf(t / 0.12, 0.0, 1.0) * exp(-t * 1.6)
+		lp += 0.08 * (rng.randf_range(-1.0, 1.0) - lp)
+		lp2 += 0.02 * (lp - lp2)
+		var rumble: float = sin(t * TAU * 41.0) * 0.35 + sin(t * TAU * 27.0 + 1.7) * 0.25
+		out[i] = (lp2 * 2.4 + rumble) * env
+	return _finish(out, 0.55)
 
 
 static func _build_splash() -> AudioStreamWAV:

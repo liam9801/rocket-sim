@@ -41,6 +41,8 @@ var night_factor: float = 0.0
 var _last_wetness: float = -1.0
 var _last_rain_rings: float = -1.0
 var _last_cloud_shadow: float = -1.0
+var _flash_level: float = 0.0
+var _flash_timer: float = 3.0
 
 
 func setup(p_sun: DirectionalLight3D, p_environment: Environment, p_sky: ShaderMaterial) -> void:
@@ -76,6 +78,7 @@ func _process(delta: float) -> void:
 	_cloud_boost = lerpf(_cloud_boost, _target_cloud_boost, blend)
 	_fog_multiplier = lerpf(_fog_multiplier, _target_fog_multiplier, blend)
 	_sun_multiplier = lerpf(_sun_multiplier, _target_sun_multiplier, blend)
+	_update_lightning(delta)
 	apply()
 
 
@@ -159,6 +162,28 @@ func _set_weather_targets() -> void:
 			_target_sun_multiplier = 0.48
 
 
+## Lightning during rain: random strikes flash the exposure and ambient
+## for a few frames, with a soft thunder rumble.
+func _update_lightning(delta: float) -> void:
+	_flash_level = maxf(0.0, _flash_level - delta * 5.0)
+	if rain_amount < 0.35:
+		return
+	_flash_timer -= delta
+	if _flash_timer <= 0.0:
+		trigger_lightning()
+		_flash_timer = randf_range(4.0, 11.0)
+
+
+## Fire one lightning flash now (also exercised by the self-test).
+func trigger_lightning() -> void:
+	_flash_level = randf_range(0.55, 1.0)
+	Sfx.play(self, "thunder", -14.0, randf_range(0.9, 1.1))
+
+
+func flash_level() -> float:
+	return _flash_level
+
+
 func apply() -> void:
 	if sun == null or environment == null:
 		return
@@ -227,6 +252,10 @@ func apply() -> void:
 	environment.fog_sky_affect = lerpf(0.35, 0.55, rain_amount)
 	environment.fog_aerial_perspective = lerpf(0.25, 0.40, 1.0 - night)
 	environment.tonemap_exposure = lerpf(1.04, 1.18, night) * lerpf(1.0, 0.95, rain_amount)
+	if _flash_level > 0.001:
+		environment.tonemap_exposure += _flash_level * 0.6
+		environment.ambient_light_energy *= 1.0 + _flash_level * 0.7
+		environment.background_energy_multiplier *= 1.0 + _flash_level * 0.8
 	if environment.adjustment_enabled:
 		environment.adjustment_brightness = 1.0
 		environment.adjustment_contrast = 1.06
