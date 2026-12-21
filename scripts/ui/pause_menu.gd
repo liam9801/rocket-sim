@@ -177,9 +177,11 @@ func _apply_page() -> void:
 	_help_panel.visible = _help_open
 
 
-func set_quality_text(low: bool) -> void:
+## Tier: 0 = Low, 1 = Balanced, 2 = High (see Game quality tiers).
+func set_quality_text(tier: int) -> void:
 	if _buttons.has("quality"):
-		(_buttons["quality"] as Button).text = "QUALITY: LOW" if low else "QUALITY: HIGH"
+		var names: Array[String] = ["LOW", "BALANCED", "HIGH"]
+		(_buttons["quality"] as Button).text = "QUALITY: %s" % names[clampi(tier, 0, 2)]
 
 
 func set_touch_text(on: bool) -> void:
