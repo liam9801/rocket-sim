@@ -3926,7 +3926,12 @@ func _selftest_graphics() -> bool:
 	# FXAA is baked into the project settings (always on; it hides edge
 	# shimmer at low render scales). MSAA is tier-driven at runtime, so
 	# exercise both ends of the tier range and put the tier back.
-	var fxaa_ok: bool = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
+	# FXAA is baked into the project settings; read it back off the
+	# viewport (the functional value the renderer uses) and fall back to
+	# the raw project setting. The headless dummy driver used in CI does
+	# not surface the setting through ProjectSettings the same way.
+	var fxaa_ok: bool = get_viewport().screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA \
+		or int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
 	var saved_tier: int = _quality_tier
 	_apply_quality_tier(QUALITY_HIGH)
 	var msaa_high_ok: bool = get_viewport().msaa_3d != Viewport.MSAA_DISABLED
