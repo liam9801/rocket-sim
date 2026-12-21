@@ -34,6 +34,7 @@ jobs:
           cat selftest.log
           # Surface the results as check annotations (visible via the API).
           # Priority lines first: only the first 10 annotations are kept.
+          grep -E "SELFTEST.*ok=false|SELFTEST FAIL" selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep -E "SELFTEST (upgrade|final|world|PASS|FAIL)" selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep "SELFTEST" selftest.log | grep -vE "SELFTEST (upgrade|final|world|PASS|FAIL)" | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep -E "SCRIPT ERROR|Parse Error|Failed to load" selftest.log | while IFS= read -r line; do echo "::error title=Runtime error::$line"; done || true
