@@ -248,6 +248,7 @@ func _ready() -> void:
 	# Looping procedural music, audible while driving. Generated once at
 	# load (a 16 s loop) and paused on foot / in menus by _process.
 	_music_on = _load_music_pref()
+	_load_look_prefs()
 	_music_player = AudioStreamPlayer.new()
 	_music_player.stream = Sfx.stream("music")
 	_music_player.volume_db = -15.0
@@ -370,6 +371,7 @@ func _build_player() -> void:
 	camera_rig.name = "CameraRig"
 	add_child(camera_rig)
 	camera_rig.target = car
+	camera_rig.fov_offset = player.fov_offset if player != null else 0.0
 
 	player = Player.new()
 	player.name = "Player"
@@ -524,8 +526,12 @@ func _build_ui() -> void:
 	pause_menu.quality_requested.connect(_pause_quality)
 	pause_menu.touch_controls_requested.connect(_toggle_touch_controls)
 	pause_menu.music_requested.connect(_toggle_music)
+	pause_menu.fov_requested.connect(_cycle_fov)
+	pause_menu.looksens_requested.connect(_cycle_look_sens)
+	pause_menu.invertlook_requested.connect(_toggle_invert_look)
 	pause_menu.photo_requested.connect(_toggle_photo_mode)
 	pause_menu.set_music_text(_music_on)
+	_apply_look_prefs()
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -1030,6 +1036,47 @@ func _apply_touch_setting() -> void:
 		phone_ui.touch_hint = _touch_on and _is_touch_platform()
 
 
+## Pause-menu look settings: FOV presets (added to each camera's base FOV),
+## sensitivity presets (multiplier on mouse/touch/stick look) and Y invert.
+## Persisted in the quality cfg under "controls" (like the music pref).
+const FOV_PRESETS = [-5.0, 0.0, 5.0, 10.0]
+const LOOK_SENS_PRESETS = [0.7, 1.0, 1.3, 1.6]
+
+
+func _load_look_prefs() -> void:
+	if player == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return
+	player.fov_offset = float(cfg.get_value("controls", "fov_offset", 0.0))
+	player.look_sensitivity = float(cfg.get_value("controls", "look_sens", 1.0))
+	player.invert_look = bool(cfg.get_value("controls", "invert_look", false))
+	_apply_look_prefs()
+
+
+func _save_look_prefs() -> void:
+	if player == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("controls", "fov_offset", player.fov_offset)
+	cfg.set_value("controls", "look_sens", player.look_sensitivity)
+	cfg.set_value("controls", "invert_look", player.invert_look)
+	cfg.save(_quality_path())
+
+
+func _apply_look_prefs() -> void:
+	if player == null:
+		return
+	if camera_rig != null:
+		camera_rig.fov_offset = player.fov_offset
+	if pause_menu != null:
+		pause_menu.set_fov_text(player.fov_offset)
+		pause_menu.set_looksens_text(player.look_sensitivity)
+		pause_menu.set_invertlook_text(player.invert_look)
+
+
 func _load_music_pref() -> bool:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(_quality_path()) != OK:
@@ -1207,6 +1254,40 @@ func _toggle_music() -> void:
 		pause_menu.set_music_text(_music_on)
 	if hud != null:
 		hud.show_toast("MUSIC: %s" % ("ON" if _music_on else "OFF"))
+
+
+func _cycle_fov() -> void:
+	var idx: int = 1
+	for i in range(FOV_PRESETS.size()):
+		if absf(player.fov_offset - float(FOV_PRESETS[i])) < 0.01:
+			idx = i
+			break
+	player.fov_offset = float(FOV_PRESETS[(idx + 1) % FOV_PRESETS.size()])
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("FOV: %d" % int(roundf(70.0 + player.fov_offset)))
+
+
+func _cycle_look_sens() -> void:
+	var idx: int = 1
+	for i in range(LOOK_SENS_PRESETS.size()):
+		if absf(player.look_sensitivity - float(LOOK_SENS_PRESETS[i])) < 0.01:
+			idx = i
+			break
+	player.look_sensitivity = float(LOOK_SENS_PRESETS[(idx + 1) % LOOK_SENS_PRESETS.size()])
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("LOOK SENS: %.1fx" % player.look_sensitivity)
+
+
+func _toggle_invert_look() -> void:
+	player.invert_look = not player.invert_look
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("INVERT LOOK: %s" % ("ON" if player.invert_look else "OFF"))
 
 
 func _toggle_touch_controls() -> void:
@@ -3073,13 +3154,34 @@ func _selftest_tick(delta: float) -> void:
 				photo_ok = photo_ok and absf(_photo_yaw - yaw_before_photo) > 0.1
 				_toggle_photo_mode()
 				photo_ok = photo_ok and not _photo_mode and hud.visible
-				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok and photo_ok
+				var settings_ok: bool = true
+				var fov_before: float = player.fov_offset
+				_cycle_fov()
+				settings_ok = settings_ok and absf(player.fov_offset - fov_before) > 0.01 and pause_menu.fov_button_text() == "FOV: %d" % int(roundf(70.0 + player.fov_offset))
+				var sens_before: float = player.look_sensitivity
+				_cycle_look_sens()
+				settings_ok = settings_ok and absf(player.look_sensitivity - sens_before) > 0.01 and pause_menu.looksens_button_text() == "LOOK SENS: %.1fx" % player.look_sensitivity
+				var inv_before: bool = player.invert_look
+				_toggle_invert_look()
+				settings_ok = settings_ok and player.invert_look != inv_before and pause_menu.invertlook_button_text() == ("INVERT LOOK: ON" if player.invert_look else "INVERT LOOK: OFF")
+				var restore_guard: int = 0
+				while absf(player.fov_offset - fov_before) > 0.01 and restore_guard < 8:
+					_cycle_fov()
+					restore_guard += 1
+				restore_guard = 0
+				while absf(player.look_sensitivity - sens_before) > 0.01 and restore_guard < 8:
+					_cycle_look_sens()
+					restore_guard += 1
+				if player.invert_look != inv_before:
+					_toggle_invert_look()
+				settings_ok = settings_ok and absf(player.fov_offset - fov_before) <= 0.01 and absf(player.look_sensitivity - sens_before) <= 0.01 and player.invert_look == inv_before
+				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok and photo_ok and settings_ok
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
 				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
 				var taxi_body: RigidBody3D = traffic._build_car(Color.WHITE, 7)
 				var taxi_ok: bool = taxi_body != null and taxi_body.get_child_count() >= 2
 				taxi_body.queue_free()
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok)])
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
