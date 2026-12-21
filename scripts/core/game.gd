@@ -721,21 +721,21 @@ func _physics_process(_delta: float) -> void:
 			player.drink_zombik()
 	_update_focus_state()
 	_update_near_miss()
-	_update_drift(delta)
-	_update_air(delta)
+	_update_drift(_delta)
+	_update_air(_delta)
 	var raining_now: bool = sky_controller != null and sky_controller.rain_amount > 0.25
 	if raining_now != _umbrellas_on:
 		_umbrellas_on = raining_now
 		if people != null:
 			people.set_rain_umbrellas(raining_now)
-	_gull_cry_timer -= delta
+	_gull_cry_timer -= _delta
 	if _gull_cry_timer <= 0.0:
 		_gull_cry_timer = randf_range(6.0, 14.0)
 		if _near_shore():
 			Sfx.play(self, "gull_cry", -20.0, randf_range(0.92, 1.08))
-	_update_balloon(delta)
-	_update_turbines(delta)
-	_update_lighthouse(delta)
+	_update_balloon(_delta)
+	_update_turbines(_delta)
+	_update_lighthouse(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3500,7 +3500,6 @@ func _selftest_tick(delta: float) -> void:
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
 				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok
 				var balloon_ok: bool = _balloon != null
 				if balloon_ok:
 					var bp_before: Vector3 = _balloon.position
@@ -3522,6 +3521,7 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
