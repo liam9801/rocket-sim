@@ -79,6 +79,7 @@ var _drift_cooldown_until: int = 0
 var _air_time: float = 0.0
 var _air_max_speed: float = 0.0
 var _air_was_airborne: bool = false
+var _umbrellas_on: bool = false
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -709,6 +710,11 @@ func _physics_process(_delta: float) -> void:
 	_update_near_miss()
 	_update_drift(delta)
 	_update_air(delta)
+	var raining_now: bool = sky_controller != null and sky_controller.rain_amount > 0.25
+	if raining_now != _umbrellas_on:
+		_umbrellas_on = raining_now
+		if people != null:
+			people.set_rain_umbrellas(raining_now)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3269,11 +3275,17 @@ func _selftest_tick(delta: float) -> void:
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
 				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok
+				var umb_ok: bool = false
+				if people != null:
+					people.set_rain_umbrellas(true)
+					umb_ok = people.umbrellas_up() > 0
+					people.set_rain_umbrellas(false)
+					umb_ok = umb_ok and people.umbrellas_up() == 0
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
