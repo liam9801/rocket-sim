@@ -411,7 +411,10 @@ func _physics_process(delta: float) -> void:
 		keep.append(entry)
 	_cars = keep
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
-	while _driving_count() > max_cars:
+	# At night the streets quieten a little, GTA-style (never fully empty).
+	var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now))))
+	while _driving_count() > cap_now:
 		var drop_idx: int = _last_driving_index()
 		if drop_idx < 0:
 			break
@@ -425,7 +428,7 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = 0.20
-		if _driving_count() < max_cars:
+		if _driving_count() < cap_now:
 			_spawn_car()
 
 
