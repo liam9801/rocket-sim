@@ -3304,8 +3304,35 @@ func _selftest_tick(delta: float) -> void:
 					var cb: RigidBody3D = traffic._build_car(Color.WHITE, 1)
 					coupe_ok = coupe_ok and cb != null
 					cb.queue_free()
+				var bat_no_before: bool = not player.slot_available(player.slot_for_id("melee"))
+				var bat_ok: bool = bat_no_before and player.give_bat() and player.has_bat and player.equipped_id == "melee" and player.mesh_rig != null and player.mesh_rig._weapon_id == "melee"
+				var bat_swing_ok: bool = false
+				if bat_ok and not people._peds.is_empty():
+					var bat_idx: int = -1
+					for bi in range(people._peds.size()):
+						if String((people._peds[bi] as Dictionary).get("state", "")) != "down":
+							bat_idx = bi
+							break
+					if bat_idx >= 0:
+						var bat_ped: Dictionary = people._peds[bat_idx] as Dictionary
+						var bat_dir: Vector3 = Vector3(-sin(player.look_yaw), 0.0, -cos(player.look_yaw))
+						var bat_spot: Vector3 = player.global_position + bat_dir * 1.4
+						var bat_before: float = float(bat_ped.get("health", 100.0))
+						bat_ped["pos"] = Vector2(bat_spot.x, bat_spot.z)
+						var bat_node: Node3D = bat_ped.get("node", null) as Node3D
+						if bat_node != null:
+							bat_node.global_position = bat_spot
+						player._do_melee()
+						var bat_after: float = float(bat_ped.get("health", 100.0))
+						bat_swing_ok = bat_after < bat_before - 60.0
+						bat_ped["health"] = bat_before
+						if String(bat_ped.get("state", "")) == "fight":
+							bat_ped["state"] = "walk"
+				bat_ok = bat_ok and bat_swing_ok
+				if player.has_bat:
+					player.equip_slot(player.slot_for_id("pistol"))
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle

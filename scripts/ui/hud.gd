@@ -389,6 +389,8 @@ func _process(delta: float) -> void:
 			if w != null:
 				var reload_txt: String = "  RELOADING" if player.reloading else ""
 				_weapon.text = "%s  %d / %d%s" % [w.display_name, w.mag, w.reserve, reload_txt]
+			elif player.equipped_id == "melee" and player.has_bat:
+				_weapon.text = "BASEBALL BAT"
 			else:
 				_weapon.text = "UNARMED  ·  FISTS"
 			var status: Array[String] = []

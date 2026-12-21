@@ -21,6 +21,7 @@ var _arm_r: Node3D
 var _leg_l: Node3D
 var _leg_r: Node3D
 var _pistol: Node3D
+var _bat: Node3D
 var _smg: Node3D
 var _shotgun: Node3D
 var _rifle: Node3D
@@ -219,6 +220,15 @@ func _build() -> void:
 	_rifle_tip.position = Vector3(0.0, -1.21, -0.045)
 	_rifle.add_child(_rifle_tip)
 
+	# Baseball bat: tapered timber along the arm axis, gripped at the
+	# hand and held up ready to swing when the arm raises.
+	_bat = Node3D.new()
+	_bat.name = "Bat"
+	_arm_r.add_child(_bat)
+	_box(_bat, Vector3(0.038, 0.72, 0.038), Vector3(0.0, -0.92, 0.0), gun_wood)
+	_box(_bat, Vector3(0.054, 0.30, 0.054), Vector3(0.0, -1.22, 0.0), gun_wood)
+	_box(_bat, Vector3(0.060, 0.045, 0.060), Vector3(0.0, -0.545, 0.0), gun_grip)
+
 	show_weapon("pistol")
 
 
@@ -244,7 +254,7 @@ func _reset_action_parts() -> void:
 	if _rifle_mag != null:
 		_rifle_mag.position = RIFLE_MAG_REST
 		_rifle_mag.rotation = Vector3.ZERO
-	for node: Node3D in [_pistol, _smg, _shotgun, _rifle]:
+	for node: Node3D in [_pistol, _smg, _shotgun, _rifle, _bat]:
 		if node != null:
 			node.position = Vector3.ZERO
 			node.rotation = Vector3.ZERO
@@ -260,6 +270,8 @@ func _active_weapon_node() -> Node3D:
 			return _shotgun
 		"rifle":
 			return _rifle
+		"melee":
+			return _bat
 	return null
 
 
@@ -276,6 +288,8 @@ func show_weapon(id: String) -> void:
 		_shotgun.visible = id == "shotgun"
 	if _rifle != null:
 		_rifle.visible = id == "rifle"
+	if _bat != null:
+		_bat.visible = id == "melee"
 
 
 ## Called by Player on every shot: kicks the arm/weapon and starts the action.

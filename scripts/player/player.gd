@@ -46,6 +46,9 @@ const CAM_COVER_HEIGHT: float = 1.02
 const INTERACT_RANGE: float = 2.4
 const EXIT_ANIM_TIME: float = 0.55
 const MELEE_RANGE: float = 2.3
+const BAT_RANGE: float = 2.7
+const BAT_DAMAGE: float = 78.0
+const BAT_COOLDOWN: float = 0.65
 const MAX_FX: int = 56
 const RECOIL_RECOVERY: float = 9.0
 const BLOOM_RECOVERY: float = 4.2
@@ -83,6 +86,7 @@ var reload_left: float = 0.0
 
 var weapons: Array[WeaponDef] = []
 var equipped_id: String = "pistol"
+var has_bat: bool = false
 var weapon_index: int = 0
 var wheel_open: bool = false
 var wheel_index: int = 2
@@ -865,6 +869,15 @@ func give_weapon(id: String) -> bool:
 	return true
 
 
+## Pick up the baseball bat: flags ownership and equips the melee slot.
+## Returns true when the bat is newly taken.
+func give_bat() -> bool:
+	var had: bool = has_bat
+	has_bat = true
+	equip_slot(slot_for_id("melee"))
+	return not had
+
+
 func add_ammo(id: String, rounds: int) -> void:
 	var w: WeaponDef = _find_weapon(id)
 	if w != null:
@@ -886,7 +899,7 @@ func slot_for_equipped() -> int:
 
 func slot_available(slot: int) -> bool:
 	var id: String = wheel_slot_id(slot)
-	return id == "unarmed" or _find_weapon(id) != null
+	return id == "unarmed" or _find_weapon(id) != null or (id == "melee" and has_bat)
 
 
 func slot_display_name(slot: int) -> String:
@@ -914,6 +927,8 @@ func slot_ammo_text(slot: int) -> String:
 	var id: String = wheel_slot_id(slot)
 	if id == "unarmed":
 		return "FISTS"
+	if id == "melee":
+		return "BASEBALL BAT" if has_bat else "NO WEAPON"
 	var w: WeaponDef = _find_weapon(id)
 	if w == null:
 		return "NO WEAPON"
@@ -972,6 +987,18 @@ func _wheel_apply(slot: int) -> void:
 
 func equip_slot(slot: int) -> bool:
 	var id: String = wheel_slot_id(slot)
+	if id == "melee":
+		if not has_bat:
+			return false
+		if equipped_id != "melee":
+			reloading = false
+			reload_left = 0.0
+		equipped_id = "melee"
+		weapon_index = -1
+		wheel_index = slot
+		if mesh_rig != null:
+			mesh_rig.show_weapon("melee")
+		return true
 	if id == "unarmed":
 		if equipped_id != "unarmed":
 			reloading = false
@@ -1172,24 +1199,26 @@ func _finish_reload() -> void:
 
 
 func _do_melee() -> void:
-	_punch_cooldown = 0.5
-	_punch_timer = 0.32
+	var bat: bool = equipped_id == "melee" and has_bat
+	var reach: float = BAT_RANGE if bat else MELEE_RANGE
+	_punch_cooldown = BAT_COOLDOWN if bat else 0.5
+	_punch_timer = 0.45 if bat else 0.32
 	_shot_pose_timer = 0.35
 	facing_yaw = look_yaw
 	var origin: Vector3 = global_position + Vector3(0.0, 1.25, 0.0)
 	var dir: Vector3 = Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 	var exclude: Array[RID] = [get_rid()]
 	if people != null:
-		var ped_hit: Dictionary = people.raycast_hit(origin, dir, MELEE_RANGE)
+		var ped_hit: Dictionary = people.raycast_hit(origin, dir, reach)
 		if not ped_hit.is_empty():
-			people.apply_melee(int(ped_hit["index"]), origin, 32.0)
+			people.apply_melee(int(ped_hit["index"]), origin, BAT_DAMAGE if bat else 32.0)
 			_spawn_impact(ped_hit["point"] as Vector3, -dir)
-			Sfx.play(self, "punch", -7.0, randf_range(0.92, 1.08))
+			Sfx.play(self, "thump" if bat else "punch", -7.0, randf_range(0.92, 1.08))
 			return
-	var hit: Dictionary = _raycast(origin, origin + dir * MELEE_RANGE, exclude)
+	var hit: Dictionary = _raycast(origin, origin + dir * reach, exclude)
 	if not hit.is_empty():
 		_spawn_impact(hit["position"] as Vector3, hit["normal"] as Vector3)
-		Sfx.play(self, "punch", -9.0, randf_range(0.92, 1.08))
+		Sfx.play(self, "thump" if bat else "punch", -9.0, randf_range(0.92, 1.08))
 
 
 func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
@@ -1531,6 +1560,7 @@ func setup_pickups(spawn: Transform3D) -> void:
 	var specs: Array[Dictionary] = [
 		{"kind": "pistol_ammo", "name": "pistol ammo", "offset": fwd * 6.0 + right * 2.2, "color": Color(0.95, 0.72, 0.25)},
 		{"kind": "smg_ammo", "name": "SMG ammo", "offset": fwd * 9.5 - right * 2.0, "color": Color(0.35, 0.68, 0.95)},
+		{"kind": "bat", "name": "baseball bat", "offset": fwd * 7.8 - right * 2.4, "color": Color(0.78, 0.60, 0.38)},
 		{"kind": "cash", "name": "cash", "offset": fwd * 13.0 + right * 1.0, "color": Color(0.36, 0.82, 0.45)},
 	]
 	var parent: Node = get_parent()
@@ -1613,6 +1643,9 @@ func _collect_pickup(index: int) -> void:
 		"smg_ammo":
 			add_ammo("smg", 60)
 			notice.emit("Took SMG ammo (+60)")
+		"bat":
+			var fresh_bat: bool = give_bat()
+			notice.emit("Took the baseball bat" if fresh_bat else "Baseball bat already in hand")
 		"cash":
 			change_cash(250, "pickup")
 			notice.emit("Took cash (+$250)")
