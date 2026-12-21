@@ -253,6 +253,7 @@ var _fx_spark_mesh: BoxMesh = null
 var _fx_puff_mesh: QuadMesh = null
 var _smoke_timer: float = 0.0
 var _tyre_smoke_timer: float = 0.0
+var _exhaust_timer: float = 0.0
 ## Dark tyre strips on the road while the rear wheels slide.
 var _skid: SkidMarks = null
 var _skid_timer: float = 0.0
@@ -493,6 +494,7 @@ func _physics_process(delta: float) -> void:
 	_update_fx(delta)
 	_update_tyre_fx(delta)
 	_update_damage_fx(delta)
+	_update_exhaust(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
 		_audio.set_rain(road_wetness)
@@ -942,6 +944,7 @@ func _update_drivetrain(delta: float) -> void:
 		if chosen != gear:
 			gear = chosen
 			_shift_timer = _auto_shift_time
+			_exhaust_timer = 0.0  # pop a puff on the shift point (handled in _update_exhaust)
 
 	var limiter: float = clampf((REDLINE_RPM + 40.0 - rpm) / 160.0, 0.0, 1.0)
 	_axle_torque = 0.0
@@ -1722,6 +1725,25 @@ func _update_tyre_fx(delta: float) -> void:
 	var mat: StandardMaterial3D = _fx_dust_mat if dust else _fx_smoke_mat
 	var vel: Vector3 = linear_velocity * 0.12 + Vector3(randf_range(-0.5, 0.5), randf_range(0.35, 0.85), randf_range(-0.5, 0.5))
 	_spawn_smoke_puff(pos, vel, randf_range(0.45, 0.75), mat, randf_range(0.40, 0.60), 2.0)
+
+
+## Subtle exhaust puffs while the engine works: gentle streaks at low
+## speed revs, denser puffs when pushing hard. Shift points pop one.
+func _update_exhaust(delta: float) -> void:
+	if flooded:
+		return
+	_exhaust_timer = maxf(0.0, _exhaust_timer - delta)
+	if _exhaust_timer > 0.0:
+		return
+	var speed_now: float = absf(Vector2(linear_velocity.x, linear_velocity.z).length())
+	var load: float = clampf(throttle * 0.7 + (rpm - IDLE_RPM) / maxf(1.0, REDLINE_RPM - IDLE_RPM) * 0.3, 0.0, 1.0)
+	if load < 0.12 and speed_now > 0.5:
+		return
+	_exhaust_timer = lerpf(0.30, 0.07, load)
+	var pos: Vector3 = global_transform * Vector3(0.48, 0.32, 2.15)
+	var back: Vector3 = -global_transform.basis.z
+	var vel: Vector3 = back * (1.6 + load * 2.4) + linear_velocity * 0.25 + Vector3.UP * 0.55 + Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2))
+	_spawn_smoke_puff(pos, vel, lerpf(0.12, 0.22, load), _fx_smoke_mat, 0.55, 1.5)
 
 
 func _update_damage_fx(delta: float) -> void:
