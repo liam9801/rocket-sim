@@ -242,6 +242,9 @@ func _release_hit(entry: Dictionary) -> void:
 	if push.length() > 24.0:
 		push = push.normalized() * 24.0
 	var spin: float = hit_spin_rate(body.global_transform, pend.get("point", Vector3.ZERO) as Vector3, rel, away, closing)
+	# Separate the bodies before freeing: releasing while deeply overlapped
+	# makes the solver kill both velocities (a dead stop instead of a shove).
+	body.global_position += Vector3(away.x, 0.0, away.y) * 0.55
 	body.freeze = false
 	body.linear_velocity = Vector3(push.x, 0.0, push.y)
 	body.angular_velocity = Vector3(0.0, spin, 0.0)
