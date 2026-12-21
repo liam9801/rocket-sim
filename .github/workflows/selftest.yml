@@ -1,0 +1,42 @@
+name: Self-test
+
+# Manual only: downloads Godot 4.7 and runs the in-game self-test
+# (`-- --selftest`) headlessly. The test prints SELFTEST lines and exits
+# 0 on pass / 1 on fail, so the job conclusion mirrors the result.
+on:
+  workflow_dispatch:
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.7
+        run: |
+          curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          chmod +x Godot_v4.7-stable_linux.x86_64
+          ./Godot_v4.7-stable_linux.x86_64 --version
+
+      - name: Import the project
+        run: ./Godot_v4.7-stable_linux.x86_64 --headless --editor --import --path . --quit
+
+      - name: Run the in-game self-test
+        run: |
+          set -o pipefail
+          ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest 2>&1 | tee selftest.log
+          echo "--- SELFTEST lines ---"
+          grep "SELFTEST" selftest.log || true
+          echo "--- script/runtime errors (if any) ---"
+          grep -E "SCRIPT ERROR|Parse Error|Failed to load" selftest.log || echo "none"
+
+      - name: Upload the full log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-log
+          path: selftest.log
+          if-no-files-found: ignore
