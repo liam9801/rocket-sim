@@ -5,6 +5,8 @@ name: Self-test
 # 0 on pass / 1 on fail, so the job conclusion mirrors the result.
 on:
   workflow_dispatch:
+  push:
+    branches: [arena/dad76269-rocket-sim]
 
 jobs:
   selftest:
