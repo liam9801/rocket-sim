@@ -2584,7 +2584,7 @@ func _build_beach_props() -> void:
 	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
 	var shore: Vector2 = anchor
 	var found: bool = false
-	for i in range(48):
+	for i in range(84):
 		var p: Vector2 = anchor + to_water * float(i) * 25.0
 		if WorldData.is_water(p):
 			shore = p
@@ -2592,8 +2592,15 @@ func _build_beach_props() -> void:
 			break
 	if not found:
 		return
+	# Step back inland in small hops until firmly on land, then a little
+	# further, so the sets sit on sand rather than in the shallows.
+	var base_pt: Vector2 = shore
+	for i in range(24):
+		base_pt = shore - to_water * float(i) * 4.0
+		if not WorldData.is_water(base_pt):
+			break
+	base_pt = base_pt - to_water * 5.0
 	var along: Vector2 = Vector2(-to_water.y, to_water.x)
-	var base_pt: Vector2 = shore - to_water * 9.0
 	var umb_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.75, 0.20), Color(0.20, 0.60, 0.85), Color(0.30, 0.80, 0.50)]
 	var towel_cols: Array[Color] = [Color(0.85, 0.45, 0.30), Color(0.30, 0.55, 0.80), Color(0.90, 0.85, 0.70)]
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -2601,7 +2608,7 @@ func _build_beach_props() -> void:
 	var root: Node3D = Node3D.new()
 	root.name = "Beach"
 	add_child(root)
-	for k in range(4):
+	for k in range(5):
 		var lat: float = float(k - 2) * 13.0 + rng.randf_range(-2.0, 2.0)
 		var wp: Vector2 = base_pt + along * lat
 		if WorldData.is_water(wp):
