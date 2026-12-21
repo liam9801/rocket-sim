@@ -48,6 +48,15 @@ const RACE_PER_CHECKPOINT: int = 150
 const RACE_TIME_BONUS_MAX: int = 300
 const RACE_DEST_MIN: float = 850.0
 const RACE_DEST_MAX: float = 1700.0
+## Repeatable endgame job #4 in the rotation: taxi fares. Pick a passenger
+## up kerbside, run the meter to their destination, get paid by the trip.
+const STEP_TAXI_PICKUP: int = 14
+const STEP_TAXI_RIDE: int = 15
+const TAXI_BASE_FARE: int = 90
+const TAXI_PER_METRE: float = 0.45
+const TAXI_PICKUP_RANGE: float = 9.0
+const TAXI_DROPOFF_RANGE: float = 12.0
+const TAXI_LATE_FARE_FRACTION: float = 0.45
 const PARCEL_REWARD: int = 400
 const BIG_REWARD: int = 1200
 const PARCEL_TIME: float = 240.0
@@ -117,6 +126,16 @@ var _rob_target: Vector2 = Vector2.ZERO
 var _rob_name: String = ""
 var _rob_amount: int = 0
 var _parcel_timer: float = 0.0
+var _taxi_pickup: Vector2 = Vector2.ZERO
+var _taxi_dropoff: Vector2 = Vector2.ZERO
+var _taxi_dest_name: String = ""
+var _taxi_fare_full: int = 0
+var _taxi_last_fare: int = 0
+var _taxi_par: float = 0.0
+var _taxi_timer: float = 0.0
+var _taxi_late_noted: bool = false
+var _taxi_side_sign: float = 1.0
+var _taxi_yaw: float = 0.0
 var _haul: int = 0
 var _wanted: int = 0
 var _on_foot: bool = false
@@ -153,6 +172,11 @@ func apply_saved_state(saved_step: int, saved_completed: bool, saved_ishaan: boo
 		STEP_ALL_DONE:
 			step = STEP_ALL_DONE
 		STEP_WHEELMAN:
+			step = STEP_ALL_DONE if completed_big else STEP_ISHAAN_DONE
+		STEP_TAXI_PICKUP, STEP_TAXI_RIDE:
+			_hide_race_marker()
+			if people != null and people.actor_exists("taxi_pax"):
+				people.actor_set_visible("taxi_pax", false)
 			step = STEP_ALL_DONE if completed_big else STEP_ISHAAN_DONE
 		STEP_RACE:
 			_hide_race_marker()
@@ -466,6 +490,36 @@ func update(_delta: float, on_foot: bool, wanted: int) -> void:
 				else:
 					_place_race_marker(_race_points[_race_index])
 					objective_changed.emit()
+	if step == STEP_TAXI_PICKUP and not on_foot and player != null and is_instance_valid(player):
+		var tp2: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+		if tp2.distance_to(_taxi_pickup) <= TAXI_PICKUP_RANGE:
+			step = STEP_TAXI_RIDE
+			_taxi_timer = _taxi_par
+			_taxi_late_noted = false
+			if people != null:
+				people.actor_set_visible("taxi_pax", false)
+			_place_race_marker(_taxi_dropoff)
+			objective_changed.emit()
+			notice.emit("Fare aboard · drop them at %s" % _taxi_dest_name)
+	if step == STEP_TAXI_RIDE:
+		_taxi_timer -= _delta
+		if _taxi_timer <= 0.0 and not _taxi_late_noted:
+			_taxi_late_noted = true
+			notice.emit("Your fare is getting impatient…")
+		if not on_foot and player != null and is_instance_valid(player):
+			var tp3: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+			if tp3.distance_to(_taxi_dropoff) <= TAXI_DROPOFF_RANGE:
+				_taxi_last_fare = _taxi_fare_full if _taxi_timer >= 0.0 else int(roundf(float(_taxi_fare_full) * TAXI_LATE_FARE_FRACTION))
+				_jobs_done += 1
+				step = STEP_ALL_DONE
+				_hide_race_marker()
+				if people != null and people.actor_exists("taxi_pax"):
+					var drop_side: Vector2 = _taxi_roadside(_taxi_dropoff)
+					people.actor_teleport("taxi_pax", Vector3(drop_side.x, 0.0, drop_side.y), _taxi_yaw)
+					people.actor_set_visible("taxi_pax", true)
+				reward.emit(_taxi_last_fare)
+				objective_changed.emit()
+				notice.emit("TAXI DONE · +$%d · Ishaan has more work whenever you're ready" % _taxi_last_fare)
 	if step == STEP_WHEELMAN and not on_foot and player != null and is_instance_valid(player) and player.car != null:
 		var wp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
 		if wp.distance_to(ishaan_pos) <= WHEELMAN_ARRIVE_RANGE:
@@ -526,7 +580,7 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				return "Y  Talk to Finn & Oscar  ·  hand over the cut"
 			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_ALL_DONE:
 				return "Y  Talk to Finn & Oscar"
-	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE or step == STEP_WHEELMAN or step == STEP_RACE:
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE or step == STEP_WHEELMAN or step == STEP_RACE or step == STEP_TAXI_PICKUP or step == STEP_TAXI_RIDE:
 		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
 			return "Y  Talk to Ishaan"
 	return ""
@@ -613,7 +667,7 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 ## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
 func _try_ishaan_interact(flat: Vector2) -> bool:
-	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE and step != STEP_WHEELMAN and step != STEP_RACE:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE and step != STEP_WHEELMAN and step != STEP_RACE and step != STEP_TAXI_PICKUP and step != STEP_TAXI_RIDE:
 		return false
 	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
 		return false
@@ -627,6 +681,16 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 			{"s": "Ishaan", "t": "Not today. Learn the streets and keep your phone close. I will call you."},
 			{"s": "Ishaan", "t": "Take this for your time. We will talk again soon."},
 		])
+	elif step == STEP_TAXI_PICKUP:
+		_start_dialogue("taxi_wait", [
+			{"s": "Ishaan", "t": "Your fare's waiting kerbside, Liam. The meter doesn't run itself."},
+			{"s": "Liam", "t": "On my way."},
+		])
+	elif step == STEP_TAXI_RIDE:
+		_start_dialogue("taxi_ride_wait", [
+			{"s": "Ishaan", "t": "Meter's running, Liam. Get them there in one piece."},
+			{"s": "Liam", "t": "Working on it."},
+		])
 	elif step == STEP_WHEELMAN:
 		_start_dialogue("wheelman_wait", [
 			{"s": "Ishaan", "t": "Still waiting on that car, Liam. Drive it right up to me."},
@@ -637,13 +701,19 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 			{"s": "Ishaan", "t": "Clock is ticking, Liam. Checkpoints, then bragging rights."},
 			{"s": "Liam", "t": "On my way."},
 		])
-	elif step == STEP_ALL_DONE and _jobs_done % 3 == 2:
+	elif step == STEP_ALL_DONE and _jobs_done % 4 == 3:
+		_start_dialogue("ishaan_taxi", [
+			{"s": "Ishaan", "t": "Meter's running on this one, Liam. A fare needs picking up kerbside, then a run across the port."},
+			{"s": "Liam", "t": "Taxi work? Since when do I drive a cab?"},
+			{"s": "Ishaan", "t": "Since the cab company lost its driver an hour ago. Wheels, Liam. Pick them up, drop them off, get paid."},
+		])
+	elif step == STEP_ALL_DONE and _jobs_done % 4 == 2:
 		_start_dialogue("ishaan_race", [
 			{"s": "Ishaan", "t": "New job, Liam. A street race. I lay out checkpoints through the port; you hit them all before the clock dies."},
 			{"s": "Liam", "t": "Win it, and the pot is mine?"},
 			{"s": "Ishaan", "t": "Win it and the pot is yours. Lose, and we pretend it never happened."},
 		])
-	elif step == STEP_ALL_DONE and _jobs_done % 3 == 1:
+	elif step == STEP_ALL_DONE and _jobs_done % 4 == 1:
 		_start_dialogue("ishaan_wheelman", [
 			{"s": "Ishaan", "t": "New job, Liam. I need a car delivered. Any car. Drive it right up to me here."},
 			{"s": "Liam", "t": "And if I am already driving it?"},
@@ -662,6 +732,102 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 		])
 	return true
 
+
+
+## Kerbside standing point beside a road point, for the fare to wait at
+## (and to step out at). Also sets _taxi_yaw, facing along the road.
+func _taxi_roadside(road_point: Vector2) -> Vector2:
+	var hit: Dictionary = WorldData.nearest_road(road_point, 35.0)
+	if hit.is_empty():
+		return road_point
+	var road: RoadData = hit["road"] as RoadData
+	var pt: Vector2 = hit["point"] as Vector2
+	var dirv: Vector2 = road.direction_at_offset(float(hit["offset"]))
+	var perp: Vector2 = Vector2(-dirv.y, dirv.x)
+	var side: float = _taxi_side_sign
+	_taxi_yaw = atan2(-dirv.x * side, -dirv.y * side)
+	var p: Vector2 = pt + perp * (road.width * 0.5 + 1.6) * side
+	if WorldData.is_water(p):
+		p = pt - perp * (road.width * 0.5 + 1.6) * side
+		_taxi_yaw = atan2(dirv.x * side, dirv.y * side)
+	return p
+
+
+## A drivable road point roughly min_d..max_d from from_pos (named places
+## first, then random roads), for taxi pickup/drop-off selection.
+func _pick_far_road_point(from_pos: Vector2, min_d: float, max_d: float) -> Vector2:
+	var candidates: Array = []
+	for poi_v: Variant in WorldData.pois:
+		var poi: Dictionary = poi_v as Dictionary
+		var pp: Vector2 = poi.get("pos", Vector2.ZERO) as Vector2
+		var d: float = pp.distance_to(from_pos)
+		if d >= min_d and d <= max_d:
+			candidates.append(pp)
+	if not candidates.is_empty():
+		var chosen: Vector2 = candidates[randi() % candidates.size()] as Vector2
+		var hit: Dictionary = WorldData.nearest_road(chosen, 45.0)
+		if not hit.is_empty():
+			return hit["point"] as Vector2
+		return chosen
+	for attempt in range(48):
+		var ridx: int = WorldData.random_drivable_road()
+		if ridx < 0 or ridx >= WorldData.roads.size():
+			continue
+		var road: RoadData = WorldData.roads[ridx]
+		var p: Vector2 = road.point_at_offset(randf() * road.length)
+		var d2: float = p.distance_to(from_pos)
+		if d2 >= min_d * 0.7 and d2 <= max_d * 1.4 and not WorldData.is_water(p):
+			return p
+	return from_pos + Vector2(min_d, min_d * 0.4)
+
+
+## Taxi job setup: kerbside pickup a few streets away, drop-off across
+## the port, and the meter set from the trip distance.
+func _start_taxi() -> void:
+	_taxi_side_sign = 1.0 if randf() < 0.5 else -1.0
+	var pickup: Vector2 = _pick_far_road_point(ishaan_pos, 280.0, 650.0)
+	var dropoff: Vector2 = _pick_far_road_point(pickup, 500.0, 1300.0)
+	_taxi_pickup = pickup
+	_taxi_dropoff = dropoff
+	_taxi_dest_name = "across the port"
+	var best_d: float = INF
+	for poi_v: Variant in WorldData.pois:
+		var poi: Dictionary = poi_v as Dictionary
+		var pp: Vector2 = poi.get("pos", Vector2.ZERO) as Vector2
+		var pd: float = pp.distance_to(dropoff)
+		if pd < best_d:
+			best_d = pd
+			_taxi_dest_name = String(poi.get("name", _taxi_dest_name))
+	var trip: float = pickup.distance_to(dropoff)
+	_taxi_fare_full = TAXI_BASE_FARE + int(roundf(trip * TAXI_PER_METRE))
+	_taxi_par = trip / 11.0 + 30.0
+	_taxi_timer = _taxi_par
+	_taxi_last_fare = 0
+	_taxi_late_noted = false
+	var stand: Vector2 = _taxi_roadside(pickup)
+	if people != null:
+		var look: Dictionary = {"jacket": Color(0.85, 0.30, 0.18), "pants": Color(0.12, 0.14, 0.20)}
+		if people.actor_exists("taxi_pax"):
+			people.actor_teleport("taxi_pax", Vector3(stand.x, 0.0, stand.y), _taxi_yaw)
+		else:
+			people.spawn_actor("taxi_pax", "Fare", Vector3(stand.x, 0.0, stand.y), _taxi_yaw, look)
+		people.actor_set_visible("taxi_pax", true)
+	step = STEP_TAXI_PICKUP
+	_place_race_marker(_taxi_pickup)
+	objective_changed.emit()
+	notice.emit("TAXI · pick up your fare kerbside, then drive them to %s" % _taxi_dest_name)
+
+
+func taxi_pickup_pos3() -> Vector3:
+	return Vector3(_taxi_pickup.x, WorldData.driving_surface_height(_taxi_pickup), _taxi_pickup.y)
+
+
+func taxi_dropoff_pos3() -> Vector3:
+	return Vector3(_taxi_dropoff.x, WorldData.driving_surface_height(_taxi_dropoff), _taxi_dropoff.y)
+
+
+func taxi_fare_value() -> int:
+	return _taxi_last_fare
 
 
 ## Street Race setup: pick a far named place, route there on the street
@@ -830,7 +996,7 @@ func _start_dialogue(kind: String, lines: Array) -> void:
 
 
 static func ishaan_kind(kind: String) -> bool:
-	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup" or kind == "ishaan_wheelman" or kind == "wheelman_wait" or kind == "ishaan_race" or kind == "race_wait"
+	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup" or kind == "ishaan_wheelman" or kind == "wheelman_wait" or kind == "ishaan_race" or kind == "race_wait" or kind == "ishaan_taxi" or kind == "taxi_wait" or kind == "taxi_ride_wait"
 
 
 ## Animate the actor whose line is showing, or every actor to idle when
@@ -923,6 +1089,8 @@ func _finish_dialogue() -> void:
 			reward.emit(ISHAAN_REWARD)
 			objective_changed.emit()
 			notice.emit("MISSION PASSED  ·  MEET ISHAAN  ·  +$%d" % ISHAAN_REWARD)
+		"ishaan_taxi":
+			_start_taxi()
 		"ishaan_race":
 			_start_race()
 		"ishaan_wheelman":
@@ -998,7 +1166,7 @@ func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func has_objective() -> bool:
-	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN or step == STEP_WHEELMAN or step == STEP_RACE
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN or step == STEP_WHEELMAN or step == STEP_RACE or step == STEP_TAXI_PICKUP or step == STEP_TAXI_RIDE
 
 
 func objective_pos() -> Vector2:
@@ -1011,6 +1179,10 @@ func objective_pos() -> Vector2:
 			return _gyg_pos
 		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ishaan_pos
+		STEP_TAXI_PICKUP:
+			return _taxi_pickup
+		STEP_TAXI_RIDE:
+			return _taxi_dropoff
 		STEP_RACE:
 			if _race_points.is_empty():
 				return ishaan_pos
@@ -1032,6 +1204,10 @@ func objective_label() -> String:
 			return "Guzman y Gomez (GYG)"
 		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ISHAAN_LABEL
+		STEP_TAXI_PICKUP:
+			return "Taxi fare · pick up"
+		STEP_TAXI_RIDE:
+			return "Drop-off · %s" % _taxi_dest_name
 		STEP_RACE:
 			return "%s · checkpoint %d/%d" % [_race_dest_name, mini(_race_index + 1, _race_points.size()), _race_points.size()]
 		STEP_PARCEL_DELIVER:
@@ -1048,6 +1224,8 @@ func mission_title() -> String:
 		return "STREET RACE"
 	if step == STEP_WHEELMAN:
 		return "WHEELMAN"
+	if step >= STEP_TAXI_PICKUP:
+		return "TAXI FARE"
 	if step >= STEP_BIG_ROB:
 		return "BIG SCORE"
 	if step >= STEP_PARCEL_PICKUP:
@@ -1085,6 +1263,12 @@ func mission_text() -> String:
 			return "All jobs done. Free roam Port Melbourne."
 		STEP_WHEELMAN:
 			return "Drive a car to Ishaan at Station Pier"
+		STEP_TAXI_PICKUP:
+			return "Pull up kerbside at the marker to pick up your fare"
+		STEP_TAXI_RIDE:
+			if _taxi_timer > 0.0:
+				return "Drop your fare at %s · %ds on the meter" % [_taxi_dest_name, maxi(0, int(ceil(_taxi_timer)))]
+			return "Drop your fare at %s · fare docked for the wait" % _taxi_dest_name
 		STEP_RACE:
 			return "Hit every checkpoint to %s · %ds left" % [_race_dest_name, maxi(0, int(ceil(_race_timer)))]
 	return ""

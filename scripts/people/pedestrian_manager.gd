@@ -1023,6 +1023,31 @@ func actor_yaw(id: String) -> float:
 	return float((_actors[id] as Dictionary)["base_yaw"])
 
 
+func actor_teleport(id: String, pos: Vector3, yaw: float) -> void:
+	if not _actors.has(id):
+		return
+	var a: Dictionary = _actors[id] as Dictionary
+	var gy: float = WorldData.driving_surface_height(Vector2(pos.x, pos.z))
+	a["pos"] = Vector2(pos.x, pos.z)
+	a["gy"] = gy
+	a["yaw"] = yaw
+	a["base_yaw"] = yaw
+	a["face_timer"] = 0.0
+	var node: PedMesh = a["node"] as PedMesh
+	if is_instance_valid(node):
+		node.position = Vector3(pos.x, gy, pos.z)
+		node.rotation.y = yaw
+	_actors[id] = a
+
+
+func actor_set_visible(id: String, on: bool) -> void:
+	if not _actors.has(id):
+		return
+	var node: PedMesh = (_actors[id] as Dictionary)["node"] as PedMesh
+	if is_instance_valid(node):
+		node.visible = on
+
+
 func actor_exists(id: String) -> bool:
 	return _actors.has(id)
 
