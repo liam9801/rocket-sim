@@ -206,6 +206,13 @@ func _physics_process(delta: float) -> void:
 		# A tram left far behind the player jumps back onto the part of its
 		# route nearest them, so the corridor stays alive wherever you are.
 		var tp: Vector3 = body.global_position
+		var bell_cd: float = float(t.get("bell_t", 0.0)) - delta
+		t["bell_t"] = bell_cd
+		if bell_cd <= 0.0:
+			var pdist: float = Vector2(tp.x, tp.z).distance_to(ppos)
+			if pdist < 45.0:
+				Sfx.play(body, "tram_bell", clampf(-6.0 - pdist * 0.15, -24.0, -6.0), 1.0)
+				t["bell_t"] = 6.0
 		if Vector2(tp.x, tp.z).distance_to(ppos) > TRAM_RECYCLE_DIST:
 			var route2: Dictionary = t["route"] as Dictionary
 			var ns2: float = _nearest_s(route2, ppos)

@@ -46,6 +46,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_slurp()
 		"horn":
 			return _build_horn()
+		"tram_bell":
+			return _build_tram_bell()
 		"thump":
 			return _build_thump()
 		"siren":
@@ -438,6 +440,16 @@ static func _build_horn() -> AudioStreamWAV:
 		var grit: float = (rng.randf() * 2.0 - 1.0) * 0.04
 		out[i] = (a * 0.5 + b * 0.42 + c + grit) * env
 	return _finish(out, 0.82)
+
+
+static func _build_tram_bell() -> AudioStreamWAV:
+	var out: PackedFloat32Array = _make_out(0.85)
+	# Melbourne tram bell: a bright double ding with metallic partials.
+	_add_ping(out, 0.02, 0.85, 1568.0, 0.34, 0.45)
+	_add_ping(out, 0.02, 0.38, 2637.0, 0.20, 0.20)
+	_add_ping(out, 0.30, 0.68, 1568.0, 0.34, 0.45)
+	_add_ping(out, 0.30, 0.30, 2637.0, 0.20, 0.20)
+	return _finish(out, 0.80)
 
 
 static func _build_thump() -> AudioStreamWAV:
