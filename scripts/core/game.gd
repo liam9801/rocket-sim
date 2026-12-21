@@ -3426,7 +3426,7 @@ func _selftest_roadblock() -> bool:
 					block_pos = Vector2(bnode.global_position.x, bnode.global_position.z)
 		found_ok = block_pos != Vector2.ZERO and police.nearest_mode(car.global_position) == "block"
 		if found_ok:
-			var approach: Vector2 = pt - (block_pos - pt).normalized() * 9.0
+			var approach: Vector2 = block_pos - (block_pos - pt).normalized() * 9.0
 			car.global_position = Vector3(approach.x, WorldData.driving_surface_height(approach) + 0.6, approach.y)
 			car.linear_velocity = Vector3.ZERO
 			police._physics_process(0.05)
