@@ -104,6 +104,7 @@ not at random traffic. After new `class_name` scripts are added, run
 | Reset to nearest road | R | Pause menu: RESET TO ROAD |
 | Time of day (dawn, noon, golden hour, night) | T | D-pad up |
 | Headlights | L | D-pad down |
+| Horn | G | - |
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Map (move, set a waypoint) | N | View / Back |
 | In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
@@ -266,7 +267,10 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   lens and a soft pool of light on the road. The poles are solid to cars, and
   the poles, heads and glow merge into the chunk mesh, so lamps add no
   per-lamp draw calls and no real lights; a chunk with lamps draws one extra
-  additive surface.
+  additive surface. Kerbside props are scattered the same way: dark-green litter
+  bins and red fire hydrants every ~40 m along local-street footpaths, slatted
+  park benches on larger green areas, and reflective-topped bollards along pier
+  edges, all merged into the chunk mesh with no extra draw calls or colliders.
 - **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
   world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
   metal fences / gates, each with its own height and colour variation. Timber
@@ -393,7 +397,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   a traffic car at speed feels like shunting a car, not hitting a wall: the
   traffic car is freed on the same frame it is hit, the hit uses the real
   closing speed to shove it ahead, and Liam keeps about 62 % of his speed
-  (where before his car stopped almost dead in one frame).
+  (where before his car stopped almost dead in one frame). The exhaust puffs
+  soft grey clouds from the tailpipe under load, with a little pop on each gear
+  change, and **G** sounds the horn.
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
@@ -508,7 +514,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   backpack, a hi-vis work shirt with reflective bands, a baseball cap, or
   (police) a peaked cap. Peds show idle, walking, talking, hands-up surrender
   and knocked-down poses. Finn and Oscar are named actors from the same
-  system.
+  system. About one walker in ten is a jogger in bright running kit, loping along
+  the bay paths at more than twice walking pace. At night the footpaths empty
+  out, GTA-style, thinning to a few night owls.
 - **Cops and wanted stars (1-5)** - crimes add heat points (10 per old star:
   shooting, hitting people, gunfire in public; a robbery adds 22), and stars
   appear only when heat passes 12 / 32 / 56 / 80 / 104, shown top right.
@@ -519,7 +527,11 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   last place they saw him and search. Hide out of sight for 4 s and you start
   losing a star every 3.5 s until the heat is gone. On foot, officers get out
   and shoot; in a car, stay still next to them for about 2.6 s and you are
-  busted (fine, back to the road, stars cleared).
+  busted (fine, back to the road, stars cleared). At four stars a police
+  helicopter joins the hunt, orbiting overhead with a searchlight after dark;
+  from the air it only picks out a moving target, so parking up out of sight
+  breaks the search. The wanted stars flash grey while the police are searching
+  and burn steady gold while you are seen.
 - **Police radio voices** - dispatchers and officers talk on a GTA-style police
   scanner as the scene plays out, in plain English with no radio codes: a
   wanted call with the street name, backup requests, "unit is on scene",
@@ -558,8 +570,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   traffic around him. High quality keeps up to 16 ambient cars on the road at
   once (10 in Low). Dead-end turns were fixed so cars no longer get stuck
   pointing the wrong way or stopped forever, and a false crash alarm between
-  cars was removed. Cars come in four body styles (sedan, hatchback, SUV /
-  wagon with roof rails, and ute with a tray) and 12 paint colours, with
+  cars was removed. Cars come in eight body styles (sedan, hatchback, SUV /
+  wagon with roof rails, ute with a tray, panel van, motorcycle, bus, taxi and
+  rigid truck) and 12 paint colours, with
   bumpers, grille, plates, mirrors, hub caps and lights. Every car has a visible
   driver (right-hand drive) and often a passenger. Traffic brakes and swerves
   to the side of the road to dodge Liam's car. Traffic cars are real rigid
@@ -571,13 +584,25 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   sound, shake the camera, add damage to
   Liam's car and cut its engine power until it is reset. Building, fence and
   wall hits use the same contact crash logic. Any of these cars can be stolen
-  on foot.
+  on foot. The fleet also includes checker-striped taxis with lit roof signs,
+  rigid trucks (separate cab, box trailer, tandem axles and a vertical exhaust
+  stack, wide roads only) and the odd convertible sedan running with its top
+  down. About half the cars wear a contrast black roof. Tail lights glow
+  brighter when a car brakes, indicators blink on the turning side at junctions,
+  motorbikes lean into corners, the whole street slows a touch in the rain, and
+  traffic thins slightly at night.
 - **Boats** - nine boats (speedboats, yachts, sailboats, a ferry, a cargo ship
   and a tug) cruise and bob on the bay south of Port Melbourne, turn away from
   the shore and piers, stay on water and leave a wake.
+- **Trams and gulls** - two trams run the real rail lines (the longest
+  corridors, one in each direction): green-and-cream cars with a pantograph
+  that glide end to end and dwell at the termini, dinging their bell (a
+  synthesised double strike) when Liam strays onto the reservation ahead of
+  them. A squadron of six seagulls wheels over the foreshore wherever Liam
+  goes, flapping in bursts between glides.
 - **Map, reticle and GPS route** - full-screen map with water, parks, piers,
   the real street network with road names, shops, police, Liam's marker and
-  pins. A small white **circle in the middle** of the map is the pin reticle:
+  pins (police cars show as flashing red/blue blips on the corner minimap). A small white **circle in the middle** of the map is the pin reticle:
   pan the map under it and press A to drop a pin, or click / tap to put one
   there. The reticle locks onto points of interest (home, shops, robbery shops,
   landmarks and the real named places from OpenStreetMap: pubs, cafes,
