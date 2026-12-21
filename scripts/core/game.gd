@@ -2917,6 +2917,7 @@ func _selftest_tick(delta: float) -> void:
 				_apply_quality(false)
 				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and people.max_civilians == PedestrianManager.MAX_CIVILIANS and chunk_manager.build_radius > 700.0 and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not WorldMaterials.low_detail() and not hud.fps_text().is_empty()
 				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok and respray_ok and save_load_ok
+				var block_ok: bool = _selftest_roadblock()
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
 				# Parks: raised kerb at the edge, grass inside and solid tree trunks.
@@ -2935,7 +2936,7 @@ func _selftest_tick(delta: float) -> void:
 				# Graphics pass: runtime noise atlas, street lamp glow layer, car
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
@@ -3373,6 +3374,45 @@ func _selftest_rollback() -> bool:
 ## 2. A full-throttle kickdown from top gear at 100 km/h must pick one safe
 ##    gear in a single step, under the kickdown ceiling and the redline.
 ## 3. A light pedal must never kick down. The car is not touched.
+## Police roadblock: at 4+ stars a cruiser parks across the road ahead,
+## then pulls into the chase when Liam closes in.
+func _selftest_roadblock() -> bool:
+	if police == null or car == null or respray_pos == Vector3.ZERO:
+		return false
+	var saved_tf: Transform3D = car.global_transform
+	var ok: bool = false
+	var hit: Dictionary = WorldData.nearest_road(Vector2(respray_pos.x, respray_pos.z), 80.0)
+	if not hit.is_empty():
+		var road: RoadData = hit["road"] as RoadData
+		var off0: float = clampf(float(hit["offset"]) + 30.0, 4.0, road.length - 4.0)
+		var pt: Vector2 = road.point_at_offset(off0)
+		var dirv: Vector2 = road.direction_at_offset(off0)
+		car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-dirv.x, -dirv.y)), Vector3(pt.x, WorldData.driving_surface_height(pt) + 0.6, pt.y))
+		car.linear_velocity = Vector3.ZERO
+		car.angular_velocity = Vector3.ZERO
+		police.in_vehicle = true
+		police.set_wanted(5)
+		var placed: bool = police._try_place_roadblock()
+		var block_pos: Vector2 = Vector2.ZERO
+		for bentry: Dictionary in police._cars:
+			if String(bentry.get("mode", "")) == "block":
+				var bnode: Node3D = bentry["node"] as Node3D
+				if is_instance_valid(bnode):
+					block_pos = Vector2(bnode.global_position.x, bnode.global_position.z)
+		ok = placed and block_pos != Vector2.ZERO and police.nearest_mode(car.global_position) == "block"
+		if ok:
+			var approach: Vector2 = pt - (block_pos - pt).normalized() * 9.0
+			car.global_position = Vector3(approach.x, WorldData.driving_surface_height(approach) + 0.6, approach.y)
+			car.linear_velocity = Vector3.ZERO
+			police._physics_process(0.05)
+			ok = police.nearest_mode(car.global_position) != "block"
+	police.set_wanted(0)
+	car.global_transform = saved_tf
+	car.linear_velocity = Vector3.ZERO
+	car.angular_velocity = Vector3.ZERO
+	return ok
+
+
 func _selftest_gearbox() -> bool:
 	if car == null:
 		return false

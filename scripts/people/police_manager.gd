@@ -13,6 +13,12 @@ signal busted
 
 const PoliceRadioScript = preload("res://scripts/core/police_radio.gd")
 const MAX_CARS: int = 5
+## Roadblocks at 4+ stars: one cruiser parked across Liam's road ahead.
+const BLOCK_WANTED_MIN: int = 4
+const BLOCK_AHEAD: float = 42.0
+const BLOCK_CONVERT_DIST: float = 13.0
+const BLOCK_TIMEOUT: float = 50.0
+const BLOCK_COOLDOWN: float = 40.0
 const CAR_BASE_SPEED: float = 12.5
 const SPAWN_INTERVAL: float = 1.6
 const DIRECT_RANGE: float = 48.0
@@ -40,6 +46,7 @@ var radio: PoliceRadioScript
 
 var _cars: Array[Dictionary] = []
 var _spawn_cd: float = 0.0
+var _block_cd: float = 0.0
 var _cop_cd: float = 0.0
 var _bust_timer: float = 0.0
 var _flash_time: float = 0.0
@@ -170,6 +177,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_flash_time += delta
 	_spawn_cd = maxf(0.0, _spawn_cd - delta)
+	_block_cd = maxf(0.0, _block_cd - delta)
 	_cop_cd = maxf(0.0, _cop_cd - delta)
 	_custody_hold = maxf(0.0, _custody_hold - delta)
 	_gunfire_cd = maxf(0.0, _gunfire_cd - delta)
@@ -179,6 +187,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if _dispatch_delay > 0.0:
 		_dispatch_delay = maxf(0.0, _dispatch_delay - delta)
+	if _dispatch_delay <= 0.0 and _block_cd <= 0.0:
+		_try_place_roadblock()
 	if _dispatch_delay <= 0.0 and _cars.size() < desired_cars() and _spawn_cd <= 0.0:
 		if _spawn_car():
 			_spawn_cd = spawn_interval_for(wanted)
@@ -290,6 +300,65 @@ func _can_see(node: Node3D, target_pos: Vector2) -> bool:
 	var hit_pos: Vector3 = hit["position"] as Vector3
 	var hit_dist: float = Vector2(hit_pos.x, hit_pos.z).distance_to(cop_pos)
 	return hit_dist >= flat_dist - 1.8
+
+
+## Park one cruiser across Liam's road ahead at 4+ stars. It stays put
+## (flashing lights, collider and all) until he gets close, then pulls out
+## into the chase — a block to swerve around, not a wall to get stuck on.
+func _try_place_roadblock() -> bool:
+	if wanted < BLOCK_WANTED_MIN or _block_cd > 0.0:
+		return false
+	if not in_vehicle or car == null or _cars.size() >= desired_cars():
+		return false
+	for existing: Dictionary in _cars:
+		if String(existing.get("mode", "")) == "block":
+			return false
+	var origin: Vector2 = _target_pos()
+	var hit: Dictionary = WorldData.nearest_road(origin, 30.0)
+	if hit.is_empty():
+		return false
+	var road: RoadData = hit["road"] as RoadData
+	if road == null or road.is_bridge or not road.is_drivable() or road.length < 90.0:
+		return false
+	var off0: float = float(hit["offset"])
+	var road_dir: Vector2 = road.direction_at_offset(off0)
+	# Liam's travel direction along this road (velocity, else car facing).
+	var heading: Vector2 = Vector2(car.linear_velocity.x, car.linear_velocity.z)
+	if heading.length() < 1.5:
+		var fwd: Vector3 = -car.global_transform.basis.z
+		heading = Vector2(fwd.x, fwd.z)
+	if heading.length_squared() < 0.01:
+		return false
+	heading = heading.normalized()
+	var travel: float = 1.0 if heading.dot(road_dir) >= 0.0 else -1.0
+	var ahead_off: float = clampf(off0 + travel * BLOCK_AHEAD, 3.0, road.length - 3.0)
+	if absf(ahead_off - off0) < 22.0:
+		return false  # road ends too soon ahead: no room for a block
+	var point: Vector2 = road.point_at_offset(ahead_off)
+	if WorldData.is_water(point):
+		return false
+	var built: Dictionary = _build_police_car()
+	var node: Node3D = built["root"] as Node3D
+	add_child(node)
+	var travel_dir: Vector2 = road.direction_at_offset(ahead_off) * travel
+	var block_yaw: float = atan2(-travel_dir.x, -travel_dir.y) + PI * 0.5
+	node.global_position = Vector3(point.x, WorldData.driving_surface_height(point), point.y)
+	node.rotation.y = block_yaw
+	var entry: Dictionary = {
+		"node": node, "road": road, "index": int(WorldData.roads.find(road)), "offset": ahead_off,
+		"dir": travel,
+		"speed": chase_speed_for(wanted),
+		"yaw": block_yaw, "mode": "block",
+		"last_seen": origin, "lost_time": 0.0, "sees": true, "search_timer": 0.0,
+		"see_t": randf() * SIGHT_INTERVAL, "block_t": 0.0,
+		"red": built["red"], "blue": built["blue"],
+		"phase": randf() * 0.2,
+	}
+	_cars.append(entry)
+	_block_cd = BLOCK_COOLDOWN
+	if radio != null:
+		radio.callout("roadblock", _street_near(point))
+	return true
 
 
 func _spawn_car() -> bool:
@@ -422,6 +491,21 @@ func _attach_road(entry: Dictionary, anchor: Vector2) -> void:
 	_place_road(entry, true)
 
 
+## Roadblock cruiser: stay parked across the road until Liam closes in,
+## then pull out and join the chase on the road graph.
+func _update_block(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
+	var node: Node3D = entry["node"] as Node3D
+	if not is_instance_valid(node):
+		return
+	entry["block_t"] = float(entry.get("block_t", 0.0)) + delta
+	var pos2: Vector2 = Vector2(node.global_position.x, node.global_position.z)
+	var dist: float = pos2.distance_to(target_pos)
+	if dist < BLOCK_CONVERT_DIST or float(entry["block_t"]) > BLOCK_TIMEOUT or wanted < BLOCK_WANTED_MIN or dist > 170.0:
+		entry["mode"] = "road"
+		entry["speed"] = chase_speed_for(wanted)
+		_attach_road(entry, target_pos)
+
+
 func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 	var node: Node3D = entry["node"] as Node3D
 	if not is_instance_valid(node):
@@ -432,6 +516,10 @@ func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 	var lost_time: float = float(entry["lost_time"])
 	var last_seen: Vector2 = entry["last_seen"] as Vector2
 	var mode: String = String(entry["mode"])
+
+	if mode == "block":
+		_update_block(entry, delta, target_pos)
+		return
 
 	if mode == "search":
 		# stop at the last known spot and scan around
