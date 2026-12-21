@@ -49,6 +49,12 @@ const MELEE_RANGE: float = 2.3
 const BAT_RANGE: float = 2.7
 const BAT_DAMAGE: float = 78.0
 const BAT_COOLDOWN: float = 0.65
+## Bay water surface (matches the WorldSurface plane) and the feet
+## depth when floating at it (chin above water).
+const WATER_Y: float = 0.06
+const WATER_FEET_Y: float = WATER_Y - 1.35
+const SWIM_SPEED: float = 2.7
+const SWIM_SPRINT_SPEED: float = 3.9
 const MAX_FX: int = 56
 const RECOIL_RECOVERY: float = 9.0
 const BLOOM_RECOVERY: float = 4.2
@@ -125,6 +131,7 @@ var _wheel_stick_latched: bool = false
 var _look_idle: float = 0.0
 var _look_auto: bool = false
 var _water_time: float = 0.0
+var swimming: bool = false
 var _walk_phase: float = 0.0
 var _step_timer: float = 0.0
 var _out_of_ammo_cooldown: float = 0.0
@@ -305,6 +312,7 @@ func enter_foot(p_car: Car, spot: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	grounded = true
 	_water_time = 0.0
+	swimming = false
 	exit_anim = 0.0
 	look_yaw = yaw
 	facing_yaw = yaw
@@ -346,6 +354,7 @@ func leave_foot() -> void:
 	in_vehicle = true
 	velocity = Vector3.ZERO
 	grounded = true
+	swimming = false
 	aiming = false
 	wheel_open = false
 	reloading = false
@@ -749,6 +758,29 @@ func _update_stick_chord(delta: float) -> void:
 				toggle_cover()
 
 
+## Desired feet height while swimming: submerged to the chin in open
+## water, rising onto the ground as the shore does.
+func _swim_feet_target(in_water: bool, ground_y: float) -> float:
+	var bob: float = sin(float(Time.get_ticks_msec()) * 0.0022) * 0.05
+	var ty: float = WATER_FEET_Y + bob
+	if not in_water:
+		ty = maxf(ty, ground_y)
+	return ty
+
+
+## Swim state transitions, run before movement integration each frame.
+func _swim_update(_delta: float, pos_y: float, ground_y: float, in_water: bool) -> void:
+	if swimming:
+		if not in_water and pos_y >= ground_y - 0.55:
+			swimming = false
+		elif in_water and ground_y >= 0.24 and pos_y >= ground_y - 0.8:
+			swimming = false
+	else:
+		if in_water and ground_y <= 0.10 and pos_y <= 0.35:
+			swimming = true
+			Sfx.play(self, "splash", -8.0, randf_range(0.9, 1.05))
+
+
 func _update_movement(delta: float) -> void:
 	var mx: float = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var my: float = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
@@ -760,6 +792,8 @@ func _update_movement(delta: float) -> void:
 	if wheel_open:
 		move_in = Vector2.ZERO
 
+	var pre_flat: Vector2 = Vector2(global_position.x, global_position.z)
+	_swim_update(delta, global_position.y, WorldData.driving_surface_height(pre_flat), WorldData.is_water(pre_flat))
 	var forward: Vector3 = Vector3(-sin(look_yaw), 0.0, -cos(look_yaw))
 	var right: Vector3 = Vector3(cos(look_yaw), 0.0, -sin(look_yaw))
 	var wish_dir: Vector3 = right * move_in.x + forward * move_in.y
@@ -777,11 +811,17 @@ func _update_movement(delta: float) -> void:
 		speed *= FOCUS_FACTOR
 	if move_in.length() < 0.05:
 		speed = 0.0
+	if swimming:
+		speed = SWIM_SPRINT_SPEED if sprinting else SWIM_SPEED
+		if move_in.length() < 0.05:
+			speed = 0.0
 	var target_h: Vector3 = wish_dir.normalized() * speed if speed > 0.0 else Vector3.ZERO
 	var accel: float = GROUND_ACCEL if grounded else AIR_ACCEL
 	velocity.x = move_toward(velocity.x, target_h.x, accel * delta)
 	velocity.z = move_toward(velocity.z, target_h.z, accel * delta)
 	if grounded:
+		velocity.y = 0.0
+	elif swimming:
 		velocity.y = 0.0
 	else:
 		velocity.y -= GRAVITY * delta
@@ -815,18 +855,22 @@ func _update_movement(delta: float) -> void:
 		_step_timer = 0.25 if sprinting and planar_speed > 4.0 else 0.36
 		Sfx.play(self, "step", -15.0, randf_range(0.9, 1.1))
 
-	# water and overboard safety
-	var flat: Vector2 = Vector2(pos.x, pos.z)
-	if (WorldData.is_water(flat) and pos.y <= 0.2) or pos.y < -8.0:
-		_water_time += delta
-		if _water_time > 0.9:
-			_water_time = 0.0
-			water_reset_requested.emit()
-	else:
-		_water_time = 0.0
+	# swimming: float at the surface, feet rising onto the shore
+	if swimming:
+		var swim_flat: Vector2 = Vector2(pos.x, pos.z)
+		var swim_target: float = _swim_feet_target(WorldData.is_water(swim_flat), WorldData.driving_surface_height(swim_flat))
+		pos.y = move_toward(pos.y, swim_target, 4.0 * delta)
+		velocity.y = 0.0
+		grounded = false
+		global_position = pos
+
+	# overboard failsafe: never let a fall take Liam under the world
+	if pos.y < -8.0:
+		water_reset_requested.emit()
 
 	if mesh_rig != null:
 		mesh_rig.rotation.y = facing_yaw
+		mesh_rig.rotation.x = lerpf(mesh_rig.rotation.x, -0.38 if swimming else 0.0, clampf(8.0 * delta, 0.0, 1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -1069,6 +1113,11 @@ func _update_wheel_selection() -> void:
 
 
 func _update_foot_weapons() -> void:
+	if swimming:
+		# Both hands are busy swimming: no shots, punches or reloads.
+		aiming = false
+		_fire_held = Input.is_action_pressed("shoot_foot") or touch_fire
+		return
 	if wheel_open:
 		aiming = false
 		return

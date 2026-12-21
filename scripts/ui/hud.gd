@@ -399,6 +399,8 @@ func _process(delta: float) -> void:
 			if player.energy_boost > 0.0:
 				status.append("ZOMBIK BOOST")
 			if on_foot:
+				if player.swimming:
+					status.append("SWIM")
 				if player.sprinting:
 					status.append("SPRINT")
 				if player.in_cover:
