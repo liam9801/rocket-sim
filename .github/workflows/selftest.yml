@@ -34,12 +34,13 @@ jobs:
 
       - name: Run the in-game self-test
         run: |
-          set -o pipefail
-          ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest 2>&1 | tee selftest.log
-          echo "--- SELFTEST lines ---"
-          grep "SELFTEST" selftest.log || true
-          echo "--- script/runtime errors (if any) ---"
-          grep -E "SCRIPT ERROR|Parse Error|Failed to load" selftest.log || echo "none"
+          code=0
+          ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest > selftest.log 2>&1 || code=$?
+          cat selftest.log
+          # Surface the results as check annotations (visible via the API).
+          grep "SELFTEST" selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
+          grep -E "SCRIPT ERROR|Parse Error|Failed to load" selftest.log | while IFS= read -r line; do echo "::error title=Runtime error::$line"; done || true
+          exit $code
 
       - name: Upload the full log
         if: always()
