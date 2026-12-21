@@ -40,6 +40,7 @@ var _weapon_id: String = ""
 
 var _phase: float = 0.0
 var _move_blend: float = 0.0
+var _idle_t: float = 0.0
 var _crouch_blend: float = 0.0
 
 var _recoil: float = 0.0
@@ -352,7 +353,8 @@ func animate(
 	var swing: float = sin(_phase) * swing_amp * _move_blend
 
 	_crouch_blend = lerpf(_crouch_blend, 1.0 if cover else 0.0, 1.0 - exp(-14.0 * delta))
-	_root.position.y = -0.34 * _crouch_blend
+	_idle_t += delta
+	_root.position.y = -0.34 * _crouch_blend + sin(_idle_t * 1.7) * 0.012 * (1.0 - _move_blend)
 	var lean: float = 0.0
 	if sprinting and moving:
 		lean = -0.16
@@ -391,6 +393,12 @@ func animate(
 	if _weapon_id == "shotgun" and pump_back > 0.0 and not reloading:
 		arm_l_target -= pump_back * 0.16
 
+	# Idle breathing sway when standing still and unarmed.
+	if grounded and not armed_pose and punch_t <= 0.0 and not reloading:
+		var idle_amt: float = 1.0 - _move_blend
+		var sway: float = sin(_idle_t * 1.7) * 0.045 * idle_amt
+		arm_l_target += sway
+		arm_r_target -= sway * 0.7
 	var two_hand: float = 0.0
 	if _weapon_id != "" and punch_t <= 0.0 and grounded:
 		if armed_pose:

@@ -3567,8 +3567,14 @@ func _selftest_tick(delta: float) -> void:
 					hud.notify_street_changed()
 					street_ok = hud.street_pulse_value() > 0.9
 				var alarm_ok: bool = Sfx.stream("alarm") != null and Sfx.stream("whoosh") != null
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s alarm=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok), str(alarm_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok and alarm_ok
+				var idle_ok: bool = false
+				if player != null and player.mesh_rig != null:
+					var idle_before: float = player.mesh_rig._idle_t
+					for ii in range(30):
+						player.mesh_rig.animate(0.016, 0.0, true, false, false, false, 0.0, false)
+					idle_ok = player.mesh_rig._idle_t > idle_before + 0.3
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s alarm=%s idle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok), str(alarm_ok), str(idle_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok and alarm_ok and idle_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
