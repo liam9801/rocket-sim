@@ -27,6 +27,9 @@ const SPAWN_AHEAD_MIN: float = 55.0
 const SPAWN_AHEAD_MAX: float = 215.0
 ## Never spawn a car closer than this to another traffic car.
 const SPAWN_CLEARANCE: float = 11.5
+## Evade/follow decisions run every Nth physics tick per car (20 Hz at 60 Hz
+## physics), staggered by phase; movement integration still runs every tick.
+const THINK_TICKS: int = 3
 ## Same-lane following: look this far ahead (metres) and keep this gap.
 const FOLLOW_GAP: float = 8.5
 const FOLLOW_LANE_WIDTH: float = 1.7
@@ -78,6 +81,7 @@ var _spawn_fails: int = 0
 var _recycled: int = 0
 var _junction_turns: int = 0
 var _u_turns: int = 0
+var _tick_frame: int = 0
 
 
 func _ready() -> void:
@@ -311,6 +315,7 @@ func _drive_free(entry: Dictionary, delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if target == null or not WorldData.loaded:
 		return
+	_tick_frame += 1
 	if player_car != _signalled_car:
 		if _signalled_car != null and is_instance_valid(_signalled_car) and _signalled_car.vehicle_contact.is_connected(_on_player_contact):
 			_signalled_car.vehicle_contact.disconnect(_on_player_contact)
@@ -344,7 +349,7 @@ func _physics_process(delta: float) -> void:
 		if _entry_pos(entry).distance_to(origin) > CULL_DISTANCE:
 			body.queue_free()
 			continue
-		_drive(entry, delta)
+		_drive(entry, delta, _tick_frame)
 		if bool(entry.get("dead", false)):
 			# A one-way dead end or a car lost to the water: retire it.
 			body.queue_free()
@@ -531,6 +536,9 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"lateral": lane,
 		"lateral_target": lane,
 		"evade_hold": 0.0,
+		"evading": false,
+		"follow_cap": speed,
+		"think_phase": randi() % THINK_TICKS,
 		"hit_cd": 0.0,
 		"free": false,
 		"free_time": 0.0,
@@ -643,7 +651,7 @@ func _pick_next_road(junction: Vector2i, current_index: int, incoming_dir: Vecto
 	return options[options.size() - 1]
 
 
-func _drive(entry: Dictionary, delta: float) -> void:
+func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 	entry["hit_cd"] = maxf(0.0, float(entry.get("hit_cd", 0.0)) - delta)
 	# A wreck stays where physics left it until it is recycled.
 	if bool(entry.get("wreck", false)):
@@ -663,10 +671,17 @@ func _drive(entry: Dictionary, delta: float) -> void:
 	var lateral: float = float(entry["lateral"])
 	var prev_pos: Vector2 = _entry_pos(entry)
 
-	# brake and swerve to dodge Liam's car when he is about to hit this car
-	var evade_active: bool = false
+	# Brake/swerve decisions and same-lane following are the costly scans;
+	# they run at ~20 Hz on each car's own tick phase and cache their result
+	# (entry["evading"] / entry["follow_cap"]) for the ticks in between.
+	# Movement integration below still runs every physics tick.
 	var lane_limit: float = maxf(road.width * 0.5 - 1.15, 0.5)
-	if player_car != null and is_instance_valid(player_car) and player_car.driver_inside:
+	var think_now: bool = (tick + int(entry.get("think_phase", 0))) % THINK_TICKS == 0
+	var evade_active: bool = bool(entry.get("evading", false))
+	if think_now:
+		evade_active = false
+	# brake and swerve to dodge Liam's car when he is about to hit this car
+	if think_now and player_car != null and is_instance_valid(player_car) and player_car.driver_inside:
 		var base_point: Vector2 = road.point_at_offset(clampf(offset, 0.0, road.length))
 		var dir_now: Vector2 = road.direction_at_offset(clampf(offset, 0.0, road.length)) * signf(direction)
 		var right_now: Vector2 = Vector2(-dir_now.y, dir_now.x)
@@ -698,14 +713,21 @@ func _drive(entry: Dictionary, delta: float) -> void:
 				if absf(float(entry["lateral_target"]) - float(entry.get("lane", 0.0))) < 0.1:
 					var plat: float = (pcar - base_point).dot(right_now)
 					entry["lateral_target"] = (-1.0 if plat > 0.0 else 1.0) * lane_limit
-	if not evade_active:
-		entry["evade_hold"] = maxf(0.0, float(entry["evade_hold"]) - delta)
-		if float(entry["evade_hold"]) <= 0.0:
-			entry["lateral_target"] = float(entry.get("lane", 0.0))
+	entry["evading"] = evade_active
+	entry["evade_hold"] = maxf(0.0, float(entry.get("evade_hold", 0.0)) - delta)
+	if float(entry["evade_hold"]) <= 0.0:
+		entry["lateral_target"] = float(entry.get("lane", 0.0))
+		entry["evading"] = false
+		evade_active = false
+	elif not think_now and evade_active:
+		# Between thinks, keep the cached braking of the think tick.
+		speed *= 0.55
 
 	# keep a gap behind the car in front in the same lane and direction
-	var follow_cap: float = speed
+	var follow_cap: float = speed if think_now else float(entry.get("follow_cap", speed))
 	for other: Dictionary in _cars:
+		if not think_now:
+			break
 		if other.get("body") == entry.get("body"):
 			continue
 		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
@@ -717,6 +739,7 @@ func _drive(entry: Dictionary, delta: float) -> void:
 			var lead_speed: float = float(other.get("cur_speed", 0.0))
 			var cap: float = lead_speed + maxf(0.0, gap - 6.0) * 1.6
 			follow_cap = minf(follow_cap, cap)
+	entry["follow_cap"] = follow_cap
 	speed = maxf(0.0, minf(speed, follow_cap))
 
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)

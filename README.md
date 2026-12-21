@@ -107,7 +107,7 @@ not at random traffic. After new `class_name` scripts are added, run
 | Map (move, set a waypoint) | N | View / Back |
 | In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
 | Close map | N or Backspace | B |
-| Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
+| Graphics quality Low / Balanced / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
@@ -140,12 +140,12 @@ not at random traffic. After new `class_name` scripts are added, run
 | Close map | N or Backspace | B |
 | Steal a car / police car (stand beside it) | F | Y |
 | Tow a flooded car back to the road | R | Pause menu: RESET TO ROAD |
-| Graphics quality Low / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
+| Graphics quality Low / Balanced / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
 
 The pause menu has Resume, Map, Camera, Time of Day, Weather, Quality
-(Low / High), Touch Controls (On / Off), Reset to Road, Help and Quit. Camera
+(Low / Balanced / High), Touch Controls (On / Off), Reset to Road, Help and Quit. Camera
 and Reset are only shown while driving; RESET TO ROAD also appears on foot
 when the car is flooded or in the water, to tow it back. Every menu button
 works with the controller: D-pad or left stick moves, **A** presses, **B** goes
@@ -153,7 +153,8 @@ back one level (help page to pause list, sub-menu to main list, pause to game).
 **Help** opens a help page inside the pause menu (all controls, map, mission,
 robberies, police and Liam); press Back or B / Esc to go back to the main pause
 buttons. **Touch Controls** switches the on-screen buttons On or Off; the
-choice is saved in `user://port_melbourne.cfg` and is **Off** by default.
+choice is saved in `user://port_melbourne.cfg`. On a touch device with no
+gamepad connected they are **On** by default on the first launch.
 
 **Map (View / Back or N):** opens a full-screen street map. A small **circle
 in the middle of the map** (the reticle) is where a pin goes: click or tap
@@ -202,7 +203,9 @@ Slots you do not own yet are dimmed. D-pad left / right cycles Unarmed and the
 guns you own. The on-screen help card is hidden at startup; press H or open the
 pause menu to read it.
 
-On iPad/Xogot the on-screen button maps are **off by default**. Pause >
+On iPad/Xogot the on-screen button maps are **on by default on the first
+launch** when no gamepad is connected (off if a controller is already
+connected). Pause >
 **TOUCH CONTROLS** switches them On or Off; the setting is saved in
 `user://port_melbourne.cfg`. With touch controls Off, a small **MENU** button
 in the bottom right corner stays on screen so a touch-only player can still
@@ -596,18 +599,17 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   shader blurs the shoreline distance so the waterline is soft instead of a
   hard line. The sea now continues to the horizon.
 - **FPS counter and graphics quality** - top left under the street name and
-  waypoint shows `FPS 60 · HIGH` (green at 29 or more, amber 24-28, red under
-  24). Pause menu > QUALITY or the GFX touch button switches **Low** (shadows
+  waypoint shows `FPS 30 · BALANCED` (green at 29 or more, amber 24-28, red under
+  24). Pause menu > QUALITY or the GFX touch button cycles **Low** (shadows
   off, glow off, 55 % 3D render scale, 470 m view, lighter rain, 10 traffic
-  cars, simpler shaders, speed post pass off) and **High** (near shadows out
-  to 230 m, glow, 800 m view, 78 % render scale on touch / 100 % on desktop,
-  16 cars). On touch devices the sun shadow atlas is 2048 (desktop 4096) and
-  glow blurs two levels instead of three, to save fill on the tablet chip.
-  The game aims for a steady 30 FPS: it lowers resolution, view
-  distance, traffic, people and rain by itself when frames drop (see
-  Performance notes), and drops High to Low if High cannot hold it. The first
-  run on an iPad or phone starts on Low. The setting is saved in
-  `user://port_melbourne.cfg`.
+  cars, simpler shaders, speed post pass off), **Balanced** (locked 30 FPS
+  on touch devices, shadows out to 180 m, glow, 620 m view, 70 % render
+  scale, 520 rain drops, 13 cars, detailed world shaders with a cheap sky)
+  and **High** (near shadows out to 230 m, glow, 800 m view, 78 % render
+  scale on touch / 100 % on desktop, 16 cars). On touch devices the sun
+  shadow atlas is 2048 (desktop 4096) and glow blurs two levels instead of
+  three, to save fill on the tablet chip. Touch devices cap the engine at
+  30 FPS so a powerful iPad does not hold 60 FPS at full render scale| 70 % render resolution| 16 cars| 620 m view| 180 m sun shadows and a cheaper sky. So a fresh start on the Air is already close to the old High look, but far steadier; and on the desktop monitor it starts on High, full resolution.
 - **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
   clear, sunny morning (dry roads); press Y or use RAIN to cycle to overcast,
   drizzle or rain. Rain adds camera-following
@@ -721,9 +723,14 @@ The game was fill-rate bound on iPad (the full-screen sky, ground, water and
 asphalt shaders did too much work per pixel), so the big wins are there:
 
 - **Shorter view.** Tuning lives at the top of `scripts/world/chunk_manager.gd`:
-  `BUILD_RADIUS` (800 m High / 470 m Low), `UNLOAD_RADIUS` (1100 m / 700 m),
-  `COLLIDER_RADIUS` (320 m / 190 m), `SHADOW_RADIUS` (230 m / 0 m) and
-  `MAX_BUILDS_PER_FRAME` (1). Fog hides the far edge. This cut loaded chunks
+  `BUILD_RADIUS` (800 m High / 620 m Balanced / 470 m Low), `UNLOAD_RADIUS`
+  (1100 m / 900 m / 700 m), `COLLIDER_RADIUS` (320 m / 250 m / 190 m) and
+  `SHADOW_RADIUS` (230 m / 180 m / 0 m). Chunk builds are time-budgeted
+  (7 ms of main-thread time per frame, at most 2 chunks, Low builds 1 chunk
+  every other frame), the build queue is ordered toward where the player is
+  heading, collider/shadow bookkeeping runs about 7 times a second, and up
+  to 20 unloaded chunk meshes are cached so re-entering an area is instant
+  instead of a rebuild. Fog hides the far edge. This cut loaded chunks
   at the spawn from 54 to 26 and triangles from 134,451 to 41,913. The later
   realism pass (hip roofs, chimneys, trees) raised the 26-chunk count to 60,490,
   and the building detail pass (parapets, awnings, signs, roof clutter) raised
@@ -749,7 +756,7 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   scales per field, and puddles reuse the broad tap); High asphalt uses four
   taps instead of up to nine hash-noise calls in the wet (eight when dry); the
   atlas has mipmaps, so distant grain blends instead of shimmering; water
-  stops as soon as a pixel is on land; rain is 320 / 900 drops; anisotropic filtering is 1x. The sky
+  stops as soon as a pixel is on land; rain is 320 (Low) / 520 (Balanced) / 900 (High) drops; anisotropic filtering is 1x. The sky
   controller only pushes wetness and night changes to the world shaders when
   they actually change, instead of every frame. Glow renders two blur levels
   instead of three (weight moved to the two tighter levels), and the sun
@@ -760,24 +767,31 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   small parapet walls where they fit). Lamps are plain merged geometry plus a
   few soft additive quads, so a street full of lamps adds no draw calls, no
   real lights and only about 60 triangles per lamp.
-- **Fewer draws and lights.** Traffic is 6 cars on Low and 10 on High; chunk
+- **Fewer draws and lights.** Traffic is 10 cars on Low, 13 on Balanced and 16 on High; chunk
   shadow casting is only on near chunks; shadows are one 230 m split. The
   car's contact shadow, soft smoke quads and skid marks are one mesh or one
   quad each; skid marks stop at 240 strips and rebuild only while sliding.
 - **30 FPS governor.** `_update_performance` in `scripts/core/game.gd` counts
   real frames over 0.5 s windows (wall clock, so slow-motion moments do not
   fool it) and ignores the first second after a quality change while chunks
-  stream in. Below 29 FPS it lowers the 3D render scale at once (drop is
-  `(30 - fps) * 0.012`, clamped to 0.05-0.16, floor 35 %). If Low is still
-  under 29 FPS at the floor, it steps through 3 trim levels: view 470 -> 400
-  -> 330 -> 260 m, colliders 190 -> 150 -> 115 -> 95 m, cars 10 -> 7 -> 5 ->
-  3, people 18 -> 13 -> 9 -> 6, rain 320 -> 220 -> 150 -> 90 drops, and Low
-  builds a chunk only every other frame. Between 29 and 42 FPS it holds the
-  current settings, so the frame rate stays steady. It climbs back only after
-  4 s above 42 FPS (8 s above 50 FPS to give back view distance). High at its
-  lowest scale for 3.5 s below 29 FPS switches itself to Low and says so.
-  Base 3D render scale is 55 % on Low, 78 % on iPad High and 100 % on desktop
-  High; MSAA stays off.
+  stream in. Below the low threshold (29 FPS unlocked, 26.5 FPS on
+  locked-30 touch devices, where window counts jitter around the cap) it
+  lowers the 3D render scale at once (drop is `(30 - fps) * 0.012`, clamped
+  to 0.05-0.16, floor 35 %). At the floor, Low and Balanced step through 3
+  trim levels (Low: view 470 -> 400 -> 330 -> 260 m, colliders 190 -> 150 ->
+  115 -> 95 m, cars 10 -> 7 -> 5 -> 3, people 12 -> 10 -> 7 -> 5, rain
+  320 -> 220 -> 150 -> 90 drops; Balanced starts at 620 m / 250 m / 13 cars
+  / 14 people / 520 drops and trims likewise), and a tier that still cannot
+  hold 30 FPS at full trim steps down a whole tier (High to Balanced to
+  Low) and says so. Between the low and relax thresholds it holds the
+  current settings, so the frame rate stays steady. It climbs back only
+  after 4 s above 42 FPS unlocked (8 s above 50 FPS to give back view
+  distance), or after 6-8 s of steadily holding the 30 FPS cap on locked
+  touch devices. Traffic evade/follow decisions and police sight raycasts
+  run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
+  pedestrians re-check their footpath side at about 5 Hz, which frees CPU
+  for the frame budget. Base 3D render scale is 55 % on Low, 70 % on touch
+  Balanced and 78 % on touch High (100 % on desktop High); MSAA stays off.
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a
   second instead of building new strings every frame. The corner minimap no
@@ -791,8 +805,9 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   clip, and thin road lines are drawn without anti-aliasing. That removes the
   per-frame heap of polygon clipping that made the map lag on iPad.
 
-The in-game **QUALITY: HIGH / LOW** option (pause menu or GFX touch button)
-switches all of this at runtime. An iPad or phone starts on Low the first time.
+The in-game **QUALITY: LOW / BALANCED / HIGH** option (pause menu or GFX
+touch button) cycles all of this at runtime. An iPad or phone starts on
+Balanced, locked at 30 FPS, the first time; desktop starts on High.
 The renderer is the Mobile one with MSAA off and no volumetric effects. For
 speed: traffic cars, police cars, boats, Liam's house and shops are each
 merged into one vertex-coloured mesh per object (`MeshKit`); pedestrians use

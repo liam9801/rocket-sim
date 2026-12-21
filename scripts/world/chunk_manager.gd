@@ -4,6 +4,13 @@ extends Node3D
 ## chunk from the baked OSM data; nearby chunks also get building colliders.
 ## Only chunks close to the player cast sun shadows, so the shadow pass stays
 ## small on mobile GPUs.
+##
+## Streaming smoothness (30 FPS on iPad): chunk builds run under a per-frame
+## time budget instead of a fixed count, the build queue is ordered toward
+## where the player is heading, collider/shadow bookkeeping runs at ~7 Hz
+## rather than every frame, and unloaded chunks are kept in a small cache so
+## driving back over a recently visited area re-adds meshes instantly instead
+## of rebuilding them on the main thread.
 
 const BUILD_RADIUS: float = 800.0
 const UNLOAD_RADIUS: float = 1100.0
@@ -11,13 +18,40 @@ const COLLIDER_RADIUS: float = 320.0
 const LOW_BUILD_RADIUS: float = 470.0
 const LOW_UNLOAD_RADIUS: float = 700.0
 const LOW_COLLIDER_RADIUS: float = 190.0
+const BALANCED_BUILD_RADIUS: float = 620.0
+const BALANCED_UNLOAD_RADIUS: float = 900.0
+const BALANCED_COLLIDER_RADIUS: float = 250.0
 const SHADOW_RADIUS: float = 230.0
-const MAX_BUILDS_PER_FRAME: int = 1
-## Low trim steps from the 30 FPS governor: [0] is the Low default, [3] is the
-## lightest city (short view, few colliders, one chunk built every other frame).
-const TRIM_BUILD: Array[float] = [470.0, 400.0, 330.0, 260.0]
-const TRIM_UNLOAD: Array[float] = [700.0, 600.0, 490.0, 390.0]
-const TRIM_COLLIDER: Array[float] = [190.0, 150.0, 115.0, 95.0]
+const BALANCED_SHADOW_RADIUS: float = 180.0
+const MAX_BUILDS_PER_FRAME: int = 2
+## Main-thread time allowed for chunk building per frame, in microseconds.
+## One chunk may exceed this alone; the budget stops *further* chunks in the
+## same frame so a build never chains into a long hitch.
+const BUILD_BUDGET_USEC: int = 7000
+## Recently unloaded chunk meshes kept for instant re-entry.
+const MAX_CACHED_CHUNKS: int = 20
+## Collider/shadow bookkeeping interval in seconds.
+const AMBIENT_INTERVAL: float = 0.15
+## Queue-order bonus (metres of distance) for chunks lying ahead of travel.
+const PREDICT_BONUS: float = 180.0
+## Governor trim steps per tier: [0] is that tier's default, [3] the lightest.
+## Rows are [LOW, BALANCED, HIGH]; High repeats its radius (trim is unused).
+const TRIM_BUILD_BY_TIER: Array = [
+	[470.0, 400.0, 330.0, 260.0],
+	[620.0, 540.0, 470.0, 400.0],
+	[800.0, 800.0, 800.0, 800.0],
+]
+const TRIM_UNLOAD_BY_TIER: Array = [
+	[700.0, 600.0, 490.0, 390.0],
+	[900.0, 800.0, 700.0, 600.0],
+	[1100.0, 1100.0, 1100.0, 1100.0],
+]
+const TRIM_COLLIDER_BY_TIER: Array = [
+	[190.0, 150.0, 115.0, 95.0],
+	[250.0, 210.0, 170.0, 135.0],
+	[320.0, 320.0, 320.0, 320.0],
+]
+const TIER_SHADOW_RADIUS: Array[float] = [0.0, BALANCED_SHADOW_RADIUS, SHADOW_RADIUS]
 const TRIM_COUNT: int = 4
 
 var target: Node3D
@@ -35,24 +69,35 @@ var trim_level: int = 0
 var build_interval: int = 1
 
 var _chunks: Dictionary = {}
+var _cache: Dictionary = {}
 var _queue: Array[Vector2i] = []
 var _center: Vector2i = Vector2i(999999, 999999)
-var _low: bool = false
+var _quality_tier: int = 2
 var _frame: int = 0
+var _ambient_t: float = 0.0
+var _vel: Vector2 = Vector2.ZERO
+var _last_pos: Vector2 = Vector2.ZERO
+var _has_last_pos: bool = false
 
 
 func _ready() -> void:
 	process_priority = 10
 
 
-## Low quality shortens how far the city streams in, keeps fewer colliders and
-## turns off per-chunk sun shadows.
-func set_quality_low(low: bool) -> void:
-	_low = low
+## Quality tier: 0 = Low, 1 = Balanced, 2 = High (see Game quality tiers).
+## Lower tiers shorten how far the city streams in and keep fewer colliders;
+## Low also turns off per-chunk sun shadows.
+func set_quality_tier(tier: int) -> void:
+	_quality_tier = clampi(tier, 0, 2)
 	_apply_radii()
 
 
-## Extra Low trim set by the 30 FPS governor (0 = Low default, 3 = lightest).
+## Legacy two-level entry point: true is Low, false is High.
+func set_quality_low(low: bool) -> void:
+	set_quality_tier(0 if low else 2)
+
+
+## Extra trim set by the 30 FPS governor (0 = tier default, 3 = lightest).
 func set_trim(level: int) -> void:
 	var clamped: int = clampi(level, 0, TRIM_COUNT - 1)
 	if clamped == trim_level:
@@ -62,27 +107,28 @@ func set_trim(level: int) -> void:
 
 
 func _apply_radii() -> void:
-	if _low:
-		build_radius = TRIM_BUILD[trim_level]
-		unload_radius = TRIM_UNLOAD[trim_level]
-		collider_radius = TRIM_COLLIDER[trim_level]
-		shadow_radius = 0.0
+	var build_row: Array = TRIM_BUILD_BY_TIER[_quality_tier] as Array
+	var unload_row: Array = TRIM_UNLOAD_BY_TIER[_quality_tier] as Array
+	var collider_row: Array = TRIM_COLLIDER_BY_TIER[_quality_tier] as Array
+	build_radius = float(build_row[trim_level])
+	unload_radius = float(unload_row[trim_level])
+	collider_radius = float(collider_row[trim_level])
+	shadow_radius = TIER_SHADOW_RADIUS[_quality_tier]
+	if _quality_tier == 0:
 		# Spread chunk builds over two frames so streams do not hitch the iPad.
 		build_interval = 2
+		max_builds_per_frame = 1
 	else:
-		build_radius = BUILD_RADIUS
-		unload_radius = UNLOAD_RADIUS
-		collider_radius = COLLIDER_RADIUS
-		shadow_radius = SHADOW_RADIUS
 		build_interval = 1
-	max_builds_per_frame = MAX_BUILDS_PER_FRAME
+		max_builds_per_frame = MAX_BUILDS_PER_FRAME
 	_center = Vector2i(999999, 999999)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if target == null or not WorldData.loaded:
 		return
 	var p: Vector2 = Vector2(target.global_position.x, target.global_position.z)
+	_track_velocity(p, delta)
 	var center: Vector2i = WorldData.chunk_of(p)
 	if center != _center:
 		_center = center
@@ -90,45 +136,138 @@ func _process(_delta: float) -> void:
 	_frame += 1
 	if _frame % maxi(build_interval, 1) == 0:
 		_build_step()
-	_update_colliders(p)
-	_update_shadows(p)
+	_ambient_t -= delta
+	if _ambient_t <= 0.0:
+		_ambient_t = AMBIENT_INTERVAL
+		_update_colliders(p)
+		_update_shadows(p)
+
+
+## Smoothed travel velocity for predictive queue ordering. Teleports (respawn,
+## interiors) reset it rather than briefly streaming the wrong way.
+func _track_velocity(p: Vector2, delta: float) -> void:
+	if _has_last_pos and delta > 0.001:
+		var moved: Vector2 = p - _last_pos
+		if moved.length() > 80.0:
+			_vel = Vector2.ZERO
+		else:
+			var inst: Vector2 = moved / delta
+			if inst.length() > 45.0:
+				inst = inst.normalized() * 45.0
+			_vel = _vel.lerp(inst, 0.2)
+	_last_pos = p
+	_has_last_pos = true
 
 
 func _refresh(p: Vector2) -> void:
-	# unload far chunks
+	# Unload far chunks into the mesh cache (or free them when it is full).
 	for key_v: Variant in _chunks.keys():
 		var key: Vector2i = key_v
 		if WorldData.chunk_rect(key).get_center().distance_to(p) > unload_radius:
 			var entry: Dictionary = _chunks[key]
 			built_triangles = maxi(0, built_triangles - int(entry.get("tris", 0)))
 			built_lamps = maxi(0, built_lamps - int(entry.get("lamps", 0)))
-			(entry["node"] as Node3D).queue_free()
 			_chunks.erase(key)
+			_store_cached(key, entry, p)
+
+	# Instantly re-add cached chunks that are back in range.
+	for key_v: Variant in _cache.keys():
+		var key: Vector2i = key_v
+		if WorldData.chunk_rect(key).get_center().distance_to(p) <= build_radius:
+			_restore_cached(key)
 
 	_queue.clear()
 	var reach: int = int(ceilf(build_radius / WorldData.CHUNK_SIZE))
 	for cx in range(_center.x - reach, _center.x + reach + 1):
 		for cz in range(_center.y - reach, _center.y + reach + 1):
 			var key: Vector2i = Vector2i(cx, cz)
-			if _chunks.has(key) or not WorldData.chunks.has(key):
+			if _chunks.has(key) or _cache.has(key) or not WorldData.chunks.has(key):
 				continue
 			if WorldData.chunk_rect(key).get_center().distance_to(p) > build_radius:
 				continue
 			_queue.append(key)
 	var origin: Vector2 = p
+	var vel_dir: Vector2 = _vel.normalized() if _vel.length_squared() > 4.0 else Vector2.ZERO
 	_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		return WorldData.chunk_rect(a).get_center().distance_squared_to(origin) < WorldData.chunk_rect(b).get_center().distance_squared_to(origin)
+		var ca: Vector2 = WorldData.chunk_rect(a).get_center()
+		var cb: Vector2 = WorldData.chunk_rect(b).get_center()
+		var sa: float = ca.distance_to(origin)
+		var sb: float = cb.distance_to(origin)
+		if vel_dir != Vector2.ZERO:
+			sa -= (ca - origin).normalized().dot(vel_dir) * PREDICT_BONUS
+			sb -= (cb - origin).normalized().dot(vel_dir) * PREDICT_BONUS
+		return sa < sb
 	)
 
 
 func _build_step() -> void:
+	var started: int = Time.get_ticks_usec()
 	var built: int = 0
 	while built < max_builds_per_frame and not _queue.is_empty():
 		var key: Vector2i = _queue.pop_front()
 		if _chunks.has(key):
 			continue
+		if _cache.has(key):
+			_restore_cached(key)
+			continue
 		_build_chunk(key)
 		built += 1
+		if Time.get_ticks_usec() - started >= BUILD_BUDGET_USEC:
+			break
+
+
+func _store_cached(key: Vector2i, entry: Dictionary, p: Vector2) -> void:
+	var node: Node3D = entry["node"] as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	# Colliders are cheap to rebuild on re-entry and would otherwise sit in
+	# physics space (detached) for no reason while cached.
+	var body: Variant = entry.get("body")
+	if body != null and is_instance_valid(body):
+		(body as Node).queue_free()
+		entry["body"] = null
+	if _cache.size() >= MAX_CACHED_CHUNKS:
+		_evict_farthest_cached(p)
+	if node.get_parent() == self:
+		remove_child(node)
+	node.visible = false
+	_cache[key] = entry
+
+
+func _evict_farthest_cached(p: Vector2) -> void:
+	var worst_key: Vector2i = Vector2i(999999, 999999)
+	var worst_dist: float = -1.0
+	for key_v: Variant in _cache.keys():
+		var key: Vector2i = key_v
+		var d: float = WorldData.chunk_rect(key).get_center().distance_to(p)
+		if d > worst_dist:
+			worst_dist = d
+			worst_key = key
+	if worst_key.x != 999999:
+		var entry: Dictionary = _cache[worst_key]
+		(entry["node"] as Node3D).queue_free()
+		_cache.erase(worst_key)
+
+
+func _restore_cached(key: Vector2i) -> bool:
+	if not _cache.has(key):
+		return false
+	var entry: Dictionary = _cache[key]
+	_cache.erase(key)
+	var node: Node3D = entry["node"] as Node3D
+	if node == null or not is_instance_valid(node):
+		return false
+	add_child(node)
+	node.visible = true
+	# Shadow casting is re-decided by the periodic shadow update; start off so
+	# a chunk cached while near cannot cast from far away for a frame.
+	var inst: Variant = entry.get("instance")
+	if inst != null and is_instance_valid(inst):
+		(inst as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_chunks[key] = entry
+	built_triangles += int(entry.get("tris", 0))
+	built_lamps += int(entry.get("lamps", 0))
+	return true
 
 
 func _build_chunk(key: Vector2i) -> void:
@@ -213,6 +352,10 @@ func loaded_chunk_count() -> int:
 	return _chunks.size()
 
 
+func cached_chunk_count() -> int:
+	return _cache.size()
+
+
 func pending_chunk_count() -> int:
 	return _queue.size()
 
@@ -221,7 +364,11 @@ func clear_all() -> void:
 	for key_v: Variant in _chunks.keys():
 		var entry: Dictionary = _chunks[key_v]
 		(entry["node"] as Node3D).queue_free()
+	for key_v: Variant in _cache.keys():
+		var entry: Dictionary = _cache[key_v]
+		(entry["node"] as Node3D).queue_free()
 	_chunks.clear()
+	_cache.clear()
 	_queue.clear()
 	built_triangles = 0
 	built_lamps = 0

@@ -5,8 +5,10 @@ extends Node3D
 
 const RAIN_AMOUNT: int = 900
 const LOW_RAIN_AMOUNT: int = 320
-## Low trim steps from the 30 FPS governor (0 = Low default).
+const BALANCED_RAIN_AMOUNT: int = 520
+## Trim steps from the 30 FPS governor, per tier: [0] is that tier's default.
 const TRIM_RAIN: Array[int] = [LOW_RAIN_AMOUNT, 220, 150, 90]
+const TRIM_RAIN_BALANCED: Array[int] = [BALANCED_RAIN_AMOUNT, 380, 260, 160]
 const RAIN_LIFETIME: float = 0.55
 const RAIN_HEIGHT_OFFSET: float = 9.0
 
@@ -16,6 +18,8 @@ var car: Car
 
 var _rain: GPUParticles3D
 var _quality_low: bool = false
+## 0 = Low, 1 = Balanced, 2 = High (see Game quality tiers).
+var _quality_tier: int = 2
 
 
 func _ready() -> void:
@@ -73,23 +77,42 @@ func quality_low() -> bool:
 	return _quality_low
 
 
+func quality_tier() -> int:
+	return _quality_tier
+
+
+## Legacy two-level entry point: true is Low, false is High.
 func set_quality_low(low: bool) -> void:
-	_quality_low = low
+	set_quality_tier(0 if low else 2)
+
+
+func set_quality_tier(tier: int) -> void:
+	_quality_tier = clampi(tier, 0, 2)
+	_quality_low = _quality_tier == 0
 	_apply_rain_amount()
 
 
 func set_trim(level: int) -> void:
 	if _rain == null:
 		return
-	if not _quality_low:
-		_rain.amount = RAIN_AMOUNT
-		return
-	_rain.amount = TRIM_RAIN[clampi(level, 0, TRIM_RAIN.size() - 1)]
+	match _quality_tier:
+		0:
+			_rain.amount = TRIM_RAIN[clampi(level, 0, TRIM_RAIN.size() - 1)]
+		1:
+			_rain.amount = TRIM_RAIN_BALANCED[clampi(level, 0, TRIM_RAIN_BALANCED.size() - 1)]
+		_:
+			_rain.amount = RAIN_AMOUNT
 
 
 func _apply_rain_amount() -> void:
 	if _rain != null:
-		_rain.amount = LOW_RAIN_AMOUNT if _quality_low else RAIN_AMOUNT
+		match _quality_tier:
+			0:
+				_rain.amount = LOW_RAIN_AMOUNT
+			1:
+				_rain.amount = BALANCED_RAIN_AMOUNT
+			_:
+				_rain.amount = RAIN_AMOUNT
 
 
 func _process(_delta: float) -> void:

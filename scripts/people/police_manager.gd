@@ -18,6 +18,10 @@ const SPAWN_INTERVAL: float = 1.6
 const DIRECT_RANGE: float = 48.0
 const SIGHT_RANGE: float = 88.0
 const SIGHT_CLOSE: float = 13.0
+## Line-of-sight raycasts run at ~5 Hz per car instead of every physics tick
+## (60 Hz); the last result is reused in between. Close/far range shortcuts
+## in _can_see stay instant.
+const SIGHT_INTERVAL: float = 0.18
 const STOP_DISTANCE: float = 5.8
 const BUST_DISTANCE: float = 6.5
 const BUST_TIME: float = 2.6
@@ -170,7 +174,19 @@ func _physics_process(delta: float) -> void:
 		var node: Node3D = entry["node"] as Node3D
 		if not is_instance_valid(node):
 			continue
-		var sees: bool = _can_see(node, target_pos)
+		var cop_pos2: Vector2 = Vector2(node.global_position.x, node.global_position.z)
+		var cop_dist: float = cop_pos2.distance_to(target_pos)
+		entry["see_t"] = maxf(0.0, float(entry.get("see_t", 0.0)) - delta)
+		var sees: bool = false
+		if cop_dist < SIGHT_CLOSE:
+			sees = true
+		elif cop_dist > SIGHT_RANGE:
+			sees = false
+		elif float(entry["see_t"]) > 0.0:
+			sees = bool(entry.get("sees", false))
+		else:
+			sees = _can_see(node, target_pos)
+			entry["see_t"] = SIGHT_INTERVAL
 		entry["sees"] = sees
 		if sees:
 			entry["last_seen"] = target_pos
@@ -316,6 +332,7 @@ func _spawn_car() -> bool:
 			"speed": CAR_BASE_SPEED + float(wanted) * 1.05,
 			"yaw": 0.0, "mode": "road",
 			"last_seen": origin, "lost_time": 0.0, "sees": false, "search_timer": 0.0,
+			"see_t": randf() * SIGHT_INTERVAL,
 			"red": built["red"], "blue": built["blue"],
 			"phase": randf() * 0.2,
 		}

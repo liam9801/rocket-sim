@@ -28,7 +28,20 @@ var world_environment: WorldEnvironment
 var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var _post_rect: ColorRect
+## Graphics quality tiers, lowest to highest. Balanced is the first-launch
+## default on touch devices (iPad Air class): locked 30 FPS with a 70 % 3D
+## render scale, shadows and a mid-length view. The governor below trims
+## resolution, view, cars, people and rain further if a device still lags.
+const QUALITY_LOW: int = 0
+const QUALITY_BALANCED: int = 1
+const QUALITY_HIGH: int = 2
+const QUALITY_NAMES: Array[String] = ["LOW", "BALANCED", "HIGH"]
+## Cars kept per tier before governor trims (must match TrafficManager).
+const BALANCED_CARS: int = 13
+var _quality_tier: int = QUALITY_HIGH
 var _quality_low: bool = false
+## True on touch devices, where Engine.max_fps is locked to a steady 30.
+var _fps_locked_30: bool = false
 var _base_render_scale: float = 1.0
 var _render_scale: float = 1.0
 var _perf_clock: int = 0
@@ -57,17 +70,35 @@ const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
 const LOW_RENDER_SCALE: float = 0.55
 const MOBILE_HIGH_RENDER_SCALE: float = 0.78
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
+## Per-tier 3D render scales: [LOW, BALANCED, HIGH].
+const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.70, 0.78]
+const TIER_DESKTOP_SCALES: Array[float] = [0.55, 0.80, 1.0]
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
+const BALANCED_FOG_DENSITY: float = 0.00105
 const HIGH_FOG_DENSITY: float = 0.00080
+const TIER_FOG_DENSITY: Array[float] = [LOW_FOG_DENSITY, BALANCED_FOG_DENSITY, HIGH_FOG_DENSITY]
+## Sun shadow reach per tier in metres: [off, Balanced, High].
+const TIER_SHADOW_DISTANCE: Array[float] = [0.0, 180.0, 230.0]
 const PERF_TARGET_FPS: float = 30.0
 const PERF_WINDOW: float = 0.5
 const PERF_LOW_FPS: float = 29.0
 const PERF_RELAX_FPS: float = 42.0
+## Locked-30 thresholds: frame counts over a 0.5 s window jitter around 30,
+## so drops start lower and relaxes trigger on holding the cap, not on
+## exceeding it (which a capped engine never does).
+const PERF_LOW_FPS_LOCKED: float = 26.5
+const PERF_RELAX_FPS_LOCKED: float = 29.2
 const PERF_TRIM_LEVELS: int = 3
-## Low trim steps: [0] is the Low default; [3] is the lightest city.
+## Trim steps per tier: [0] is that tier's default; [3] is the lightest city.
+## Low keeps TRIM_CARS / TRIM_PEDS names for the self-test. Ped caps now rise
+## Low < Balanced < High (Low was 18, above High's 16, which was backwards).
 const TRIM_CARS: Array[int] = [10, 7, 5, 3]
-const TRIM_PEDS: Array[int] = [18, 13, 9, 6]
+const TRIM_CARS_BALANCED: Array[int] = [BALANCED_CARS, 11, 9, 7]
+const TRIM_PEDS: Array[int] = [12, 10, 7, 5]
+const TRIM_PEDS_BALANCED: Array[int] = [14, 11, 9, 6]
+const BALANCED_PEDS: int = 14
+const LOW_PEDS: int = 12
 
 var in_vehicle: bool = true
 var _paused: bool = false
@@ -166,9 +197,9 @@ func _ready() -> void:
 	_build_look_pass()
 	_build_weather()
 	if not _selftest:
-		_quality_low = _load_quality()
+		_quality_tier = _load_quality_tier()
 	_touch_on = false if _selftest else _load_touch_setting()
-	_apply_quality(_quality_low)
+	_apply_quality_tier(_quality_tier)
 	_apply_touch_setting()
 	# Liam starts at his house, in his car outside 139 Cruikshank St.
 	var spawn_t: Transform3D = WorldData.spawn_transform()
@@ -891,13 +922,21 @@ func _pause_quality() -> void:
 
 
 # ---------------------------------------------------------------------------
-# On-screen touch controls setting (OFF by default; see Pause > TOUCH CONTROLS)
+# On-screen touch controls setting (see Pause > TOUCH CONTROLS). First launch
+# on a touch device with no gamepad connected turns them ON, so an iPad player
+# is never stuck without driving/walking buttons; the choice is then saved.
 # ---------------------------------------------------------------------------
+
+func _touch_controls_default() -> bool:
+	return _is_touch_platform() and Input.get_connected_joypads().is_empty()
+
 
 func _load_touch_setting() -> bool:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(_quality_path()) != OK:
-		return false
+		return _touch_controls_default()
+	if not cfg.has_section_key("controls", "touch_controls"):
+		return _touch_controls_default()
 	return bool(cfg.get_value("controls", "touch_controls", false))
 
 
@@ -928,7 +967,7 @@ func _toggle_touch_controls() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Graphics quality (Low / High) and FPS counter
+# Graphics quality (Low / Balanced / High) and FPS counter
 # ---------------------------------------------------------------------------
 
 func _quality_path() -> String:
@@ -939,12 +978,18 @@ func _is_touch_platform() -> bool:
 	return DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
 
 
-func _load_quality() -> bool:
+## First-launch default: Balanced on touch devices (the iPad Air target,
+## locked to 30 FPS), High on desktop. Migrates the old Low/High boolean:
+## an explicit old choice is preserved (Low stays Low, High stays High).
+func _load_quality_tier() -> int:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(_quality_path()) != OK:
-		# iPad / touch devices start on Low so the first run is smooth.
-		return _is_touch_platform()
-	return bool(cfg.get_value("video", "low_quality", _is_touch_platform()))
+		return QUALITY_BALANCED if _is_touch_platform() else QUALITY_HIGH
+	if cfg.has_section_key("video", "quality_tier"):
+		return clampi(int(cfg.get_value("video", "quality_tier", QUALITY_HIGH)), QUALITY_LOW, QUALITY_HIGH)
+	if cfg.has_section_key("video", "low_quality"):
+		return QUALITY_LOW if bool(cfg.get_value("video", "low_quality", false)) else QUALITY_HIGH
+	return QUALITY_BALANCED if _is_touch_platform() else QUALITY_HIGH
 
 
 func _save_quality() -> void:
@@ -952,50 +997,72 @@ func _save_quality() -> void:
 		return
 	var cfg: ConfigFile = ConfigFile.new()
 	cfg.load(_quality_path())
-	cfg.set_value("video", "low_quality", _quality_low)
+	cfg.set_value("video", "quality_tier", _quality_tier)
+	# Legacy key kept so an older build still reads the Low choice correctly.
+	cfg.set_value("video", "low_quality", _quality_tier == QUALITY_LOW)
 	cfg.save(_quality_path())
 
 
 func _toggle_quality() -> void:
-	_quality_low = not _quality_low
-	_apply_quality(_quality_low)
+	_apply_quality_tier((_quality_tier + 1) % 3)
 	_save_quality()
 	if hud != null:
-		hud.show_toast("GRAPHICS: %s" % (("LOW · shadows off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS) if _quality_low else ("HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS)))
+		var text: String = ""
+		match _quality_tier:
+			QUALITY_LOW:
+				text = "LOW · shadows/glow off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS
+			QUALITY_BALANCED:
+				var how: String = "locked 30 FPS, 70%% render" if _is_touch_platform() else "80%% render"
+				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
+			_:
+				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
+		hud.show_toast("GRAPHICS: %s" % text)
 
 
+## Legacy two-level entry point (self-test and older call sites): true is
+## Low, false is High. New code uses _apply_quality_tier().
 func _apply_quality(low: bool) -> void:
-	_quality_low = low
-	if world_environment != null and world_environment.environment != null:
-		world_environment.environment.glow_enabled = not low
+	_apply_quality_tier(QUALITY_LOW if low else QUALITY_HIGH)
+
+
+func _apply_quality_tier(tier: int) -> void:
+	_quality_tier = clampi(tier, QUALITY_LOW, QUALITY_HIGH)
+	_quality_low = _quality_tier == QUALITY_LOW
 	var touch: bool = _is_touch_platform()
-	_base_render_scale = LOW_RENDER_SCALE if low else (MOBILE_HIGH_RENDER_SCALE if touch else DESKTOP_HIGH_RENDER_SCALE)
+	# Touch devices (iPad) lock at 30 FPS for a steady frame pace; running at
+	# 60 only heats the chip until it throttles. Desktop keeps the 60 cap.
+	_fps_locked_30 = touch
+	Engine.max_fps = 30 if _fps_locked_30 else 60
+	if world_environment != null and world_environment.environment != null:
+		world_environment.environment.glow_enabled = not _quality_low
+	_base_render_scale = (TIER_TOUCH_SCALES if touch else TIER_DESKTOP_SCALES)[_quality_tier]
 	_render_scale = _base_render_scale
 	if get_viewport() != null:
 		get_viewport().scaling_3d_scale = _render_scale
 	if _post_rect != null:
-		# The full-screen speed blur pass is skipped on touch devices and in Low.
-		_post_rect.visible = (not low) and not touch
+		# The full-screen speed blur pass is desktop-High only.
+		_post_rect.visible = _quality_tier == QUALITY_HIGH and not touch
 	if sky_controller != null:
-		sky_controller.shadows_allowed = not low
-		sky_controller.view_fog_density = LOW_FOG_DENSITY if low else HIGH_FOG_DENSITY
+		sky_controller.shadows_allowed = not _quality_low
+		sky_controller.view_fog_density = TIER_FOG_DENSITY[_quality_tier]
 		sky_controller.apply()
 	if sun != null:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-		sun.directional_shadow_max_distance = 230.0
+		sun.directional_shadow_max_distance = maxf(TIER_SHADOW_DISTANCE[_quality_tier], 1.0)
 	if chunk_manager != null:
-		chunk_manager.set_quality_low(low)
+		chunk_manager.set_quality_tier(_quality_tier)
 	if weather_effects != null:
-		weather_effects.set_quality_low(low)
-	WorldMaterials.set_low_detail(low)
+		weather_effects.set_quality_tier(_quality_tier)
+	# Balanced keeps the detailed world shaders but uses the cheap sky.
+	WorldMaterials.set_low_detail(_quality_low)
 	if sky_material != null:
-		sky_material.set_shader_parameter("low_detail", 1.0 if low else 0.0)
+		sky_material.set_shader_parameter("low_detail", 1.0 if _quality_tier < QUALITY_HIGH else 0.0)
 	if hud != null:
-		hud.quality_label = "LOW" if low else "HIGH"
+		hud.quality_label = QUALITY_NAMES[_quality_tier]
 	if pause_menu != null:
-		pause_menu.set_quality_text(low)
+		pause_menu.set_quality_text(_quality_tier)
 	if touch_controls != null:
-		touch_controls.set_quality_text(low)
+		touch_controls.set_quality_text(_quality_tier)
 	_perf_trim = 0
 	_perf_reset_clock()
 	_low_fps_time = 0.0
@@ -1005,18 +1072,31 @@ func _apply_quality(low: bool) -> void:
 	_apply_trim()
 
 
-## Extra Low trim steps: shorter view distance, fewer colliders, cars, people
-## and rain drops. High quality always runs at trim 0 and drops to Low instead.
+## Governor trim steps: shorter view distance, fewer colliders, cars, people
+## and rain drops. High always runs at trim 0 and steps down a tier instead;
+## Low and Balanced trim in place before dropping a tier.
 func _apply_trim() -> void:
-	var t: int = _perf_trim if _quality_low else 0
+	var t: int = _perf_trim if _quality_tier < QUALITY_HIGH else 0
 	if chunk_manager != null:
 		chunk_manager.set_trim(t)
 	if weather_effects != null:
 		weather_effects.set_trim(t)
 	if traffic != null:
-		traffic.max_cars = TRIM_CARS[t] if _quality_low else TrafficManager.MAX_CARS
+		match _quality_tier:
+			QUALITY_LOW:
+				traffic.max_cars = TRIM_CARS[t]
+			QUALITY_BALANCED:
+				traffic.max_cars = TRIM_CARS_BALANCED[t]
+			_:
+				traffic.max_cars = TrafficManager.MAX_CARS
 	if people != null:
-		people.max_civilians = TRIM_PEDS[t] if _quality_low else PedestrianManager.MAX_CIVILIANS
+		match _quality_tier:
+			QUALITY_LOW:
+				people.max_civilians = TRIM_PEDS[t]
+			QUALITY_BALANCED:
+				people.max_civilians = TRIM_PEDS_BALANCED[t]
+			_:
+				people.max_civilians = PedestrianManager.MAX_CIVILIANS
 
 
 func _perf_reset_clock() -> void:
@@ -1025,11 +1105,14 @@ func _perf_reset_clock() -> void:
 
 
 ## 30 FPS governor. It counts real frames over half-second windows (wall clock,
-## so slow-motion moments do not fool it). Below 29 FPS it lowers the 3D render
-## scale at once; at the floor it steps the Low trim down, and High switches to
-## Low if it still cannot hold 30. Between 29 and 42 FPS it holds the current
-## settings, so the frame rate stays steady instead of swinging. It only raises
-## settings again after 4-6 s above 42-47 FPS.
+## so slow-motion moments do not fool it). Below the low threshold it lowers the
+## 3D render scale at once; at the floor it steps the trim down (Low/Balanced)
+## and finally steps down a whole tier (High -> Balanced -> Low) if 30 FPS
+## still cannot hold. Between the low and relax thresholds it holds settings,
+## so the frame rate stays steady instead of swinging. On locked-30 touch
+## devices the relax threshold is "holding the cap" (29.2 FPS measured), since
+## a capped engine can never exceed 30; settings then creep back up after
+## 6-8 s of stable capped frames and step down again if that overshoots.
 func _update_performance(_delta: float) -> void:
 	if _selftest or _paused or _map_open or _shop_open or _dying_active:
 		_perf_reset_clock()
@@ -1054,9 +1137,11 @@ func _update_performance(_delta: float) -> void:
 		# A long hitch (resuming the app, a chunk build) is not a frame rate.
 		return
 	var fps: float = float(frames) / span
+	var low_fps: float = PERF_LOW_FPS_LOCKED if _fps_locked_30 else PERF_LOW_FPS
+	var relax_fps: float = PERF_RELAX_FPS_LOCKED if _fps_locked_30 else PERF_RELAX_FPS
 	var scale_changed: bool = false
 	var trim_changed: bool = false
-	if fps < PERF_LOW_FPS:
+	if fps < low_fps:
 		_high_fps_time = 0.0
 		_low_fps_time += span
 		if _render_scale > MIN_RENDER_SCALE + 0.0005:
@@ -1064,27 +1149,38 @@ func _update_performance(_delta: float) -> void:
 			var drop: float = clampf((PERF_TARGET_FPS - fps) * 0.012, 0.05, 0.16)
 			_render_scale = maxf(MIN_RENDER_SCALE, _render_scale - drop)
 			scale_changed = true
-		elif _quality_low:
+		elif _quality_tier < QUALITY_HIGH:
 			if _perf_trim < PERF_TRIM_LEVELS and _low_fps_time >= 1.5:
 				_perf_trim += 1
 				_low_fps_time = 0.0
 				trim_changed = true
+			elif _perf_trim >= PERF_TRIM_LEVELS and _quality_tier > QUALITY_LOW and _low_fps_time >= 3.5:
+				# Lightest trim still cannot hold 30: step down a tier.
+				# (Low itself has nowhere lower to go and simply stays lightest.)
+				_apply_quality_tier(_quality_tier - 1)
+				_save_quality()
+				if hud != null:
+					hud.show_toast("Graphics set to %s for a steady 30 FPS" % QUALITY_NAMES[_quality_tier], 3.2)
+				trim_changed = true
 		elif _low_fps_time >= 3.5:
 			# High cannot hold 30 FPS even at the lowest render scale.
-			_apply_quality(true)
+			_apply_quality_tier(_quality_tier - 1)
 			_save_quality()
 			if hud != null:
-				hud.show_toast("Graphics set to LOW for a steady 30 FPS", 3.2)
+				hud.show_toast("Graphics set to %s for a steady 30 FPS" % QUALITY_NAMES[_quality_tier], 3.2)
 			trim_changed = true
-	elif fps > PERF_RELAX_FPS:
+	elif fps > relax_fps:
 		_low_fps_time = 0.0
 		_high_fps_time += span
 		if _perf_trim > 0:
-			if fps > PERF_RELAX_FPS + 8.0 and _high_fps_time >= 8.0:
+			# Locked devices can never go far above the cap, so holding the
+			# cap steadily for 8 s is their signal to give trim back.
+			var trim_ready: bool = _high_fps_time >= 8.0 and (_fps_locked_30 or fps > PERF_RELAX_FPS + 8.0)
+			if trim_ready:
 				_perf_trim -= 1
 				_high_fps_time = 0.0
 				trim_changed = true
-		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= 4.0:
+		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= (6.0 if _fps_locked_30 else 4.0):
 			_render_scale = minf(_base_render_scale, _render_scale + 0.03)
 			_high_fps_time = 0.0
 			scale_changed = true
@@ -2194,9 +2290,13 @@ func _selftest_tick(delta: float) -> void:
 				_perf_trim = 2
 				_apply_trim()
 				var trim_ok: bool = chunk_manager.build_radius <= 360.0 and chunk_manager.collider_radius <= 120.0 and chunk_manager.build_interval == 2 and traffic.max_cars == TRIM_CARS[2] and people.max_civilians == TRIM_PEDS[2]
+				# Balanced tier (iPad Air default): mid view/cars/peds, shadows and
+				# glow on, cheap sky, and a 30 FPS lock on touch platforms.
+				_apply_quality_tier(QUALITY_BALANCED)
+				var balanced_ok: bool = _quality_tier == QUALITY_BALANCED and not _quality_low and hud.quality_label == "BALANCED" and chunk_manager.build_radius > 500.0 and chunk_manager.build_radius < 700.0 and chunk_manager.shadow_radius == 180.0 and sun.directional_shadow_max_distance == 180.0 and traffic.max_cars == BALANCED_CARS and people.max_civilians == BALANCED_PEDS and world_environment.environment.glow_enabled and not WorldMaterials.low_detail() and not weather_effects.quality_low() and weather_effects._rain.amount == WeatherEffects.BALANCED_RAIN_AMOUNT and Engine.max_fps == (30 if _fps_locked_30 else 60)
 				_apply_quality(false)
 				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and people.max_civilians == PedestrianManager.MAX_CIVILIANS and chunk_manager.build_radius > 700.0 and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not WorldMaterials.low_detail() and not hud.fps_text().is_empty()
-				var quality_ok: bool = low_ok and high_ok and trim_ok
+				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
 				# Parks: raised kerb at the edge, grass inside and solid tree trunks.

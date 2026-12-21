@@ -183,10 +183,12 @@ func _add_gfx_button(parent: Control, left: float, right: float) -> void:
 	_gfx_buttons.append(button)
 
 
-func set_quality_text(low: bool) -> void:
+## Tier: 0 = Low, 1 = Balanced, 2 = High (see Game quality tiers).
+func set_quality_text(tier: int) -> void:
+	var names: Array[String] = ["LOW", "BAL", "HIGH"]
 	for button: Button in _gfx_buttons:
 		if button != null and is_instance_valid(button):
-			button.text = "GFX LOW" if low else "GFX HIGH"
+			button.text = "GFX %s" % names[clampi(tier, 0, 2)]
 
 
 func _build_drive() -> void:

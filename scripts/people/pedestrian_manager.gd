@@ -15,6 +15,10 @@ const DESPAWN_DISTANCE: float = 125.0
 const FOOTPATH_LATERAL: float = 1.5
 const SIDEWALK_MIN_CLASS: int = 4
 const SIDEWALK_MAX_CLASS: int = 6
+## How often a walking ped re-checks that its footpath side is dry and clear
+## of the carriageway. The check rescans road polylines, so it runs at ~5 Hz
+## per ped; plain footpath points are used between checks.
+const FOOT_CHECK_INTERVAL: float = 0.18
 
 const JACKETS: Array[Color] = [
 	Color(0.10, 0.16, 0.23), Color(0.30, 0.10, 0.10), Color(0.12, 0.24, 0.18),
@@ -110,6 +114,21 @@ func _safe_foot_point(road: RoadData, offset: float, side: float) -> Vector2:
 		return alt
 	if WorldData.is_water(fp) and not WorldData.is_water(alt):
 		return alt
+	return fp
+
+
+## Footpath point for a moving ped: full safe-side check at FOOT_CHECK_INTERVAL,
+## plain offset point between checks. Flips p["side"] when the safe point is
+## on the other side, exactly as the old every-tick comparison did.
+func _foot_point_staggered(p: Dictionary, road: RoadData, off: float, side: float, delta: float) -> Vector2:
+	var t: float = float(p.get("foot_t", 0.0)) - delta
+	if t > 0.0:
+		p["foot_t"] = t
+		return _footpath_point(road, off, side)
+	p["foot_t"] = FOOT_CHECK_INTERVAL
+	var fp: Vector2 = _safe_foot_point(road, off, side)
+	if not fp.is_equal_approx(_footpath_point(road, off, side)):
+		p["side"] = -side
 	return fp
 
 
@@ -349,9 +368,7 @@ func _physics_process(delta: float) -> void:
 			"return":
 				var rroad: RoadData = p["road"] as RoadData
 				var rside: float = float(p["side"])
-				var fp: Vector2 = _safe_foot_point(rroad, float(p["offset"]), rside)
-				if not fp.is_equal_approx(_footpath_point(rroad, float(p["offset"]), rside)):
-					p["side"] = -rside
+				var fp: Vector2 = _foot_point_staggered(p, rroad, float(p["offset"]), rside, delta)
 				var to_fp: Vector2 = fp - pos
 				var d_fp: float = to_fp.length()
 				if d_fp < 0.45:
@@ -372,9 +389,7 @@ func _physics_process(delta: float) -> void:
 					off = clampf(float(p["offset"]), 0.0, road.length)
 				p["offset"] = off
 				var fside: float = float(p["side"])
-				var fp2: Vector2 = _safe_foot_point(road, off, fside)
-				if not fp2.is_equal_approx(_footpath_point(road, off, fside)):
-					p["side"] = -fside
+				var fp2: Vector2 = _foot_point_staggered(p, road, off, fside, delta)
 				pos = fp2
 				var travel_dir: Vector2 = road.direction_at_offset(off) * signf(float(p["dir"]))
 				var walk_yaw: float = atan2(-travel_dir.x, -travel_dir.y)
