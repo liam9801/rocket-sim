@@ -408,7 +408,11 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   screen) to look around: when you let go, the view eases back to the centre
   behind Liam after a short pause. Mouse look stays where you point it. An
   Unarmed slot leaves Liam with no gun
-  in hand (RT throws a punch). Y gets back in the car, robs a shop, enters his
+  in hand (RT throws a punch). A baseball bat pickup waits near the start:
+  equip the Melee slot for a longer reach and a heavy thump. Walk into
+  the bay and Liam swims instead of being scooped out - he floats at the
+  surface (both hands busy, so no shooting) and climbs out where the
+  shore rises. Y gets back in the car, robs a shop, enters his
   house or takes pickups near the start, and RB also fires from the car window
   while driving. Liam's name, health bar and state (DRIVING / ON FOOT / FOCUS /
   HURT) are top left; his health slowly recovers after 5 s.
@@ -515,7 +519,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   (police) a peaked cap. Peds show idle, walking, talking, hands-up surrender
   and knocked-down poses. Finn and Oscar are named actors from the same
   system. About one walker in ten is a jogger in bright running kit, loping along
-  the bay paths at more than twice walking pace. At night the footpaths empty
+  the bay paths at more than twice walking pace. About one walker in six
+  has a dog trotting alongside, bobbing as it runs with its tail wagging.
+  At night the footpaths empty
   out, GTA-style, thinning to a few night owls.
 - **Cops and wanted stars (1-5)** - crimes add heat points (10 per old star:
   shooting, hitting people, gunfire in public; a robbery adds 22), and stars
@@ -587,7 +593,8 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   on foot. The fleet also includes checker-striped taxis with lit roof signs,
   rigid trucks (separate cab, box trailer, tandem axles and a vertical exhaust
   stack, wide roads only) and the odd convertible sedan running with its top
-  down. About half the cars wear a contrast black roof. Tail lights glow
+  down, and the odd coupe with a long bonnet and its cabin pushed back.
+  About half the cars wear a contrast black roof. Tail lights glow
   brighter when a car brakes, indicators blink on the turning side at junctions,
   motorbikes lean into corners, the whole street slows a touch in the rain, and
   traffic thins slightly at night.
@@ -683,14 +690,20 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   position, time, weather and mission progress autosave every 30 seconds
   (and on mission rewards, robberies and when the app loses focus), and
   reload automatically next launch.
-- **Pay'n'Spray respray** - a pink-canopy bay off Bay Street: pull in,
-  stop and press interact to repaint and repair for $250 and clear your
-  wanted level.
+- **Pay'n'Spray respray and mod shop** - a pink-canopy bay off Bay Street:
+  pull in, stop and press interact to repaint and repair for $250 and
+  clear your wanted level. While stopped in the bay, **Pause > MOD SHOP**
+  fits three-level engine, grip-and-brakes and armour upgrades to the car
+  you're sitting in (kept per car and saved). Squeezing past moving
+  traffic at speed without touching it pays a $20 near-miss bonus.
 - **More jobs** - after Meet Ishaan, talk to him again for Courier (a timed
   parcel run to GYG), then the Big Score: rob a store, lose the cops and
   hand Finn & Oscar their cut for $1,200. Robbed tills refill after ten
   minutes, police escalate harder at 4-5 stars, and every car body style
   drives differently (hatchbacks grip, utes pull, police intercepts bite).
+  After the story, Ishaan's repeat work rotates through Courier, Wheelman,
+  Street Race and **Taxi Fares**: pick a fare up kerbside, run the meter
+  across the port and get paid by the trip (dawdle and the fare is halved).
 - **Parked cars and music** - a dozen cars sit at the kerbs around Port
   (all stealable, and ramming one shoves it into traffic), and a laid-back
   procedural loop plays while you drive (toggle it in the pause menu; the
@@ -745,7 +758,7 @@ scripts/ui/map_screen.gd      full-screen map and waypoints
 scripts/ui/player_status.gd   LIAM health / state card
 scripts/ui/wanted_stars.gd    wanted stars 1-5
 scripts/ui/                   HUD, speedometer, minimap, cash pop-up, crosshair, touch maps,
-                              weapon wheel, phone, pause menu, shop UI, death overlay
+                              weapon wheel, phone, pause menu, shop UI, mod shop UI, death overlay
 shaders/                      sky, asphalt, building, ground, water, glow, skid, post
 world/port_melbourne.json     baked map (8.7 MB: Port Melbourne + Albert Park,
                               real building tags, heights, 1,366 barriers,
