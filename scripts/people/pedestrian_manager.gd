@@ -56,6 +56,7 @@ const TALK_LINES: Array[String] = [
 
 var player: Player
 var car: Car
+var sky: SkyController
 ## Cap on walking civilians. The 30 FPS governor lowers it on weak devices.
 var max_civilians: int = MAX_CIVILIANS
 
@@ -301,7 +302,9 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = SPAWN_INTERVAL
-		if civilian_count() < max_civilians:
+		var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+		var cap_now: int = maxi(2, int(round(float(max_civilians) * lerpf(1.0, 0.30, night_now))))
+		if civilian_count() < cap_now:
 			_spawn_civilian(origin, 30.0, 92.0)
 	_update_fx(delta)
 

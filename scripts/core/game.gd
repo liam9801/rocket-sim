@@ -392,6 +392,7 @@ func _build_world_life() -> void:
 	add_child(people)
 	people.player = player
 	people.car = car
+	people.sky = sky_controller
 	people.crime.connect(_on_crime)
 	player.people = people
 	player.knocked_out.connect(_on_player_knocked_out)
@@ -635,6 +636,7 @@ func _process(delta: float) -> void:
 			_finish_death_respawn()
 	if hud != null:
 		hud.wanted_stars = wanted_stars
+		hud.set_cop_markers(police.car_positions_2d() if police != null else PackedVector2Array())
 	_update_external_hints()
 	_update_performance(delta)
 	if _selftest:
@@ -3246,8 +3248,11 @@ func _selftest_tick(delta: float) -> void:
 				var truck_body: RigidBody3D = traffic._build_car(Color.WHITE, 8)
 				var truck_ok: bool = truck_body != null and truck_body.has_meta("tail_mat") and truck_body.get_child_count() >= 3
 				truck_body.queue_free()
+				hud.set_cop_markers(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]))
+				var cop_ok: bool = hud.cop_marker_count() == 2
+				hud.set_cop_markers(PackedVector2Array())
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
