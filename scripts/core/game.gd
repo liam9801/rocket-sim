@@ -256,7 +256,7 @@ func _ready() -> void:
 		car.warmup_fx()
 	# Synthesise the common one-shot sounds now, at load, so the first
 	# crash / honk / door does not hitch while its WAV is built.
-	for kind: String in ["crash", "horn", "door", "thump", "cash", "punch", "whoosh"]:
+	for kind: String in ["crash", "horn", "door", "thump", "cash", "punch", "whoosh", "alarm"]:
 		Sfx.stream(kind)
 	# Restore the autosave (cash/health/weapons/position/mission/time).
 	_load_game()
@@ -2686,6 +2686,7 @@ func _steal_traffic_car(index: int) -> void:
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
 		hud.show_toast("Car stolen · it is yours now")
+	Sfx.play(self, "alarm", -9.0, 1.0)
 
 
 ## Steal a police car (when one is stopped beside Liam on foot).
@@ -2701,6 +2702,7 @@ func _steal_police_car(index: int) -> bool:
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
 		hud.show_toast("Police car stolen!")
+	Sfx.play(self, "alarm", -9.0, 1.0)
 	return true
 
 
@@ -3564,8 +3566,9 @@ func _selftest_tick(delta: float) -> void:
 				if street_ok:
 					hud.notify_street_changed()
 					street_ok = hud.street_pulse_value() > 0.9
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok
+				var alarm_ok: bool = Sfx.stream("alarm") != null and Sfx.stream("whoosh") != null
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s alarm=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok), str(alarm_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok and alarm_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle

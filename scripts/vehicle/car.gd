@@ -503,7 +503,7 @@ func _physics_process(delta: float) -> void:
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
 	if _audio != null:
-		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
+		_audio.update_audio(rpm, throttle, maxf(slip_amount, wheelspin * 0.9), speed_mps, gear)
 		_audio.set_rain(road_wetness)
 
 
