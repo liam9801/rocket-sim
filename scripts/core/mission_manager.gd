@@ -696,14 +696,15 @@ func _start_race() -> void:
 		var b: Vector2 = route[i + 1]
 		var seg_len: float = a.distance_to(b)
 		total += seg_len
-		var left: float = seg_len - since
-		while left > 0.0 and since + left >= RACE_CHECKPOINT_SPACING:
+		# Emit a checkpoint every RACE_CHECKPOINT_SPACING metres of route,
+		# carrying the remainder across segments of any length.
+		var consumed: float = 0.0
+		while since + (seg_len - consumed) >= RACE_CHECKPOINT_SPACING:
 			var step_d: float = RACE_CHECKPOINT_SPACING - since
-			var at: Vector2 = a.lerp(b, clampf((a.distance_to(b) - left + step_d) / maxf(seg_len, 0.001), 0.0, 1.0))
-			_race_points.append(at)
-			left -= step_d
+			consumed += step_d
+			_race_points.append(a.lerp(b, clampf(consumed / maxf(seg_len, 0.001), 0.0, 1.0)))
 			since = 0.0
-		since += left
+		since += seg_len - consumed
 	if _race_points.is_empty() or _race_points[_race_points.size() - 1].distance_to(dest) > 40.0:
 		_race_points.append(dest)
 	else:
