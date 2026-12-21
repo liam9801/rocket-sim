@@ -82,6 +82,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_pluck()
 		"foghorn":
 			return _build_foghorn()
+		"church_bell":
+			return _build_church_bell()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -680,6 +682,23 @@ static func _build_foghorn() -> AudioStreamWAV:
 		var v: float = sin(t * TAU * 98.0) * 0.6 + sin(t * TAU * 147.0) * 0.5 + sin(t * TAU * 196.0) * 0.25
 		lp += 0.18 * (v - lp)
 		out[i] = (lp + rng.randf_range(-1.0, 1.0) * 0.03) * env
+	return _finish(out, 0.5)
+
+
+## Church bell: inharmonic partials over a low fundamental, struck and
+## left to die away over a few seconds. Synthesised on first use.
+static func _build_church_bell() -> AudioStreamWAV:
+	var dur: float = 3.0
+	var out: PackedFloat32Array = _make_out(dur)
+	var partials: Array[float] = [1.0, 2.02, 2.74, 3.76, 5.40]
+	var gains: Array[float] = [0.55, 0.35, 0.28, 0.16, 0.07]
+	var base_hz: float = 174.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var v: float = 0.0
+		for k in range(partials.size()):
+			v += sin(t * TAU * base_hz * partials[k] + float(k) * 0.7) * gains[k] * exp(-t * (1.1 + float(k) * 0.7))
+		out[i] = v * clampf(t / 0.005, 0.0, 1.0)
 	return _finish(out, 0.5)
 
 

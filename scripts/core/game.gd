@@ -93,6 +93,14 @@ var _balloon_t: float = 0.0
 var _gull_cry_timer: float = 4.0
 var _foghorns_played: int = 0
 var _beach_sets: int = 0
+var _beach_tried: int = 0
+var _cat: Node3D = null
+var _cat_tail: Node3D = null
+var _cat_t: float = 0.0
+var _bell_last_hour: int = -1
+var _bell_strikes_left: int = 0
+var _bell_timer: float = 0.0
+var _bells_played: int = 0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -474,6 +482,7 @@ func _build_world_life() -> void:
 	_build_pigeons()
 	_build_busker()
 	_build_beach_props()
+	_build_cat()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -763,6 +772,8 @@ func _physics_process(_delta: float) -> void:
 	_update_steam(_delta)
 	_update_pigeons(_delta)
 	_update_busker(_delta)
+	_update_cat(_delta)
+	_update_bells(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2581,25 +2592,29 @@ func _update_busker(delta: float, force_audible: bool = false) -> void:
 ## out. Static sets built once at load.
 func _build_beach_props() -> void:
 	var anchor: Vector2 = RESPRAY_ANCHOR
+	# Ring search for dry land with water just beyond it: a spot on the
+	# shoreline wherever the bay happens to lie from Bay Street.
+	var shore_land: Vector2 = Vector2.ZERO
 	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
-	var shore: Vector2 = anchor
 	var found: bool = false
-	for i in range(84):
-		var p: Vector2 = anchor + to_water * float(i) * 25.0
-		if WorldData.is_water(p):
-			shore = p
-			found = true
+	for ring in range(10):
+		var radius: float = 250.0 + float(ring) * 200.0
+		for ai in range(24):
+			var ang: float = TAU * float(ai) / 24.0
+			var d: Vector2 = Vector2(cos(ang), sin(ang))
+			var cand: Vector2 = anchor + d * radius
+			if WorldData.is_water(cand):
+				continue
+			if WorldData.is_water(cand + d * 26.0) and not WorldData.is_water(cand - d * 10.0):
+				shore_land = cand
+				to_water = d
+				found = true
+				break
+		if found:
 			break
 	if not found:
 		return
-	# Step back inland in small hops until firmly on land, then a little
-	# further, so the sets sit on sand rather than in the shallows.
-	var base_pt: Vector2 = shore
-	for i in range(24):
-		base_pt = shore - to_water * float(i) * 4.0
-		if not WorldData.is_water(base_pt):
-			break
-	base_pt = base_pt - to_water * 5.0
+	var base_pt: Vector2 = shore_land - to_water * 4.0
 	var along: Vector2 = Vector2(-to_water.y, to_water.x)
 	var umb_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.75, 0.20), Color(0.20, 0.60, 0.85), Color(0.30, 0.80, 0.50)]
 	var towel_cols: Array[Color] = [Color(0.85, 0.45, 0.30), Color(0.30, 0.55, 0.80), Color(0.90, 0.85, 0.70)]
@@ -2609,8 +2624,11 @@ func _build_beach_props() -> void:
 	root.name = "Beach"
 	add_child(root)
 	for k in range(5):
+		_beach_tried += 1
 		var lat: float = float(k - 2) * 13.0 + rng.randf_range(-2.0, 2.0)
 		var wp: Vector2 = base_pt + along * lat
+		if WorldData.is_water(wp):
+			wp = wp - to_water * 8.0
 		if WorldData.is_water(wp):
 			continue
 		var gy: float = WorldData.driving_surface_height(wp)
@@ -2637,6 +2655,90 @@ func _build_beach_props() -> void:
 			sun.position = Vector3(sp.x, WorldData.driving_surface_height(sp) + 0.06, sp.y)
 			sun.rotation.y = yaw + PI
 			root.add_child(sun)
+
+
+## The plaza cat: a ginger cat sitting on the low wall by the pigeons,
+## tail flicking, watching Liam when he comes close.
+func _build_cat() -> void:
+	if _pigeons.is_empty():
+		return
+	var spot: Vector2 = Vector2(_pigeon_home.x + 2.4, _pigeon_home.z - 2.0)
+	var gy: float = WorldData.driving_surface_height(spot)
+	var root: Node3D = Node3D.new()
+	root.name = "PlazaCat"
+	root.position = Vector3(spot.x, gy, spot.y)
+	root.rotation.y = 0.8
+	add_child(root)
+	var wall_kit: MeshKit = MeshKit.new()
+	wall_kit.box(Vector3(1.7, 0.45, 0.42), Vector3(0.0, 0.225, 0.0), Color(0.62, 0.58, 0.52))
+	wall_kit.box(Vector3(1.8, 0.07, 0.52), Vector3(0.0, 0.48, 0.0), Color(0.70, 0.66, 0.60))
+	wall_kit.commit(root, 0.9, 0.0, true, "Wall")
+	_cat = Node3D.new()
+	_cat.name = "Cat"
+	_cat.position = Vector3(0.15, 0.52, 0.0)
+	_cat.scale = Vector3.ONE * 1.15
+	root.add_child(_cat)
+	var ginger: Color = Color(0.80, 0.52, 0.25)
+	var cream: Color = Color(0.92, 0.82, 0.66)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.16, Vector3(0.0, 0.16, 0.04), ginger, 10, 7)
+	kit.sphere(0.125, Vector3(0.0, 0.31, -0.03), ginger, 10, 7)
+	kit.sphere(0.11, Vector3(0.0, 0.52, -0.05), ginger, 10, 7)
+	kit.sphere(0.072, Vector3(0.0, 0.48, -0.13), cream, 8, 5)
+	kit.cylinder(0.045, 0.10, Vector3(-0.065, 0.64, -0.05), ginger, 4, Vector3(0.0, 0.0, 0.25), 0.006)
+	kit.cylinder(0.045, 0.10, Vector3(0.065, 0.64, -0.05), ginger, 4, Vector3(0.0, 0.0, -0.25), 0.006)
+	kit.box(Vector3(0.045, 0.26, 0.05), Vector3(-0.055, 0.13, -0.11), ginger)
+	kit.box(Vector3(0.045, 0.26, 0.05), Vector3(0.055, 0.13, -0.11), ginger)
+	kit.box(Vector3(0.05, 0.03, 0.09), Vector3(-0.055, 0.015, -0.14), cream)
+	kit.box(Vector3(0.05, 0.03, 0.09), Vector3(0.055, 0.015, -0.14), cream)
+	kit.commit(_cat, 0.85, 0.0, true, "Body")
+	_cat_tail = Node3D.new()
+	_cat_tail.name = "Tail"
+	_cat_tail.position = Vector3(0.0, 0.12, 0.17)
+	_cat.add_child(_cat_tail)
+	var tail_kit: MeshKit = MeshKit.new()
+	tail_kit.cylinder(0.028, 0.44, Vector3(0.0, 0.14, 0.07), ginger.darkened(0.15), 6, Vector3(0.65, 0.0, 0.0), 0.02)
+	tail_kit.commit(_cat_tail, 0.85, 0.0, false, "TailMesh")
+
+
+## Tail flicks and, when Liam wanders close, the cat turns to watch him.
+func _update_cat(delta: float) -> void:
+	if _cat_tail == null:
+		return
+	_cat_t += delta
+	_cat_tail.rotation.y = sin(_cat_t * 1.9) * 0.55
+	if _cat == null or player == null:
+		return
+	var to_player: Vector3 = player.global_position - _cat.global_position
+	if to_player.length_squared() < 49.0:
+		var wanted: float = atan2(-to_player.x, -to_player.z)
+		_cat.rotation.y = lerp_angle(_cat.rotation.y, wanted, clampf(3.0 * delta, 0.0, 1.0))
+
+
+## Church bell: strikes roll out at noon and six in the evening (and when
+## the self-test rings them), a couple of seconds apart.
+func _ring_bell(strikes: int) -> void:
+	_bell_strikes_left = maxi(_bell_strikes_left, strikes)
+	_bell_timer = 0.0
+
+
+func _update_bells(delta: float) -> void:
+	if sky_controller != null:
+		var h: int = int(sky_controller.time_of_day)
+		if h != _bell_last_hour:
+			_bell_last_hour = h
+			if h == 12:
+				_ring_bell(3)
+			elif h == 18:
+				_ring_bell(4)
+	if _bell_strikes_left <= 0:
+		return
+	_bell_timer -= delta
+	if _bell_timer <= 0.0:
+		_bell_timer = 1.7
+		_bell_strikes_left -= 1
+		Sfx.play(self, "church_bell", -22.0, randf_range(0.98, 1.02))
+		_bells_played += 1
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -3836,6 +3938,17 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var cat_ok: bool = _cat != null and _cat_tail != null
+				if cat_ok:
+					var tail0: float = _cat_tail.rotation.y
+					_update_cat(0.7)
+					cat_ok = absf(_cat_tail.rotation.y - tail0) > 0.01
+				var bell_ok: bool = false
+				_ring_bell(2)
+				var bells0: int = _bells_played
+				_update_bells(0.1)
+				bell_ok = _bells_played == bells0 + 1
+				_bell_strikes_left = 0
 				var beach_ok: bool = _beach_sets >= 3
 				var busker_ok: bool = _busker != null and _busker.has_guitar()
 				if busker_ok:
@@ -3870,11 +3983,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -4713,14 +4826,15 @@ func _selftest_graphics() -> bool:
 	var shooting_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("shooting")), 0.7)
 	sky_material.set_shader_parameter("shooting", 0.0)
 	var foghorn_ok: bool = Sfx.stream("foghorn") != null and Sfx.stream("foghorn").data.size() > 88200
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s foghorn=%s atlas_ms=%.1f" % [
+	var bellstream_ok: bool = Sfx.stream("church_bell") != null and Sfx.stream("church_bell").data.size() > 44100
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s foghorn=%s bellstream=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok), str(foghorn_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok), str(foghorn_ok), str(bellstream_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok and foghorn_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok and foghorn_ok and bellstream_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
