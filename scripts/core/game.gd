@@ -3380,36 +3380,63 @@ func _selftest_roadblock() -> bool:
 	if police == null or car == null or respray_pos == Vector3.ZERO:
 		return false
 	var saved_tf: Transform3D = car.global_transform
-	var ok: bool = false
-	var hit: Dictionary = WorldData.nearest_road(Vector2(respray_pos.x, respray_pos.z), 80.0)
-	if not hit.is_empty():
-		var road: RoadData = hit["road"] as RoadData
-		var off0: float = clampf(float(hit["offset"]) + 30.0, 4.0, road.length - 4.0)
-		var pt: Vector2 = road.point_at_offset(off0)
-		var dirv: Vector2 = road.direction_at_offset(off0)
+	var placed_ok: bool = false
+	var found_ok: bool = false
+	var converted_ok: bool = false
+	var anchor2: Vector2 = Vector2(respray_pos.x, respray_pos.z)
+	var hit: Dictionary = WorldData.nearest_road(anchor2, 80.0)
+	var road: RoadData = hit.get("road", null) as RoadData
+	var start_off: float = -1.0
+	var travel: float = 1.0
+	if road != null and road.is_drivable() and not road.is_bridge and road.length >= 120.0:
+		var hit_off: float = float(hit["offset"])
+		for cand: float in [hit_off, hit_off + 30.0, hit_off + 60.0, hit_off - 30.0, hit_off - 60.0]:
+			var co: float = clampf(cand, 4.0, road.length - 4.0)
+			for ct: float in [1.0, -1.0]:
+				var ahead0: float = co + ct * PoliceManager.BLOCK_AHEAD
+				if ahead0 >= 3.0 and ahead0 <= road.length - 3.0:
+					start_off = co
+					travel = ct
+					break
+			if start_off >= 0.0:
+				break
+	if start_off < 0.0:
+		# Fall back to any long drivable road near the respray bay.
+		for idx: int in WorldData.roads_in_radius(anchor2, 350.0, 60):
+			var cand_road: RoadData = WorldData.roads[idx]
+			if cand_road.is_drivable() and not cand_road.is_bridge and cand_road.length >= 150.0:
+				road = cand_road
+				start_off = 40.0
+				travel = 1.0
+				break
+	if road != null and start_off >= 0.0:
+		var pt: Vector2 = road.point_at_offset(start_off)
+		var dirv: Vector2 = road.direction_at_offset(start_off) * travel
 		car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-dirv.x, -dirv.y)), Vector3(pt.x, WorldData.driving_surface_height(pt) + 0.6, pt.y))
 		car.linear_velocity = Vector3.ZERO
 		car.angular_velocity = Vector3.ZERO
 		police.in_vehicle = true
 		police.set_wanted(5)
-		var placed: bool = police._try_place_roadblock()
+		placed_ok = police._try_place_roadblock()
 		var block_pos: Vector2 = Vector2.ZERO
 		for bentry: Dictionary in police._cars:
 			if String(bentry.get("mode", "")) == "block":
 				var bnode: Node3D = bentry["node"] as Node3D
 				if is_instance_valid(bnode):
 					block_pos = Vector2(bnode.global_position.x, bnode.global_position.z)
-		ok = placed and block_pos != Vector2.ZERO and police.nearest_mode(car.global_position) == "block"
-		if ok:
+		found_ok = block_pos != Vector2.ZERO and police.nearest_mode(car.global_position) == "block"
+		if found_ok:
 			var approach: Vector2 = pt - (block_pos - pt).normalized() * 9.0
 			car.global_position = Vector3(approach.x, WorldData.driving_surface_height(approach) + 0.6, approach.y)
 			car.linear_velocity = Vector3.ZERO
 			police._physics_process(0.05)
-			ok = police.nearest_mode(car.global_position) != "block"
+			converted_ok = police.nearest_mode(car.global_position) != "block"
 	police.set_wanted(0)
 	car.global_transform = saved_tf
 	car.linear_velocity = Vector3.ZERO
 	car.angular_velocity = Vector3.ZERO
+	var ok: bool = placed_ok and found_ok and converted_ok
+	print("SELFTEST roadblock placed=%s found=%s converted=%s ok=%s" % [str(placed_ok), str(found_ok), str(converted_ok), str(ok)])
 	return ok
 
 
