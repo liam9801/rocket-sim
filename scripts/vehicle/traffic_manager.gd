@@ -986,15 +986,26 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 	var target_yaw: float = atan2(-dir.x, -dir.y)
 	var body: RigidBody3D = entry["body"] as RigidBody3D
 	var yaw: float = float(entry["yaw"])
+	var delta_yaw: float = wrapf(target_yaw - yaw, -PI, PI)
 	if snap_yaw:
 		entry["yaw"] = target_yaw
 	else:
-		var delta_yaw: float = wrapf(target_yaw - yaw, -PI, PI)
 		# Frame-rate independent smoothing so turns look the same at any FPS.
 		var blend: float = clampf(1.0 - exp(-16.0 * delta), 0.0, 1.0)
 		entry["yaw"] = wrapf(yaw + delta_yaw * blend, -PI, PI)
 	entry["world_pos"] = point
+	# Body roll into turns: motorbikes lean hard, cars barely stir.
+	var lean: float = float(entry.get("lean", 0.0))
+	var lean_target: float = 0.0
+	if int(entry.get("style", 0)) == 5:
+		lean_target = clampf(delta_yaw * 2.6, -0.45, 0.45)
+	else:
+		lean_target = clampf(delta_yaw * 0.35, -0.07, 0.07)
+	lean = lerpf(lean, lean_target, clampf(1.0 - exp(-8.0 * delta), 0.0, 1.0))
+	entry["lean"] = lean
 	var basis: Basis = Basis(Vector3.UP, float(entry["yaw"]))
+	if absf(lean) > 0.001:
+		basis = basis * Basis(Vector3.BACK, lean)
 	body.global_transform = Transform3D(basis, Vector3(point.x, y, point.y))
 
 
