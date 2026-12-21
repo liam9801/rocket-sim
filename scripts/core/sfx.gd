@@ -76,6 +76,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_alarm()
 		"thunder":
 			return _build_thunder()
+		"gull_cry":
+			return _build_gull_cry()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -625,6 +627,25 @@ static func _build_thunder() -> AudioStreamWAV:
 		var rumble: float = sin(t * TAU * 41.0) * 0.35 + sin(t * TAU * 27.0 + 1.7) * 0.25
 		out[i] = (lp2 * 2.4 + rumble) * env
 	return _finish(out, 0.55)
+
+
+## Distant seagull: three descending peeps with a fast vibrato, the
+## classic harbour cry. Synthesised on first use.
+static func _build_gull_cry() -> AudioStreamWAV:
+	var dur: float = 1.5
+	var out: PackedFloat32Array = _make_out(dur)
+	var phase: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var cyc: float = fmod(t, 0.5)
+		var chirp_t: float = cyc / 0.34
+		if chirp_t >= 1.0:
+			continue
+		var f: float = lerpf(1500.0, 850.0, chirp_t) * (1.0 + 0.06 * sin(t * 40.0))
+		phase += TAU * f / float(RATE)
+		var env: float = sin(chirp_t * PI)
+		out[i] = (sin(phase) * 0.7 + sin(phase * 2.0) * 0.2) * env * (1.0 - t / dur * 0.3)
+	return _finish(out, 0.4)
 
 
 static func _build_splash() -> AudioStreamWAV:

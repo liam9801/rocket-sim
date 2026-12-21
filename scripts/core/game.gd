@@ -80,6 +80,12 @@ var _air_time: float = 0.0
 var _air_max_speed: float = 0.0
 var _air_was_airborne: bool = false
 var _umbrellas_on: bool = false
+var _balloon: Node3D = null
+var _balloon_burner: MeshInstance3D = null
+var _balloon_center: Vector3 = Vector3.ZERO
+var _balloon_angle: float = 0.4
+var _balloon_t: float = 0.0
+var _gull_cry_timer: float = 4.0
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -442,6 +448,7 @@ func _build_world_life() -> void:
 	gulls.name = "Gulls"
 	add_child(gulls)
 	gulls.player = player
+	_build_balloon()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -715,6 +722,12 @@ func _physics_process(_delta: float) -> void:
 		_umbrellas_on = raining_now
 		if people != null:
 			people.set_rain_umbrellas(raining_now)
+	_gull_cry_timer -= delta
+	if _gull_cry_timer <= 0.0:
+		_gull_cry_timer = randf_range(6.0, 14.0)
+		if _near_shore():
+			Sfx.play(self, "gull_cry", -20.0, randf_range(0.92, 1.08))
+	_update_balloon(delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2099,6 +2112,78 @@ func _update_air(delta: float) -> void:
 	_air_was_airborne = airborne
 
 
+## True when the player is within ~45 m of the water (shore, pier, boat).
+func _near_shore() -> bool:
+	if player == null:
+		return false
+	var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+	for off: Vector2 in [Vector2(45.0, 0.0), Vector2(-45.0, 0.0), Vector2(0.0, 45.0), Vector2(0.0, -45.0)]:
+		if WorldData.is_water(pp + off):
+			return true
+	return false
+
+
+## Hot-air balloon over the bay: banded envelope, basket and a pulsing
+## burner glow, circling slowly high above the water. Built once here and
+## steered by _update_balloon; far from the action so it stays cheap.
+func _build_balloon() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
+	var p: Vector2 = anchor
+	for i in range(48):
+		p = anchor + to_water * float(i) * 25.0
+		if WorldData.is_water(p):
+			break
+	_balloon_center = Vector3(p.x, 0.0, p.y)
+	_balloon = Node3D.new()
+	_balloon.name = "Balloon"
+	add_child(_balloon)
+	var kit: MeshKit = MeshKit.new()
+	var orange: Color = Color(0.85, 0.34, 0.10)
+	var cream: Color = Color(0.94, 0.88, 0.72)
+	var teal: Color = Color(0.10, 0.45, 0.48)
+	kit.sphere(6.0, Vector3(0.0, 7.2, 0.0), orange, 18, 10)
+	kit.sphere(6.07, Vector3(0.0, 6.9, 0.0), cream, 18, 10)
+	kit.sphere(6.05, Vector3(0.0, 8.7, 0.0), teal, 18, 10)
+	kit.cylinder(1.7, 2.0, Vector3(0.0, 2.2, 0.0), orange.darkened(0.25), 12, Vector3.ZERO, 3.4)
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			kit.box(Vector3(0.05, 2.9, 0.05), Vector3(sx * 1.0, 2.1, sz * 1.0), Color(0.16, 0.13, 0.10), Vector3(sz * -0.20, 0.0, sx * 0.20))
+	kit.box(Vector3(1.45, 0.14, 1.45), Vector3(0.0, 1.02, 0.0), Color(0.30, 0.20, 0.12))
+	kit.box(Vector3(1.3, 1.0, 1.3), Vector3(0.0, 0.5, 0.0), Color(0.42, 0.28, 0.16))
+	kit.commit(_balloon, 0.6, 0.0, false, "Envelope")
+	_balloon_burner = MeshInstance3D.new()
+	var burner_mesh := SphereMesh.new()
+	burner_mesh.radius = 0.5
+	burner_mesh.height = 1.0
+	burner_mesh.radial_segments = 10
+	burner_mesh.rings = 6
+	_balloon_burner.mesh = burner_mesh
+	_balloon_burner.material_override = MeshKit.glow_material(Color(1.0, 0.62, 0.25), 2.5)
+	_balloon_burner.position = Vector3(0.0, 1.6, 0.0)
+	_balloon_burner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_balloon.add_child(_balloon_burner)
+	_update_balloon(0.0)
+
+
+## Drift the balloon around its slow circle over the bay, bobbing gently;
+## the burner flame pulses as the pilot blasts it now and then.
+func _update_balloon(delta: float) -> void:
+	if _balloon == null:
+		return
+	_balloon_t += delta
+	_balloon_angle += delta * 0.018
+	var r: float = 620.0
+	_balloon.position = Vector3(
+		_balloon_center.x + cos(_balloon_angle) * r,
+		96.0 + sin(_balloon_t * 0.11) * 8.0,
+		_balloon_center.z + sin(_balloon_angle) * r)
+	_balloon.rotation.y = _balloon_angle
+	if _balloon_burner != null:
+		var pulse: float = 0.85 + 0.3 * sin(_balloon_t * 7.0) * sin(_balloon_t * 3.1)
+		_balloon_burner.scale = Vector3.ONE * pulse
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -3275,17 +3360,22 @@ func _selftest_tick(delta: float) -> void:
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
 				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok
+				var balloon_ok: bool = _balloon != null
+				if balloon_ok:
+					var bp_before: Vector3 = _balloon.position
+					_update_balloon(1.0)
+					balloon_ok = _balloon.position.distance_squared_to(bp_before) > 0.01
 				var umb_ok: bool = false
 				if people != null:
 					people.set_rain_umbrellas(true)
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s" % [
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -4101,14 +4191,15 @@ func _selftest_graphics() -> bool:
 	var rainbow_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("rainbow")), 0.8)
 	sky_controller._rainbow = 0.0
 	sky_controller.apply()
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s atlas_ms=%.1f" % [
+	var gullcry_ok: bool = Sfx.stream("gull_cry") != null and Sfx.stream("gull_cry").data.size() > 44100
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
