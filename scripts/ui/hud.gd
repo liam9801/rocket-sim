@@ -499,6 +499,15 @@ func respray_marker_pos() -> Vector2:
 	return _map.respray_pos if _map != null else Vector2.ZERO
 
 
+func set_speedo_mph(on: bool) -> void:
+	if _speedo != null:
+		_speedo.mph = on
+
+
+func speedo_mph() -> bool:
+	return _speedo != null and _speedo.mph
+
+
 func set_dialogue(speaker: String, text: String) -> void:
 	_dialogue_name.text = speaker.to_upper()
 	_dialogue_text.text = text

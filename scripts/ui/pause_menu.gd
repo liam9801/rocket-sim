@@ -15,6 +15,7 @@ signal music_requested
 signal fov_requested
 signal looksens_requested
 signal invertlook_requested
+signal speedo_requested
 signal photo_requested
 signal reset_car_requested
 signal quit_requested
@@ -104,6 +105,7 @@ func _build() -> void:
 	_add_button(box, "fov", "FOV: 70", func() -> void: fov_requested.emit())
 	_add_button(box, "looksens", "LOOK SENS: 1.0x", func() -> void: looksens_requested.emit())
 	_add_button(box, "invertlook", "INVERT LOOK: OFF", func() -> void: invertlook_requested.emit())
+	_add_button(box, "speedo", "SPEEDO: KM/H", func() -> void: speedo_requested.emit())
 	_add_button(box, "photo", "PHOTO MODE", func() -> void: photo_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
@@ -234,6 +236,17 @@ func looksens_button_text() -> String:
 func invertlook_button_text() -> String:
 	if _buttons.has("invertlook"):
 		return (_buttons["invertlook"] as Button).text
+	return ""
+
+
+func set_speedo_text(mph_on: bool) -> void:
+	if _buttons.has("speedo"):
+		(_buttons["speedo"] as Button).text = "SPEEDO: MPH" if mph_on else "SPEEDO: KM/H"
+
+
+func speedo_button_text() -> String:
+	if _buttons.has("speedo"):
+		return (_buttons["speedo"] as Button).text
 	return ""
 
 

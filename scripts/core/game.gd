@@ -529,9 +529,13 @@ func _build_ui() -> void:
 	pause_menu.fov_requested.connect(_cycle_fov)
 	pause_menu.looksens_requested.connect(_cycle_look_sens)
 	pause_menu.invertlook_requested.connect(_toggle_invert_look)
+	pause_menu.speedo_requested.connect(_toggle_speedo)
 	pause_menu.photo_requested.connect(_toggle_photo_mode)
 	pause_menu.set_music_text(_music_on)
 	_apply_look_prefs()
+	if hud != null:
+		hud.set_speedo_mph(_load_speedo_pref())
+		pause_menu.set_speedo_text(hud.speedo_mph())
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -1079,6 +1083,20 @@ func _apply_look_prefs() -> void:
 		pause_menu.set_invertlook_text(player.invert_look)
 
 
+func _load_speedo_pref() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return false
+	return bool(cfg.get_value("controls", "speedo_mph", false))
+
+
+func _save_speedo_pref() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("controls", "speedo_mph", hud != null and hud.speedo_mph())
+	cfg.save(_quality_path())
+
+
 func _load_music_pref() -> bool:
 	var cfg: ConfigFile = ConfigFile.new()
 	if cfg.load(_quality_path()) != OK:
@@ -1290,6 +1308,17 @@ func _toggle_invert_look() -> void:
 	_apply_look_prefs()
 	if hud != null:
 		hud.show_toast("INVERT LOOK: %s" % ("ON" if player.invert_look else "OFF"))
+
+
+func _toggle_speedo() -> void:
+	var on_now: bool = not (hud != null and hud.speedo_mph())
+	if hud != null:
+		hud.set_speedo_mph(on_now)
+	_save_speedo_pref()
+	if pause_menu != null:
+		pause_menu.set_speedo_text(on_now)
+	if hud != null:
+		hud.show_toast("SPEEDO: %s" % ("MPH" if on_now else "KM/H"))
 
 
 func _toggle_touch_controls() -> void:
@@ -3186,6 +3215,11 @@ func _selftest_tick(delta: float) -> void:
 				var inv_before: bool = player.invert_look
 				_toggle_invert_look()
 				settings_ok = settings_ok and player.invert_look != inv_before and pause_menu.invertlook_button_text() == ("INVERT LOOK: ON" if player.invert_look else "INVERT LOOK: OFF")
+				var mph_before: bool = hud.speedo_mph()
+				_toggle_speedo()
+				settings_ok = settings_ok and hud.speedo_mph() != mph_before and pause_menu.speedo_button_text() == ("SPEEDO: MPH" if hud.speedo_mph() else "SPEEDO: KM/H")
+				_toggle_speedo()
+				settings_ok = settings_ok and hud.speedo_mph() == mph_before
 				var restore_guard: int = 0
 				while absf(player.fov_offset - fov_before) > 0.01 and restore_guard < 8:
 					_cycle_fov()
