@@ -101,6 +101,8 @@ var _bell_last_hour: int = -1
 var _bell_strikes_left: int = 0
 var _bell_timer: float = 0.0
 var _bells_played: int = 0
+var _hotdog_cart: Node3D = null
+var _cart_vendor: PedMesh = null
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -483,6 +485,7 @@ func _build_world_life() -> void:
 	_build_busker()
 	_build_beach_props()
 	_build_cat()
+	_build_hotdog_cart()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -2434,12 +2437,12 @@ func _update_steam(delta: float) -> void:
 		var mat: StandardMaterial3D = vent["mat"] as StandardMaterial3D
 		if puff == null or mat == null:
 			continue
-		var cyc: float = fmod(t * 0.22, 1.0)
-		var sc: float = lerpf(0.9, 3.2, cyc)
+		var cyc: float = fmod(t * float(vent.get("rate", 0.22)), 1.0)
+		var sc: float = lerpf(0.9, float(vent.get("max_scale", 3.2)), cyc)
 		puff.scale = Vector3(sc, sc, sc)
-		puff.position.y = 0.4 + cyc * 2.4
+		puff.position.y = float(vent.get("base_y", 0.4)) + cyc * float(vent.get("rise", 2.4))
 		var c: Color = mat.albedo_color
-		mat.albedo_color = Color(c.r, c.g, c.b, sin(cyc * PI) * 0.30)
+		mat.albedo_color = Color(c.r, c.g, c.b, sin(cyc * PI) * float(vent.get("alpha", 0.30)))
 
 
 ## A flock of pigeons pecking around a plaza corner. They scatter into a
@@ -2739,6 +2742,62 @@ func _update_bells(delta: float) -> void:
 		_bell_strikes_left -= 1
 		Sfx.play(self, "church_bell", -22.0, randf_range(0.98, 1.02))
 		_bells_played += 1
+
+
+## Hotdog cart in the plaza by the pigeons: stainless cart, striped
+## canopy, little wheels, a vendor behind it and steam curling off the
+## grill (one of the shared steam puffs, tuned small and quick).
+func _build_hotdog_cart() -> void:
+	if _pigeons.is_empty():
+		return
+	var spot: Vector2 = Vector2(_pigeon_home.x - 3.6, _pigeon_home.z + 2.6)
+	var gy: float = WorldData.driving_surface_height(spot)
+	_hotdog_cart = Node3D.new()
+	_hotdog_cart.name = "HotdogCart"
+	_hotdog_cart.position = Vector3(spot.x, gy, spot.y)
+	_hotdog_cart.rotation.y = 0.9
+	add_child(_hotdog_cart)
+	var kit: MeshKit = MeshKit.new()
+	var steel: Color = Color(0.72, 0.74, 0.77)
+	var red: Color = Color(0.75, 0.16, 0.12)
+	kit.box(Vector3(1.9, 0.95, 0.95), Vector3(0.0, 0.62, 0.0), steel)
+	kit.box(Vector3(1.7, 0.30, 0.06), Vector3(0.0, 0.78, -0.50), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(2.05, 0.08, 1.05), Vector3(0.0, 1.12, 0.0), steel.lightened(0.15))
+	kit.box(Vector3(0.85, 0.10, 0.55), Vector3(-0.35, 1.20, 0.0), Color(0.16, 0.16, 0.17))
+	for sx: float in [-0.92, 0.92]:
+		for sz: float in [-0.52, 0.52]:
+			kit.cylinder(0.028, 1.15, Vector3(sx, 1.70, sz), steel.darkened(0.25), 6)
+	kit.box(Vector3(2.2, 0.07, 1.35), Vector3(0.0, 2.30, 0.0), red, Vector3(0.06, 0.0, 0.0))
+	kit.box(Vector3(2.2, 0.05, 0.30), Vector3(0.0, 2.26, -0.52), Color(0.94, 0.92, 0.88), Vector3(0.06, 0.0, 0.0))
+	for sx: float in [-0.70, 0.70]:
+		kit.cylinder(0.27, 0.10, Vector3(sx, 0.27, 0.42), Color(0.10, 0.10, 0.11), 12, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.commit(_hotdog_cart, 0.45, 0.35, true, "Cart")
+	# Vendor standing behind the cart, facing the plaza.
+	_cart_vendor = PedMesh.new()
+	_cart_vendor.setup(Color(0.92, 0.90, 0.86), Color(0.30, 0.28, 0.26), Color(0.72, 0.52, 0.38), Color(0.12, 0.10, 0.09), false, 2, 99)
+	_cart_vendor.position = Vector3(spot.x + 0.95, gy, spot.y + 0.75)
+	_cart_vendor.rotation.y = 0.9 + PI
+	add_child(_cart_vendor)
+	_cart_vendor.animate(0.1, 0.0, false, 0.0, false, false)
+	# Grill steam: a small fast puff riding the shared vent animation.
+	var puff: MeshInstance3D = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+	puff.mesh = qm
+	var pmat: StandardMaterial3D = StandardMaterial3D.new()
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	pmat.billboard_keep_scale = true
+	pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pmat.albedo_texture = CarMesh.soft_puff_texture()
+	pmat.albedo_color = Color(0.92, 0.93, 0.95, 0.0)
+	puff.material_override = pmat
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	puff.position = Vector3(-0.35, 1.25, 0.0)
+	_hotdog_cart.add_child(puff)
+	_steam_vents.append({"root": _hotdog_cart, "puff": puff, "mat": pmat, "t": 0.0,
+		"rate": 0.55, "max_scale": 1.15, "base_y": 1.25, "rise": 0.85, "alpha": 0.40})
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -3938,6 +3997,7 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var cart_ok: bool = _hotdog_cart != null and _cart_vendor != null
 				var cat_ok: bool = _cat != null and _cat_tail != null
 				if cat_ok:
 					var tail0: float = _cat_tail.rotation.y
@@ -3983,11 +4043,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
