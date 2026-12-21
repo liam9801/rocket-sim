@@ -76,6 +76,8 @@ const AIR_REWARD_MAX: int = 100
 var _near_miss_cooldowns: Dictionary = {}
 var _drift_time: float = 0.0
 var _drift_cooldown_until: int = 0
+var _drift_chain: int = 0
+var _drift_chain_until: int = 0
 var _air_time: float = 0.0
 var _air_max_speed: float = 0.0
 var _air_was_airborne: bool = false
@@ -91,6 +93,9 @@ var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
 var _lighthouse_mat: StandardMaterial3D = null
 var _steam_vents: Array[Dictionary] = []
+var _pigeons: Array[Dictionary] = []
+var _pigeon_home: Vector3 = Vector3.ZERO
+var _pigeon_t: float = 0.0
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -457,6 +462,7 @@ func _build_world_life() -> void:
 	_build_turbines()
 	_build_lighthouse()
 	_build_steam_vents()
+	_build_pigeons()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -739,6 +745,7 @@ func _physics_process(_delta: float) -> void:
 	_update_turbines(_delta)
 	_update_lighthouse(_delta)
 	_update_steam(_delta)
+	_update_pigeons(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2065,10 +2072,18 @@ func _bank_drift() -> bool:
 	if now < _drift_cooldown_until:
 		return false
 	_drift_cooldown_until = now + 3000
+	if now > _drift_chain_until:
+		_drift_chain = 0
+	_drift_chain = mini(_drift_chain + 1, 5)
+	_drift_chain_until = now + 5000
+	reward = mini(reward * _drift_chain, 360)
 	if player != null:
 		player.change_cash(reward, "Drift")
 	if hud != null:
-		hud.show_toast("DRIFT · +$%d" % reward, 1.6)
+		if _drift_chain > 1:
+			hud.show_toast("DRIFT x%d · +$%d" % [_drift_chain, reward], 1.6)
+		else:
+			hud.show_toast("DRIFT · +$%d" % reward, 1.6)
 	Sfx.play(self, "whoosh", -12.0, randf_range(1.25, 1.45))
 	return true
 
@@ -2389,6 +2404,114 @@ func _update_steam(delta: float) -> void:
 		puff.position.y = 0.4 + cyc * 2.4
 		var c: Color = mat.albedo_color
 		mat.albedo_color = Color(c.r, c.g, c.b, sin(cyc * PI) * 0.30)
+
+
+## A flock of pigeons pecking around a plaza corner. They scatter into a
+## fluttering orbit when the player or the car blunders through, then
+## drift back to their spots.
+func _build_pigeons() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var found: bool = false
+	var spot: Vector2 = anchor
+	for off: Vector2 in [Vector2(180.0, 120.0), Vector2(-320.0, -140.0), Vector2(90.0, -260.0), Vector2(-180.0, 320.0), Vector2(300.0, -60.0)]:
+		var cand: Vector2 = anchor + off
+		if WorldData.is_water(cand) or WorldData.is_water(cand + Vector2(8.0, 0.0)) or WorldData.is_water(cand + Vector2(-8.0, 8.0)):
+			continue
+		spot = cand
+		found = true
+		break
+	if not found:
+		return
+	_pigeon_home = Vector3(spot.x, WorldData.driving_surface_height(spot), spot.y)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.11, Vector3(0.0, 0.11, 0.0), Color(0.52, 0.54, 0.58), 8, 5)
+	kit.sphere(0.065, Vector3(0.0, 0.21, -0.10), Color(0.30, 0.34, 0.42), 8, 4)
+	kit.box(Vector3(0.032, 0.022, 0.055), Vector3(0.0, 0.20, -0.175), Color(0.85, 0.55, 0.15))
+	kit.box(Vector3(0.11, 0.02, 0.15), Vector3(0.0, 0.13, 0.17), Color(0.36, 0.38, 0.44), Vector3(-0.4, 0.0, 0.0))
+	var mesh: ArrayMesh = kit.build_mesh()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 90210
+	var flock: Node3D = Node3D.new()
+	flock.name = "Pigeons"
+	flock.position = _pigeon_home
+	add_child(flock)
+	for i in range(9):
+		var bird: Node3D = Node3D.new()
+		bird.name = "Pigeon%d" % i
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(0.4, 2.3)
+		bird.position = Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		bird.rotation.y = rng.randf_range(0.0, TAU)
+		bird.scale = Vector3(1.25, 1.0, 1.5) * rng.randf_range(0.9, 1.12)
+		flock.add_child(bird)
+		var inst: MeshInstance3D = MeshInstance3D.new()
+		inst.mesh = mesh
+		inst.material_override = MeshKit.vertex_material(0.8, 0.0)
+		bird.add_child(inst)
+		_pigeons.append({
+			"node": bird, "home": bird.position, "yaw0": bird.rotation.y,
+			"phase": rng.randf_range(0.0, TAU), "mode": 0, "mode_t": 0.0,
+			"orbit": Vector3.ZERO,
+		})
+
+
+## Send every pecking pigeon fluttering into its orbit.
+func _scatter_pigeons() -> void:
+	for bird_v: Variant in _pigeons:
+		var bird: Dictionary = bird_v as Dictionary
+		if int(bird["mode"]) != 0:
+			continue
+		bird["mode"] = 1
+		bird["mode_t"] = 0.0
+		var ang: float = randf_range(0.0, TAU)
+		var rad: float = randf_range(3.5, 6.0)
+		bird["orbit"] = Vector3(cos(ang) * rad, randf_range(3.0, 5.0), sin(ang) * rad)
+
+
+## Pigeon behaviour: peck and shuffle on the ground, flutter when startled
+## by the player or the car passing through the flock, then settle back.
+func _update_pigeons(delta: float) -> void:
+	if _pigeons.is_empty():
+		return
+	_pigeon_t += delta
+	if player != null:
+		var near_flock: bool = player.global_position.distance_squared_to(_pigeon_home) < 16.0
+		if not near_flock and in_vehicle and car != null and is_instance_valid(car):
+			near_flock = car.global_position.distance_squared_to(_pigeon_home) < 20.0
+		if near_flock:
+			_scatter_pigeons()
+	for bird_v: Variant in _pigeons:
+		var bird: Dictionary = bird_v as Dictionary
+		var node: Node3D = bird["node"] as Node3D
+		if node == null:
+			continue
+		var mode: int = int(bird["mode"])
+		var mt: float = float(bird["mode_t"]) + delta
+		bird["mode_t"] = mt
+		var home: Vector3 = bird["home"]
+		var phase: float = float(bird["phase"])
+		if mode == 0:
+			node.rotation.x = 0.5 * pow(maxf(sin(_pigeon_t * 2.3 + phase), 0.0), 2.0)
+			node.rotation.y = float(bird["yaw0"]) + sin(_pigeon_t * 0.4 + phase) * 0.5
+			node.rotation.z = 0.0
+		elif mode == 1:
+			var target: Vector3 = bird["orbit"]
+			node.position = node.position.lerp(target, clampf(2.2 * delta, 0.0, 1.0))
+			node.position.y += sin(_pigeon_t * 26.0 + phase) * 0.008
+			node.rotation.x = lerpf(node.rotation.x, -0.25, clampf(6.0 * delta, 0.0, 1.0))
+			node.rotation.z = sin(_pigeon_t * 22.0 + phase) * 0.18
+			if mt > 2.4:
+				bird["mode"] = 2
+				bird["mode_t"] = 0.0
+		else:
+			node.position = node.position.lerp(home, clampf(1.8 * delta, 0.0, 1.0))
+			node.rotation.x = lerpf(node.rotation.x, 0.0, clampf(6.0 * delta, 0.0, 1.0))
+			node.rotation.z = lerpf(node.rotation.z, 0.0, clampf(6.0 * delta, 0.0, 1.0))
+			if mt > 1.4 or node.position.distance_squared_to(home) < 0.004:
+				bird["mode"] = 0
+				bird["mode_t"] = 0.0
+				node.position = home
+				node.rotation.z = 0.0
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -3572,6 +3695,20 @@ func _selftest_tick(delta: float) -> void:
 					var bp_before: Vector3 = _balloon.position
 					_update_balloon(1.0)
 					balloon_ok = _balloon.position.distance_squared_to(bp_before) > 0.01
+				var pigeon_ok: bool = _pigeons.size() >= 6
+				if pigeon_ok:
+					var pnode0: Node3D = (_pigeons[0] as Dictionary)["node"] as Node3D
+					var phome0: Vector3 = pnode0.position
+					_scatter_pigeons()
+					_update_pigeons(0.3)
+					pigeon_ok = pnode0.position.distance_squared_to(phome0) > 0.02
+					for bird_v: Variant in _pigeons:
+						var bird_d: Dictionary = bird_v as Dictionary
+						bird_d["mode"] = 0
+						bird_d["mode_t"] = 0.0
+						var bnode: Node3D = bird_d["node"] as Node3D
+						bnode.position = bird_d["home"]
+						bnode.rotation = Vector3.ZERO
 				var bag_ok: bool = false
 				var bag_ped := PedMesh.new()
 				bag_ped.setup(Color(0.5, 0.5, 0.5), Color(0.2, 0.2, 0.2), Color(0.7, 0.5, 0.4), Color(0.1, 0.1, 0.1), false, 3, 7)
@@ -3599,11 +3736,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -3995,8 +4132,15 @@ func _selftest_tick(delta: float) -> void:
 					drift_air_ok = drift_paid and player.cash == da_cash0 + _drift_reward_for(1.6)
 					_drift_time = 0.3
 					drift_air_ok = drift_air_ok and not _bank_drift() and player.cash == da_cash0 + _drift_reward_for(1.6)
+					_drift_time = 1.6
+					_drift_cooldown_until = 0
+					var drift2_paid: bool = _bank_drift()
+					drift_air_ok = drift_air_ok and drift2_paid and _drift_chain == 2 \
+						and player.cash == da_cash0 + _drift_reward_for(1.6) * 3
 					_drift_time = 0.0
 					_drift_cooldown_until = 0
+					_drift_chain = 0
+					_drift_chain_until = 0
 					_air_time = 1.3
 					_air_max_speed = 80.0
 					var air_paid: bool = _bank_air()
