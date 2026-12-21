@@ -24,6 +24,7 @@ var home: HomeManager
 var shops: ShopManager
 var respray_pos: Vector2 = Vector2.ZERO
 var show_respray: bool = false
+var cop_positions: PackedVector2Array = PackedVector2Array()
 
 var _heading: float = 0.0
 var _drawn_heading: float = 0.0
@@ -295,6 +296,18 @@ func _draw() -> void:
 			var rp: Vector2 = origin_offset + rrel
 			draw_circle(rp, 6.2, Color(0.05, 0.04, 0.07, 0.9))
 			draw_circle(rp, 4.6, Color(0.95, 0.35, 0.72))
+	# police cars: flashing red/blue blips, alternating like their light bars
+	if not cop_positions.is_empty():
+		var t_now: float = float(Time.get_ticks_msec()) * 0.001
+		for ci in range(cop_positions.size()):
+			var crel: Vector2 = (cop_positions[ci] - _cached_origin).rotated(_heading) * scale
+			if crel.length() > rect_size * 0.5 - 10.0:
+				continue
+			var cp: Vector2 = origin_offset + crel
+			var red_on: bool = fmod(t_now + float(ci) * 0.23, 0.92) < 0.46
+			var ccol: Color = Color(0.96, 0.22, 0.16) if red_on else Color(0.30, 0.52, 1.0)
+			draw_circle(cp, 6.2, Color(0.04, 0.05, 0.07, 0.9))
+			draw_circle(cp, 4.4, ccol)
 
 	# player arrow: always points straight up because the map turns with Liam
 	if player != null or car != null:

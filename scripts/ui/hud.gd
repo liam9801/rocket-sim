@@ -491,6 +491,15 @@ func set_respray_marker(p: Vector2) -> void:
 		map_screen.show_respray = true
 
 
+func set_cop_markers(pts: PackedVector2Array) -> void:
+	if _map != null:
+		_map.cop_positions = pts
+
+
+func cop_marker_count() -> int:
+	return _map.cop_positions.size() if _map != null else 0
+
+
 func respray_marker_shown() -> bool:
 	return _map != null and _map.show_respray and map_screen != null and map_screen.show_respray
 

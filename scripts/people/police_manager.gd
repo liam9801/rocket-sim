@@ -574,6 +574,16 @@ func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 			node.rotation.y = float(entry["yaw"])
 
 
+## Police car positions on the ground plane, for the minimap blips.
+func car_positions_2d() -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	for entry: Dictionary in _cars:
+		var node: Node3D = entry.get("node", null) as Node3D
+		if node != null and is_instance_valid(node):
+			pts.append(Vector2(node.global_position.x, node.global_position.z))
+	return pts
+
+
 func _update_lights(entry: Dictionary) -> void:
 	var red: StandardMaterial3D = entry["red"] as StandardMaterial3D
 	var blue: StandardMaterial3D = entry["blue"] as StandardMaterial3D
