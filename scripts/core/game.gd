@@ -189,6 +189,9 @@ var _crash_hit_pos: Vector3 = Vector3.ZERO
 var _crash_launch_speed: float = 0.0
 var _crash_target_speed0: float = 0.0
 var _crash_pass: int = -1
+var _crash_hero_max_pre: float = 0.0
+var _crash_gap_at_free: float = -1.0
+var _crash_frames_pre: int = 0
 var _crash_hit_speed: float = 0.0
 var _crash_free_seen: bool = false
 var _crash_car_min_up: float = 1.0
@@ -2405,6 +2408,9 @@ func _selftest_tick(delta: float) -> void:
 			_crash_car_min_clear = minf(_crash_car_min_clear, car.chassis_clearance())
 			if _crash_free_seen:
 				_crash_car_after_speed = maxf(_crash_car_after_speed, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
+			else:
+				_crash_frames_pre += 1
+				_crash_hero_max_pre = maxf(_crash_hero_max_pre, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
 		if not _crash_free_seen and traffic != null and _crash_body != null and is_instance_valid(_crash_body):
 			var ce: int = traffic._entry_index_for_body(_crash_body)
 			if ce >= 0:
@@ -2413,6 +2419,8 @@ func _selftest_tick(delta: float) -> void:
 					_crash_free_seen = true
 					_crash_hit_pos = _crash_body.global_position
 					_crash_hit_speed = Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length()
+					if car != null:
+						_crash_gap_at_free = Vector2(car.global_position.x - _crash_body.global_position.x, car.global_position.z - _crash_body.global_position.z).length()
 	# Side-crash stage: watch the same things for the door hit.
 	if _selftest_stage == 15 and _selftest_side_setup_ok:
 		if car != null:
@@ -3586,9 +3594,9 @@ func _selftest_check_crash() -> bool:
 		var ce2: int = traffic._entry_index_for_body(_crash_body)
 		if ce2 >= 0:
 			crash_style = int(traffic._cars[ce2].get("style", -1))
-	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d launch=%.1f target0=%.1f pass=%d ok=%s" % [
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d launch=%.1f target0=%.1f pass=%d hero_pre=%.1f frames=%d gap_free=%.1f ok=%s" % [
 		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air,
-		_crash_car_min_clear, _crash_car_after_speed, crash_style, _crash_launch_speed, _crash_target_speed0, _crash_pass, str(ok)
+		_crash_car_min_clear, _crash_car_after_speed, crash_style, _crash_launch_speed, _crash_target_speed0, _crash_pass, _crash_hero_max_pre, _crash_frames_pre, _crash_gap_at_free, str(ok)
 	])
 	return ok
 
