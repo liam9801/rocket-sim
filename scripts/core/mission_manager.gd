@@ -708,6 +708,12 @@ func _start_race() -> void:
 		_race_points.append(dest)
 	else:
 		_race_points[_race_points.size() - 1] = dest
+	# Snap checkpoints onto the nearest road surface so every marker is
+	# reachable by car (and never in water or inside a building).
+	for ci in range(_race_points.size()):
+		var snap_hit: Dictionary = WorldData.nearest_road(_race_points[ci], 35.0)
+		if not snap_hit.is_empty():
+			_race_points[ci] = snap_hit["point"] as Vector2
 	_race_index = 0
 	_race_dest_name = dest_name
 	_race_reward = RACE_BASE_REWARD + RACE_PER_CHECKPOINT * _race_points.size()

@@ -3529,8 +3529,11 @@ func _selftest_prepare_crash() -> void:
 					continue
 				# the launch corridor between spawn and the target's rear must
 				# be clear too (a kerbside parked car there would slow the ram)
-				var mid_chk: Vector3 = b.global_position + back_chk * 3.1
-				if _side_point_blocked(space, Vector3(mid_chk.x, WorldData.driving_surface_height(Vector2(mid_chk.x, mid_chk.z)) + 1.02, mid_chk.z)):
+				var mid_chk: Vector3 = b.global_position + back_chk * 3.8
+				if _side_point_blocked(space, Vector3(mid_chk.x, WorldData.driving_surface_height(Vector2(mid_chk.x, mid_chk.z)) + 1.02, mid_chk.z), 1.1):
+					continue
+				var mid_chk2: Vector3 = b.global_position + back_chk * 4.9
+				if _side_point_blocked(space, Vector3(mid_chk2.x, WorldData.driving_surface_height(Vector2(mid_chk2.x, mid_chk2.z)) + 1.02, mid_chk2.z), 1.1):
 					continue
 			pick = i
 			break
@@ -3685,10 +3688,10 @@ func _start_side_crash(target2: Vector2, side2: Vector2, along: Vector2, road_y:
 	_selftest_side_setup_ok = true
 
 
-func _side_point_blocked(space: PhysicsDirectSpaceState3D, p: Vector3) -> bool:
+func _side_point_blocked(space: PhysicsDirectSpaceState3D, p: Vector3, radius: float = 2.0) -> bool:
 	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
 	var sphere: SphereShape3D = SphereShape3D.new()
-	sphere.radius = 2.0
+	sphere.radius = radius
 	params.shape = sphere
 	params.collision_mask = 1
 	params.transform = Transform3D(Basis.IDENTITY, p)
