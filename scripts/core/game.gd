@@ -1537,7 +1537,7 @@ func _toggle_quality() -> void:
 				var how: String = "locked 30 FPS, 60%% render" if _is_touch_platform() else "80%% render"
 				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
 			_:
-				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
+				text = "HIGH · shadows, glow + MSAA, longer view, %d cars" % TrafficManager.MAX_CARS
 		hud.show_toast("GRAPHICS: %s" % text)
 
 
@@ -1566,6 +1566,21 @@ func _apply_quality_tier(tier: int) -> void:
 	_render_scale = _base_render_scale
 	if get_viewport() != null:
 		get_viewport().scaling_3d_scale = _render_scale
+		# MSAA is tier-gated: chunky edges are the first thing low render
+		# scales betray, but MSAA on an iPad costs the fill rate the
+		# streaming world needs. Low stays off; desktop Balanced gets 2x;
+		# High gets 2x on touch or 4x on desktop.
+		var msaa := Viewport.MSAA_DISABLED
+		if _quality_tier == QUALITY_HIGH:
+			msaa = Viewport.MSAA_2X if touch else Viewport.MSAA_4X
+		elif _quality_tier == QUALITY_BALANCED and not touch:
+			msaa = Viewport.MSAA_2X
+		get_viewport().msaa_3d = msaa
+		# Shadow atlas resolution follows the tier too: wide soft texels at
+		# Low, crisp shadows at High (matches the build-time size in
+		# _build_environment for the default tier).
+		var atlas_px: int = 1024 if _quality_low else (2048 if _quality_tier == QUALITY_BALANCED else 4096)
+		RenderingServer.directional_shadow_atlas_set_size(atlas_px, false)
 	if _post_rect != null:
 		# The full-screen speed blur pass is desktop-High only.
 		_post_rect.visible = _quality_tier == QUALITY_HIGH and not touch
@@ -3908,11 +3923,23 @@ func _selftest_graphics() -> bool:
 	var env: Environment = world_environment.environment if world_environment != null else null
 	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
 		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+	# FXAA is baked into the project settings (always on; it hides edge
+	# shimmer at low render scales). MSAA is tier-driven at runtime, so
+	# exercise both ends of the tier range and put the tier back.
+	var fxaa_ok: bool = int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
+	var saved_tier: int = _quality_tier
+	_apply_quality_tier(QUALITY_HIGH)
+	var msaa_high_ok: bool = get_viewport().msaa_3d != Viewport.MSAA_DISABLED
+	_apply_quality_tier(QUALITY_LOW)
+	var msaa_low_ok: bool = get_viewport().msaa_3d == Viewport.MSAA_DISABLED
+	_apply_quality_tier(saved_tier)
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
+		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
-	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
+		and fxaa_ok and msaa_high_ok and msaa_low_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
