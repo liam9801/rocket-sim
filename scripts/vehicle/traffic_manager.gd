@@ -91,6 +91,7 @@ var _tick_frame: int = 0
 var _lamp_head_mat: StandardMaterial3D = null
 var _lamp_tail_mat: StandardMaterial3D = null
 var _lamp_pool_mat: StandardMaterial3D = null
+var _lamp_ind_mat: StandardMaterial3D = null
 var _lamp_t: float = 0.0
 var _horn_cd_global: float = 0.0
 
@@ -342,6 +343,18 @@ func _process(delta: float) -> void:
 			var tmat: StandardMaterial3D = car_body.get_meta("tail_mat") as StandardMaterial3D
 			if tmat != null:
 				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
+			var ind_on: float = 0.0
+			if bool(entry.get("turning", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
+				ind_on = 0.95
+			var tsign: float = float(entry.get("turn_sign", 0.0))
+			if car_body.has_meta("ind_l_mat"):
+				var lmat: StandardMaterial3D = car_body.get_meta("ind_l_mat") as StandardMaterial3D
+				if lmat != null:
+					lmat.albedo_color.a = ind_on if tsign > 0.0 else 0.0
+			if car_body.has_meta("ind_r_mat"):
+				var rmat: StandardMaterial3D = car_body.get_meta("ind_r_mat") as StandardMaterial3D
+				if rmat != null:
+					rmat.albedo_color.a = ind_on if tsign < 0.0 else 0.0
 
 
 ## Occasional, distance-attenuated honk when a car is held up. Globally
@@ -1003,6 +1016,8 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 		lean_target = clampf(delta_yaw * 0.35, -0.07, 0.07)
 	lean = lerpf(lean, lean_target, clampf(1.0 - exp(-8.0 * delta), 0.0, 1.0))
 	entry["lean"] = lean
+	entry["turning"] = absf(delta_yaw) > 0.30
+	entry["turn_sign"] = signf(delta_yaw)
 	var basis: Basis = Basis(Vector3.UP, float(entry["yaw"]))
 	if absf(lean) > 0.001:
 		basis = basis * Basis(Vector3.BACK, lean)
@@ -1286,11 +1301,25 @@ func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float, lamp_x: fl
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_glow_quad(st, Vector3(0.0, 0.04, -half_len - 3.6), Vector3.RIGHT, Vector3(0.0, 0.0, 1.0), 1.15, 3.6, Vector3.UP)
 	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(-lamp_x, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, -1.0))
+	_add_glow_quad(st, Vector3(-lamp_x, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(lamp_x, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, -1.0))
+	_add_glow_quad(st, Vector3(lamp_x, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
 	mesh.surface_set_material(0, _lamp_head_mat)
 	var tail_mat: StandardMaterial3D = _lamp_tail_mat.duplicate() as StandardMaterial3D
 	mesh.surface_set_material(1, tail_mat)
 	mesh.surface_set_material(2, _lamp_pool_mat)
 	body.set_meta("tail_mat", tail_mat)
+	var ind_l_mat: StandardMaterial3D = _lamp_ind_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(3, ind_l_mat)
+	body.set_meta("ind_l_mat", ind_l_mat)
+	var ind_r_mat: StandardMaterial3D = _lamp_ind_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(4, ind_r_mat)
+	body.set_meta("ind_r_mat", ind_r_mat)
 	var glow: MeshInstance3D = MeshInstance3D.new()
 	glow.name = "LampGlow"
 	glow.mesh = mesh
@@ -1340,6 +1369,7 @@ func _make_lamp_materials() -> void:
 	_lamp_head_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.93, 0.78, 0.10))
 	_lamp_tail_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.16, 0.10, 0.08))
 	_lamp_pool_mat = _make_glow_material(CarMesh.beam_texture(), Color(1.0, 0.86, 0.62, 0.0))
+	_lamp_ind_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.55, 0.08, 0.0))
 
 
 func _make_glow_material(tex: Texture2D, col: Color) -> StandardMaterial3D:
