@@ -34,6 +34,10 @@ const STEP_PARCEL_DELIVER: int = 8
 const STEP_BIG_ROB: int = 9
 const STEP_BIG_RETURN: int = 10
 const STEP_ALL_DONE: int = 11
+## Repeatable endgame job alternating with Courier: deliver any car to Ishaan.
+const STEP_WHEELMAN: int = 12
+const WHEELMAN_REWARD: int = 900
+const WHEELMAN_ARRIVE_RANGE: float = 18.0
 const PARCEL_REWARD: int = 400
 const BIG_REWARD: int = 1200
 const PARCEL_TIME: float = 240.0
@@ -70,6 +74,8 @@ var completed: bool = false
 var completed_ishaan: bool = false
 var completed_parcel: bool = false
 var completed_big: bool = false
+var completed_wheelman: bool = false
+var _jobs_done: int = 0
 var talking: bool = false
 ## Where Ishaan stands near Station Pier (flat XZ).
 var ishaan_pos: Vector2 = Vector2.ZERO
@@ -127,6 +133,8 @@ func apply_saved_state(saved_step: int, saved_completed: bool, saved_ishaan: boo
 			step = STEP_BIG_RETURN
 		STEP_ALL_DONE:
 			step = STEP_ALL_DONE
+		STEP_WHEELMAN:
+			step = STEP_ALL_DONE if completed_big else STEP_ISHAAN_DONE
 		_:
 			step = STEP_ISHAAN_DONE if completed_ishaan else STEP_MEET
 	objective_changed.emit()
@@ -413,6 +421,15 @@ func _ishaan_spot_ok(p: Vector2) -> bool:
 func update(_delta: float, on_foot: bool, wanted: int) -> void:
 	_on_foot = on_foot
 	_wanted = wanted
+	if step == STEP_WHEELMAN and not on_foot and player != null and is_instance_valid(player) and player.car != null:
+		var wp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+		if wp.distance_to(ishaan_pos) <= WHEELMAN_ARRIVE_RANGE:
+			completed_wheelman = true
+			_jobs_done += 1
+			step = STEP_ALL_DONE
+			reward.emit(WHEELMAN_REWARD)
+			objective_changed.emit()
+			notice.emit("WHEELMAN DONE · +$%d · Ishaan has more work whenever you're ready" % WHEELMAN_REWARD)
 	if step == STEP_PARCEL_DELIVER:
 		_parcel_timer -= _delta
 		if _parcel_timer <= 0.0:
@@ -427,6 +444,7 @@ func update(_delta: float, on_foot: bool, wanted: int) -> void:
 					# Endless loop: after the Big Score, Ishaan keeps the
 					# courier runs coming for the same fee.
 					step = STEP_ALL_DONE
+					_jobs_done += 1
 					reward.emit(PARCEL_REWARD)
 					objective_changed.emit()
 					notice.emit("COURIER DONE · +$%d · Ishaan has another parcel whenever you are ready" % PARCEL_REWARD)
@@ -463,7 +481,7 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				return "Y  Talk to Finn & Oscar  ·  hand over the cut"
 			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_ALL_DONE:
 				return "Y  Talk to Finn & Oscar"
-	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE:
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE or step == STEP_WHEELMAN:
 		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
 			return "Y  Talk to Ishaan"
 	return ""
@@ -550,7 +568,7 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 ## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
 func _try_ishaan_interact(flat: Vector2) -> bool:
-	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE and step != STEP_WHEELMAN:
 		return false
 	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
 		return false
@@ -563,6 +581,17 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 			{"s": "Liam", "t": "So what is the job?"},
 			{"s": "Ishaan", "t": "Not today. Learn the streets and keep your phone close. I will call you."},
 			{"s": "Ishaan", "t": "Take this for your time. We will talk again soon."},
+		])
+	elif step == STEP_WHEELMAN:
+		_start_dialogue("wheelman_wait", [
+			{"s": "Ishaan", "t": "Still waiting on that car, Liam. Drive it right up to me."},
+			{"s": "Liam", "t": "Working on it."},
+		])
+	elif step == STEP_ALL_DONE and _jobs_done % 2 == 1:
+		_start_dialogue("ishaan_wheelman", [
+			{"s": "Ishaan", "t": "New job, Liam. I need a car delivered. Any car. Drive it right up to me here."},
+			{"s": "Liam", "t": "And if I am already driving it?"},
+			{"s": "Ishaan", "t": "Then you are halfway done. Off you go."},
 		])
 	elif step == STEP_PARCEL_PICKUP:
 		_start_dialogue("parcel_pickup", [
@@ -606,7 +635,7 @@ func _start_dialogue(kind: String, lines: Array) -> void:
 
 
 static func ishaan_kind(kind: String) -> bool:
-	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup"
+	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup" or kind == "ishaan_wheelman" or kind == "wheelman_wait"
 
 
 ## Animate the actor whose line is showing, or every actor to idle when
@@ -699,6 +728,10 @@ func _finish_dialogue() -> void:
 			reward.emit(ISHAAN_REWARD)
 			objective_changed.emit()
 			notice.emit("MISSION PASSED  ·  MEET ISHAAN  ·  +$%d" % ISHAAN_REWARD)
+		"ishaan_wheelman":
+			step = STEP_WHEELMAN
+			objective_changed.emit()
+			notice.emit("WHEELMAN · deliver a car to Ishaan at Station Pier")
 		"ishaan_work", "parcel_pickup":
 			step = STEP_PARCEL_DELIVER
 			_parcel_timer = PARCEL_TIME
@@ -768,7 +801,7 @@ func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func has_objective() -> bool:
-	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN or step == STEP_WHEELMAN
 
 
 func objective_pos() -> Vector2:
@@ -779,7 +812,7 @@ func objective_pos() -> Vector2:
 			return _rob_target
 		STEP_RETURN:
 			return _gyg_pos
-		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ishaan_pos
 		STEP_PARCEL_DELIVER, STEP_BIG_RETURN:
 			return _gyg_pos
@@ -796,7 +829,7 @@ func objective_label() -> String:
 			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
 		STEP_RETURN:
 			return "Guzman y Gomez (GYG)"
-		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ISHAAN_LABEL
 		STEP_PARCEL_DELIVER:
 			return "GYG · Bay Street"
@@ -808,6 +841,8 @@ func objective_label() -> String:
 
 
 func mission_title() -> String:
+	if step == STEP_WHEELMAN:
+		return "WHEELMAN"
 	if step >= STEP_BIG_ROB:
 		return "BIG SCORE"
 	if step >= STEP_PARCEL_PICKUP:
@@ -843,6 +878,8 @@ func mission_text() -> String:
 			return "Bring Finn & Oscar their cut at GYG"
 		STEP_ALL_DONE:
 			return "All jobs done. Free roam Port Melbourne."
+		STEP_WHEELMAN:
+			return "Drive a car to Ishaan at Station Pier"
 	return ""
 
 

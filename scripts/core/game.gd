@@ -2833,8 +2833,20 @@ func _selftest_tick(delta: float) -> void:
 				mission.update(0.05, true, 0)
 				repeat_ok = repeat_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_big \
 					and player.cash == cash_before_repeat + MissionManager.PARCEL_REWARD
+				# Next loop job alternates to Wheelman: deliver a car to Ishaan.
+				var cash_before_wheel: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var wheel_ok: bool = mission.step == MissionManager.STEP_WHEELMAN
+				mission.update(0.05, false, 0)
+				wheel_ok = wheel_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_wheelman \
+					and player.cash == cash_before_wheel + MissionManager.WHEELMAN_REWARD
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
-					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok and wheel_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
 				var music_pref_before: bool = _music_on
