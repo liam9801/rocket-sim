@@ -1,0 +1,14 @@
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+// Warm light pools on the road under street lamps, and the small glowing lamp
+// heads. Vertex colour carries the tint and the falloff (alpha 1 at the centre,
+// 0 at the rim). `night` (0 in daylight, 1 at full night) fades the whole layer
+// out by day, so one merged geometry buffer works at any time of day.
+// Additive and unshaded: no real lights, no extra draw call per lamp.
+
+uniform float night : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ALPHA = COLOR.a * night;
+}

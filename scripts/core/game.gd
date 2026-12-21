@@ -212,6 +212,9 @@ func _build_environment() -> void:
 	sun.shadow_normal_bias = 1.4
 	sun.light_angular_distance = 0.6
 	add_child(sun)
+	# Shadow atlas for the single sun split: 2048 is plenty for 230 m and costs
+	# a quarter of the shadow memory and bandwidth of 4096 on touch devices.
+	RenderingServer.directional_shadow_atlas_set_size(2048 if _is_touch_platform() else 4096, false)
 
 	var sky: Sky = Sky.new()
 	sky_material = ShaderMaterial.new()
@@ -235,6 +238,16 @@ func _build_environment() -> void:
 	environment.glow_bloom = 0.10
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	environment.glow_hdr_threshold = 0.98
+	# Two glow blur levels (3 and 4) instead of three. Level 2 was the widest
+	# and most expensive pass; its soft halo is already given by fog and the
+	# sky shader. The higher weights on 3 and 4 keep the same total brightness.
+	environment.set("glow_levels/1", 0.0)
+	environment.set("glow_levels/2", 0.0)
+	environment.set("glow_levels/3", 0.9)
+	environment.set("glow_levels/4", 0.25)
+	environment.set("glow_levels/5", 0.0)
+	environment.set("glow_levels/6", 0.0)
+	environment.set("glow_levels/7", 0.0)
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.66, 0.76, 0.88)
 	environment.fog_light_energy = 0.9
@@ -2199,7 +2212,10 @@ func _selftest_tick(delta: float) -> void:
 				var gearbox_ok: bool = _selftest_gearbox()
 				# Crash effects: floor scrapes throw sparks, off-centre hits spin.
 				var crash_fx_ok: bool = _selftest_crash_fx()
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok
+				# Graphics pass: runtime noise atlas, street lamp glow layer, car
+				# contact shadow, skid marks, soft smoke and the glow trim.
+				var graphics_ok: bool = _selftest_graphics()
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
@@ -2578,6 +2594,52 @@ func _selftest_crash_fx() -> bool:
 		spark_gain, str(scrape_ok), square, corner, str(spin_ok)
 	])
 	return scrape_ok and spin_ok
+
+
+## Graphics pass: the runtime noise texture tiles without a seam and feeds the
+## road, grass and building shaders, street lamps and their night glow layer
+## are built into the streamed chunks, the glow trim is active, and the car's
+## own `fx_graphics_ok()` checks its contact shadow, soft smoke and the real
+## sliding path that lays tyre strips.
+func _selftest_graphics() -> bool:
+	var tex: ImageTexture = WorldTextures.noise_atlas()
+	var noise_ok: bool = tex != null and tex.get_width() == WorldTextures.NOISE_SIZE and tex.get_height() == WorldTextures.NOISE_SIZE
+	noise_ok = noise_ok and WorldTextures.noise_atlas() == tex
+	# The tile must repeat without a seam and carry four different channels.
+	var img: Image = tex.get_image() if noise_ok else null
+	var tile_ok: bool = img != null and img.get_pixel(0, 0).r != img.get_pixel(0, 0).g
+	if img != null:
+		var n: int = WorldTextures.NOISE_SIZE
+		for ch in range(4):
+			for probe: int in [11, 96]:
+				var px0: Color = img.get_pixel(0, probe)
+				var px1: Color = img.get_pixel(1, probe)
+				var pxw: Color = img.get_pixel(n - 1, probe)
+				var py0: Color = img.get_pixel(probe, 0)
+				var py1: Color = img.get_pixel(probe, 1)
+				var pyw: Color = img.get_pixel(probe, n - 1)
+				var v0: float = px0[ch]
+				tile_ok = tile_ok and absf(v0 - pxw[ch]) <= 0.45 and absf(v0 - px1[ch]) <= 0.45
+				tile_ok = tile_ok and absf(py0[ch] - pyw[ch]) <= 0.45 and absf(py0[ch] - py1[ch]) <= 0.45
+	var mats_ok: bool = true
+	for mat: ShaderMaterial in [WorldMaterials.road(), WorldMaterials.building(), WorldMaterials.ground()]:
+		mats_ok = mats_ok and mat != null and mat.shader != null and mat.get_shader_parameter("noise_tex") == tex
+	var glow_mat: ShaderMaterial = WorldMaterials.glow()
+	var old_night: Variant = glow_mat.get_shader_parameter("night") if glow_mat != null else null
+	WorldMaterials.set_night(0.5)
+	var glow_ok: bool = glow_mat != null and glow_mat.shader != null and is_equal_approx(float(glow_mat.get_shader_parameter("night")), 0.5)
+	WorldMaterials.set_night(float(old_night) if old_night != null else 0.0)
+	var lamps_n: int = chunk_manager.built_lamps
+	var lamps_ok: bool = lamps_n > 0
+	var car_ok: bool = car != null and car.fx_graphics_ok()
+	var env: Environment = world_environment.environment if world_environment != null else null
+	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
+		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, str(car_ok), str(env_ok),
+		float(WorldTextures.noise_build_usec) / 1000.0
+	])
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and car_ok and env_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

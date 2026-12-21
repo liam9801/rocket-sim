@@ -23,6 +23,8 @@ const TRIM_COUNT: int = 4
 var target: Node3D
 
 var built_triangles: int = 0
+## Street lamps in the loaded chunks (self-test reads it).
+var built_lamps: int = 0
 
 var build_radius: float = BUILD_RADIUS
 var unload_radius: float = UNLOAD_RADIUS
@@ -99,6 +101,7 @@ func _refresh(p: Vector2) -> void:
 		if WorldData.chunk_rect(key).get_center().distance_to(p) > unload_radius:
 			var entry: Dictionary = _chunks[key]
 			built_triangles = maxi(0, built_triangles - int(entry.get("tris", 0)))
+			built_lamps = maxi(0, built_lamps - int(entry.get("lamps", 0)))
 			(entry["node"] as Node3D).queue_free()
 			_chunks.erase(key)
 
@@ -149,11 +152,14 @@ func _build_chunk(key: Vector2i) -> void:
 			tri_count += verts.size() / 3
 	# Count only chunks that are loaded right now (unloaded ones subtract again).
 	built_triangles += tri_count
+	var lamps: int = int(result.get("lamps", 0))
+	built_lamps += lamps
 	add_child(node)
 	_chunks[key] = {
 		"node": node,
 		"instance": instance,
 		"tris": tri_count,
+		"lamps": lamps,
 		"colliders": result["colliders"],
 		"body": null,
 	}
@@ -218,4 +224,5 @@ func clear_all() -> void:
 	_chunks.clear()
 	_queue.clear()
 	built_triangles = 0
+	built_lamps = 0
 	_center = Vector2i(999999, 999999)

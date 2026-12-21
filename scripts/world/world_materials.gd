@@ -9,31 +9,41 @@ const ASPHALT: String = "res://shaders/asphalt.gdshader"
 const BUILDING: String = "res://shaders/building.gdshader"
 const GROUND: String = "res://shaders/ground.gdshader"
 const WATER: String = "res://shaders/water.gdshader"
+const GLOW: String = "res://shaders/glow.gdshader"
 
 
-static func _shader_material(key: String, path: String) -> ShaderMaterial:
+static func _shader_material(key: String, path: String, with_noise: bool = false) -> ShaderMaterial:
 	if _cache.has(key):
 		return _cache[key] as ShaderMaterial
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load(path) as Shader
+	if with_noise:
+		# One shared texture made at startup; see WorldTextures.
+		mat.set_shader_parameter("noise_tex", WorldTextures.noise_atlas())
 	_cache[key] = mat
 	return mat
 
 
 static func road() -> ShaderMaterial:
-	return _shader_material("road", ASPHALT)
+	return _shader_material("road", ASPHALT, true)
 
 
 static func building() -> ShaderMaterial:
-	return _shader_material("building", BUILDING)
+	return _shader_material("building", BUILDING, true)
 
 
 static func ground() -> ShaderMaterial:
-	return _shader_material("ground", GROUND)
+	return _shader_material("ground", GROUND, true)
 
 
 static func water() -> ShaderMaterial:
 	return _shader_material("water", WATER)
+
+
+## Additive lamp light pools and lamp heads, merged into each chunk mesh.
+## `night` fades the layer out in daylight; it is set by `set_night()`.
+static func glow() -> ShaderMaterial:
+	return _shader_material("glow", GLOW)
 
 
 ## Cheapest vertex-coloured material, used for pavements, parks, piers and
@@ -120,6 +130,7 @@ static func set_night(amount: float) -> void:
 	building().set_shader_parameter("night", amount)
 	ground().set_shader_parameter("night", amount)
 	water().set_shader_parameter("night", amount)
+	glow().set_shader_parameter("night", amount)
 
 
 static func set_wetness(amount: float) -> void:

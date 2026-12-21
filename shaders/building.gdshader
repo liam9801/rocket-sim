@@ -14,6 +14,7 @@ uniform vec3 glass_color : source_color = vec3(0.10, 0.14, 0.18);
 uniform vec3 glass_reflect_color : source_color = vec3(0.42, 0.55, 0.70);
 uniform vec3 roof_color : source_color = vec3(0.26, 0.26, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
 varying vec3 wall_uv;      // x: metres along the facade, y: metres above ground, z: roof style (-1 = wall)
@@ -28,15 +29,12 @@ float hash21(vec2 p) {
 	return fract(p.x * p.y);
 }
 
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+// Tileable noise atlas (WorldTextures.noise_atlas). Sampling any coordinate
+// as `p / 32.0` gives one texture tap with four noise scales at once (R
+// finest, then B, G and A), so wall grain, trowel marks and streaks cost a
+// few texture taps on High instead of hash-noise fields.
+vec4 ntex(vec2 p) {
+	return texture(noise_tex, p * (1.0 / 32.0));
 }
 
 vec3 roof_palette(float s) {
@@ -89,7 +87,9 @@ void vertex() {
 void fragment() {
 	float grain = 0.5;
 	if (low_detail < 0.5) {
-		grain = vnoise(world_pos.xz * 2.7) * 0.6 + vnoise(world_pos.xz * 8.3) * 0.4;
+		// Two scales from one tap: R at 4 /m, B at 2 /m.
+		vec4 n_wall = ntex(world_pos.xz * 4.0);
+		grain = n_wall.r * 0.6 + n_wall.b * 0.4;
 	}
 	float up = abs(world_normal.y);
 	float is_roof_tri = step(-0.5, wall_uv.z);
@@ -147,10 +147,10 @@ void fragment() {
 		float brick_cell_x = floor(u * 2.1 + row_id * 0.5);
 		float brick_id = hash21(vec2(brick_cell_x, row_id + bseed * 3.0));
 		wall *= 1.0 + (brick_id - 0.5) * 0.13 * houses * brick_fade;
-		wall *= 0.95 + 0.10 * vnoise(vec2(u * 1.6 + bseed * 11.0, v * 1.3));
+		wall *= 0.95 + 0.10 * ntex(vec2(u * 1.6 + bseed * 11.0, v * 1.3)).r;
 		// Vertical weather streaks, heavier toward the ground and under sills.
-		float streak = vnoise(vec2(u * 0.55 + bseed * 17.0, v * 0.06));
-		float streak_fine = vnoise(vec2(u * 2.4 + bseed * 5.0, v * 0.16));
+		float streak = ntex(vec2(u * 0.55 + bseed * 17.0, v * 0.06)).r;
+		float streak_fine = ntex(vec2(u * 2.4 + bseed * 5.0, v * 0.16)).r;
 		float streak_mask = smoothstep(0.42, 0.84, streak) * (0.35 + 0.65 * streak_fine);
 		wall *= 1.0 - 0.17 * streak_mask;
 		// Grime gathered along the base of the wall.

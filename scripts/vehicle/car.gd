@@ -234,9 +234,14 @@ var _fx_smoke_mat: StandardMaterial3D = null
 var _fx_dust_mat: StandardMaterial3D = null
 var _fx_engine_mat: StandardMaterial3D = null
 var _fx_spark_mesh: BoxMesh = null
-var _fx_puff_mesh: SphereMesh = null
+var _fx_puff_mesh: QuadMesh = null
 var _smoke_timer: float = 0.0
 var _tyre_smoke_timer: float = 0.0
+## Dark tyre strips on the road while the rear wheels slide.
+var _skid: SkidMarks = null
+var _skid_timer: float = 0.0
+## Soft dark oval under the car so it sits on the road even without sun shadows.
+var _blob_shadow: MeshInstance3D = null
 
 
 func _ready() -> void:
@@ -302,6 +307,11 @@ func _ready() -> void:
 	add_child(_body_instance)
 	_build_door()
 	_build_fx()
+	_build_blob_shadow()
+	_skid = SkidMarks.new()
+	_skid.name = "SkidMarks"
+	_skid.top_level = true
+	add_child(_skid)
 
 	_brake_material = CarMesh.lamp_material(Color(0.35, 0.02, 0.02), Color(1.0, 0.06, 0.03))
 	var brake_instance: MeshInstance3D = MeshInstance3D.new()
@@ -388,6 +398,9 @@ func respawn() -> void:
 	_floor_scrape_point = Vector3.ZERO
 	_floor_scrape_normal = Vector3.UP
 	_floor_scrape_timer = 0.0
+	_skid_timer = 0.0
+	if _skid != null:
+		_skid.lift_all()
 	_ground_ready = false
 	_crash_cd = 0.0
 	_contact_impact = 0.0
@@ -457,6 +470,7 @@ func _physics_process(delta: float) -> void:
 	_update_wheel_visuals()
 	_update_crash(delta)
 	_apply_traffic_shove()
+	_update_blob_shadow()
 	_update_floor_scrape(delta)
 	_update_fx(delta)
 	_update_tyre_fx(delta)
@@ -1297,11 +1311,118 @@ func _build_fx() -> void:
 	_fx_engine_mat = _fx_material(Color(0.20, 0.20, 0.21), 0.52)
 	_fx_spark_mesh = BoxMesh.new()
 	_fx_spark_mesh.size = Vector3(0.045, 0.045, 0.17)
-	_fx_puff_mesh = SphereMesh.new()
-	_fx_puff_mesh.radius = 0.22
-	_fx_puff_mesh.height = 0.44
-	_fx_puff_mesh.radial_segments = 6
-	_fx_puff_mesh.rings = 3
+	# Smoke and dust are soft camera-facing quads: two triangles instead of a
+	# small sphere, with a round alpha mask so the edge fades out.
+	_fx_puff_mesh = QuadMesh.new()
+	_fx_puff_mesh.size = Vector2(0.62, 0.62)
+
+
+## Soft oval contact shadow under the car. Low quality has no sun shadows, so
+## this keeps the car planted on the road; on High it adds contact darkening.
+func _build_blob_shadow() -> void:
+	_blob_shadow = MeshInstance3D.new()
+	_blob_shadow.name = "BlobShadow"
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(2.7, 5.6)
+	_blob_shadow.mesh = quad
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = CarMesh.blob_shadow_texture()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	_blob_shadow.material_override = mat
+	_blob_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_blob_shadow.top_level = true
+	add_child(_blob_shadow)
+
+
+## Keep the contact shadow under the car, turned with the heading but not with
+## the body roll. It sits on the highest bit of ground under the footprint so
+## it never sinks into a ramp, and hides while the car is in the air or in the
+## bay.
+func _update_blob_shadow() -> void:
+	if _blob_shadow == null:
+		return
+	var p: Vector2 = Vector2(global_position.x, global_position.z)
+	var yaw: float = heading_yaw()
+	var fwd: Vector2 = Vector2(-sin(yaw), -cos(yaw))
+	var right: Vector2 = Vector2(-fwd.y, fwd.x)
+	var h0: float = WorldData.driving_surface_height(p)
+	var gy: float = h0
+	for probe: Vector2 in [fwd * 2.2, -fwd * 2.2, right * 1.1, -right * 1.1]:
+		gy = maxf(gy, WorldData.driving_surface_height(p + probe))
+	gy += 0.035
+	var basis: Basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI * 0.5)
+	_blob_shadow.global_transform = Transform3D(basis, Vector3(p.x, gy, p.y))
+	_blob_shadow.visible = (not WorldData.is_water(p)) and (global_position.y - h0 < 1.6)
+
+
+## Graphics checks for the self-test: soft smoke setup, contact-shadow
+## placement, and the real sliding code path that lays tyre strips on the road.
+## Puts the slide state back afterwards.
+func fx_graphics_ok() -> bool:
+	var puff_ok: bool = _fx_puff_mesh is QuadMesh and _fx_smoke_mat != null \
+		and _fx_smoke_mat.billboard_mode == BaseMaterial3D.BILLBOARD_ENABLED \
+		and _fx_smoke_mat.albedo_texture == CarMesh.soft_puff_texture()
+	_update_blob_shadow()
+	var p: Vector2 = Vector2(global_position.x, global_position.z)
+	var gy: float = WorldData.driving_surface_height(p)
+	var blob_ok: bool = _blob_shadow != null and _blob_shadow.mesh is QuadMesh \
+		and _blob_shadow.material_override is StandardMaterial3D \
+		and _blob_shadow.global_position.y >= gy + 0.03 and _blob_shadow.global_position.y <= gy + 0.45 \
+		and _blob_shadow.global_basis.z.normalized().y > 0.99
+	var skid_ok: bool = _skid != null
+	if skid_ok:
+		var saved_spin: float = wheelspin
+		var saved_slip: float = slip_amount
+		var saved_inside: bool = driver_inside
+		var saved_label: String = surface_label
+		var saved_smoke_timer: float = _tyre_smoke_timer
+		var saved_skid_timer: float = _skid_timer
+		var saved_touch: Array[bool] = [_touching[0], _touching[1], _touching[2], _touching[3]]
+		var saved_load: PackedFloat32Array = PackedFloat32Array(_wheel_load)
+		var saved_off: Array[Vector3] = [_contact_offset[0], _contact_offset[1], _contact_offset[2], _contact_offset[3]]
+		var before: int = _skid.total_laid()
+		var right: Vector3 = global_transform.basis.x
+		var fwd: Vector3 = -global_transform.basis.z
+		right.y = 0.0
+		fwd.y = 0.0
+		right = right.normalized()
+		fwd = fwd.normalized()
+		# One frame in a burnout: the first call sets the wheel anchors, the
+		# second (after the tyre has rolled 1.2 m) lays a strip under each wheel.
+		driver_inside = true
+		surface_label = "asphalt"
+		wheelspin = 0.8
+		slip_amount = 0.0
+		_tyre_smoke_timer = 1.0
+		_touching[2] = true
+		_touching[3] = true
+		_wheel_load[2] = 400.0
+		_wheel_load[3] = 400.0
+		_contact_offset[2] = -right * 0.85 - fwd * 1.0
+		_contact_offset[3] = right * 0.85 - fwd * 1.0
+		_skid.lift_all()
+		_skid_timer = 0.0
+		_update_tyre_fx(0.016)
+		_contact_offset[2] = -right * 0.85 + fwd * 0.2
+		_contact_offset[3] = right * 0.85 + fwd * 0.2
+		_skid_timer = 0.0
+		_update_tyre_fx(0.016)
+		skid_ok = _skid.total_laid() >= before + 2 and _skid.segment_count() >= 2
+		_skid.clear_marks()
+		wheelspin = saved_spin
+		slip_amount = saved_slip
+		driver_inside = saved_inside
+		surface_label = saved_label
+		_tyre_smoke_timer = saved_smoke_timer
+		_skid_timer = saved_skid_timer
+		for i in range(4):
+			_touching[i] = saved_touch[i]
+			_contact_offset[i] = saved_off[i]
+		_wheel_load = saved_load
+	return puff_ok and blob_ok and skid_ok
 
 
 func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
@@ -1311,6 +1432,11 @@ func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if alpha < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.disable_receive_shadows = true
+	if alpha < 0.99:
+		# Smoke and dust: soft alpha texture on a camera-facing quad.
+		mat.albedo_texture = CarMesh.soft_puff_texture()
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.billboard_keep_scale = true
 	return mat
 
 
@@ -1412,10 +1538,30 @@ func _clear_fx() -> void:
 
 func _update_tyre_fx(delta: float) -> void:
 	_tyre_smoke_timer = maxf(0.0, _tyre_smoke_timer - delta)
-	if _tyre_smoke_timer > 0.0 or not driver_inside:
+	_skid_timer = maxf(0.0, _skid_timer - delta)
+	if not driver_inside:
+		if _skid != null:
+			_skid.lift_all()
 		return
 	var sliding: bool = wheelspin > 0.32 or (slip_amount > 0.30 and absf(speed_mps) > 3.0)
 	if not sliding:
+		if _skid != null:
+			_skid.lift_all()
+		return
+	var loose: bool = surface_label == "grass" or surface_label == "gravel"
+	# Dark tyre strips under every sliding rear wheel that touches the road.
+	if _skid != null and not loose and _skid_timer <= 0.0:
+		_skid_timer = 0.035
+		var hardness: float = clampf(maxf(wheelspin, slip_amount * 1.4), 0.25, 1.0)
+		var mark_alpha: float = lerpf(0.30, 0.56, hardness)
+		for w: int in [2, 3]:
+			if _touching[w] and _wheel_load[w] > 20.0:
+				var cp: Vector3 = global_position + _contact_offset[w]
+				var gy: float = WorldData.driving_surface_height(Vector2(cp.x, cp.z)) + 0.032
+				_skid.add_point(w, Vector3(cp.x, gy, cp.z), 0.11, mark_alpha)
+			else:
+				_skid.lift_wheel(w)
+	if _tyre_smoke_timer > 0.0:
 		return
 	var wheel: int = -1
 	if _touching[2] and _wheel_load[2] > 20.0:

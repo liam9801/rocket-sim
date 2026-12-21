@@ -72,6 +72,11 @@ static func paint_material(paint: Color) -> StandardMaterial3D:
 	mat.clearcoat_enabled = true
 	mat.clearcoat = 1.0
 	mat.clearcoat_roughness = 0.08
+	# Fresnel rim: the paint catches a little light on curved edges, so the
+	# body reads as shaped metal at every angle (cheap, no extra pass).
+	mat.rim_enabled = true
+	mat.rim = 0.5
+	mat.rim_tint = 0.35
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return mat
 
@@ -186,6 +191,48 @@ static func caliper_material() -> StandardMaterial3D:
 	mat.roughness = 0.35
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return mat
+
+
+const SOFT_MASK_SIZE: int = 64
+static var _soft_puff: ImageTexture = null
+static var _blob_shadow: ImageTexture = null
+
+
+## Round white puff with alpha falling smoothly to zero at the edge. Used on
+## camera-facing smoke quads instead of smoke spheres: two triangles, soft edge.
+static func soft_puff_texture() -> ImageTexture:
+	if _soft_puff == null:
+		_soft_puff = _radial_mask(SOFT_MASK_SIZE, Color(1.0, 1.0, 1.0), 1.0)
+	return _soft_puff
+
+
+## Dark oval contact shadow for under the car: near-black with a soft alpha
+## falloff toward the edge.
+static func blob_shadow_texture() -> ImageTexture:
+	if _blob_shadow == null:
+		_blob_shadow = _radial_mask(SOFT_MASK_SIZE, Color(5.0 / 255.0, 6.0 / 255.0, 8.0 / 255.0), 0.85)
+	return _blob_shadow
+
+
+static func _radial_mask(size: int, color: Color, gain: float) -> ImageTexture:
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(size * size * 4)
+	var cr: int = clampi(int(round(color.r * 255.0)), 0, 255)
+	var cg: int = clampi(int(round(color.g * 255.0)), 0, 255)
+	var cb: int = clampi(int(round(color.b * 255.0)), 0, 255)
+	for y in range(size):
+		for x in range(size):
+			var dx: float = (float(x) + 0.5) / float(size) * 2.0 - 1.0
+			var dy: float = (float(y) + 0.5) / float(size) * 2.0 - 1.0
+			var d: float = clampf(1.0 - sqrt(dx * dx + dy * dy), 0.0, 1.0)
+			var soft: float = d * d * (3.0 - 2.0 * d) * gain
+			var idx: int = (y * size + x) * 4
+			bytes[idx] = cr
+			bytes[idx + 1] = cg
+			bytes[idx + 2] = cb
+			bytes[idx + 3] = clampi(int(round(clampf(soft, 0.0, 1.0) * 255.0)), 0, 255)
+	var image: Image = Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, bytes)
+	return ImageTexture.create_from_image(image)
 
 
 static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:

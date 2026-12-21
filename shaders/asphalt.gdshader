@@ -22,21 +22,22 @@ varying float v_class;
 varying float v_surface;
 varying float v_width;
 
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+
 float hash21(vec2 p) {
 	p = fract(p * vec2(234.34, 435.345));
 	p += dot(p, p + 34.23);
 	return fract(p.x * p.y);
 }
 
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+// Tileable noise atlas (WorldTextures.noise_atlas). Sampling world metres as
+// `p / 32.0` gives one texture tap with four scales at once: R is the finest
+// (as fine as the old hash noise at the same input), B is half that scale, G a
+// quarter and A about a sixth. Two taps on Low and four on High replace every
+// field the old shader computed with up to nine hash-noise calls in the wet
+// (eight when dry).
+vec4 ntex(vec2 p) {
+	return texture(noise_tex, p * (1.0 / 32.0));
 }
 
 void vertex() {
@@ -54,26 +55,28 @@ void fragment() {
 	float width = v_width * 30.0;
 	vec2 wp = world_pos.xz;
 
-	float grain = vnoise(wp * 1.6);
-	// Low keeps one macro lookup; High blends a second, lower-frequency one.
-	float macro = vnoise(wp * 0.075 + 11.0);
-	if (low_detail < 0.5) {
-		grain = grain * 0.55 + vnoise(wp * 4.7) * 0.45;
-		macro = macro * 0.65 + vnoise(wp * 0.041 + 2.0) * 0.35;
-	}
+	// Fine grain tap and broad macro tap. Each blends two channels so even
+	// Low gets two noise scales from the same two texture taps.
+	vec4 n_fine = ntex(wp * 1.6);
+	vec4 n_macro = ntex(wp * 0.075 + 11.0);
+	float grain = n_fine.r * 0.55 + n_fine.b * 0.45;
+	float macro = n_macro.r * 0.65 + n_macro.b * 0.35;
 
 	vec3 base = asphalt_color * (0.78 + 0.42 * grain);
 	// sun-bleached, lightly worn blotches
 	base = mix(base, base * 1.28 + vec3(0.012, 0.012, 0.013), smoothstep(0.55, 0.90, macro) * 0.55);
 	if (low_detail < 0.5) {
-		// Resurfaced patches (large darker rectangles with soft, noise-warped edges).
-		float patch = smoothstep(0.70, 0.78, vnoise(wp * 0.028 + 19.0));
+		// One extra tap: R carries the crack field at 0.46 /m and G its broad
+		// mask at 0.115 /m. The patch field comes from the macro tap's A
+		// channel (about 0.012 /m), so resurfaced stretches stay large.
+		vec4 n_crack = ntex(wp * 0.46 + 7.0);
+		float patch = smoothstep(0.70, 0.78, n_macro.a);
 		vec3 patch_col = base * 0.80 + vec3(0.010, 0.011, 0.013);
 		base = mix(base, patch_col, patch * 0.62);
 
-		// Hairline cracks and dark tar repair seams share two noise fields.
-		float crack_n = vnoise(wp * 0.46 + 7.0);
-		float crack_mask = vnoise(wp * 0.11 + 31.0);
+		// Hairline cracks and dark tar repair seams share the crack field.
+		float crack_n = n_crack.r;
+		float crack_mask = n_crack.g;
 		float crack = (1.0 - smoothstep(0.0, 0.026, abs(crack_n - 0.5))) * smoothstep(0.48, 0.68, crack_mask);
 		base *= 1.0 - 0.32 * crack;
 		float seam = (1.0 - smoothstep(0.0, 0.014, abs(crack_n - 0.83))) * smoothstep(0.54, 0.70, crack_mask);
@@ -140,7 +143,7 @@ void fragment() {
 	// worn paint: a little grain breaks the line up, but it stays bright
 	float line_wear = 0.86 + 0.14 * grain;
 	if (low_detail < 0.5) {
-		line_wear *= 0.86 + 0.14 * smoothstep(0.24, 0.56, vnoise(wp * 2.6 + 13.0));
+		line_wear *= 0.86 + 0.14 * smoothstep(0.24, 0.56, ntex(wp * 2.6 + 13.0).r);
 	}
 	line *= line_wear;
 
@@ -150,7 +153,7 @@ void fragment() {
 	if (wetness > 0.01) {
 		float puddle = 0.0;
 		if (low_detail < 0.5) {
-			puddle = smoothstep(0.60, 0.78, vnoise(wp * 0.085 + 3.0)) * wetness;
+			puddle = smoothstep(0.60, 0.78, n_macro.g) * wetness;
 		} else {
 			// Low reuses the macro field for puddles: one less noise lookup on
 			// full-screen road pixels.

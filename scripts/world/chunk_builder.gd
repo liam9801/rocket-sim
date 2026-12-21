@@ -20,12 +20,20 @@ const PATH_Y: float = 0.085
 const KERB_Y: float = 0.15
 const KERB_WIDTH: float = 0.34
 const KERB_COLOR: Color = Color(0.62, 0.61, 0.58)
-const MAX_STREET_TREES: int = 5
+const MAX_STREET_TREES: int = 8
 const GRASS_SPACING: float = 5.5
 const GRASS_CHANCE: float = 0.30
 const SHRUB_CHANCE: float = 0.008
-const MAX_GRASS_TUFTS: int = 36
-const MAX_SHRUBS: int = 3
+const MAX_GRASS_TUFTS: int = 56
+const MAX_SHRUBS: int = 5
+## Street lamps on the footpath edge of streets with footpaths (class 2-5).
+const MAX_STREET_LAMPS: int = 8
+const LAMP_SPACING: float = 34.0
+const LAMP_CHANCE: float = 0.62
+const LAMP_HEIGHT: float = 6.3
+const LAMP_ARM: float = 1.55
+const LAMP_POOL_ALONG: float = 4.2
+const LAMP_POOL_ACROSS: float = 3.2
 
 # Wall colour palettes give every building its own paint job instead of one
 # fixed colour per kind (GTA-style street variety, no texture files).
@@ -136,6 +144,8 @@ const ROOF_STYLE_COLORS: Array[Color] = [
 var road_st: SurfaceTool = SurfaceTool.new()
 var flat_st: SurfaceTool = SurfaceTool.new()
 var building_st: SurfaceTool = SurfaceTool.new()
+## Additive lamp light pools and lamp lenses (faded by night in the shader).
+var glow_st: SurfaceTool = SurfaceTool.new()
 var colliders: Array[Dictionary] = []
 
 var _world: Node
@@ -143,11 +153,12 @@ var _vertex_counts: Dictionary = {}
 var _street_trees: int = 0
 var _grass_tufts: int = 0
 var _shrubs: int = 0
+var _street_lamps: int = 0
 
 
 func _init(world_ref: Node) -> void:
 	_world = world_ref
-	for st: SurfaceTool in [road_st, flat_st, building_st]:
+	for st: SurfaceTool in [road_st, flat_st, building_st, glow_st]:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
@@ -161,6 +172,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_street_trees = 0
 	_grass_tufts = 0
 	_shrubs = 0
+	_street_lamps = 0
 	for idx: Variant in data["roads"] as Array:
 		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
 	for idx: Variant in data["green"] as Array:
@@ -186,7 +198,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
 
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders}
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps}
 
 
 # ---------------------------------------------------------------------------
@@ -238,6 +250,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 				_wall(flat_st, rp, ry, -half, ROAD_Y, WALK_Y, kerb_color, true)
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
+		_build_street_lamps(pieces, road, half, lift, chunk_rect)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -1574,6 +1587,156 @@ func _add_shrub(p: Vector2) -> void:
 
 
 # ---------------------------------------------------------------------------
+# Street lamps: slim poles on the footpath edge with a short arm over the road,
+# a small lamp head and a warm additive pool of light on the carriageway. The
+# pole, arm and head live in the flat surface; the lamp lens and the road pool
+# live in the additive glow surface (faded out by day in the shader). Both
+# merge into the chunk mesh, so lamps add no per-lamp draw calls and no real
+# lights; a chunk with lamps draws one extra additive surface.
+# ---------------------------------------------------------------------------
+
+func _build_street_lamps(pieces: Array, road: RoadData, half: float, lift: float, chunk_rect: Rect2) -> void:
+	if _street_lamps >= MAX_STREET_LAMPS:
+		return
+	for piece: Variant in pieces:
+		var pts: PackedVector2Array = (piece as Dictionary)["pts"] as PackedVector2Array
+		for i in range(1, pts.size()):
+			if _street_lamps >= MAX_STREET_LAMPS:
+				return
+			var a: Vector2 = pts[i - 1]
+			var b: Vector2 = pts[i]
+			var seg: float = a.distance_to(b)
+			if seg < 6.0:
+				continue
+			var dir: Vector2 = (b - a) / seg
+			var nrm: Vector2 = Vector2(-dir.y, dir.x)
+			var slots: int = maxi(1, int(seg / LAMP_SPACING))
+			for k in range(slots):
+				if _street_lamps >= MAX_STREET_LAMPS:
+					return
+				var t: float = (float(k) + 0.5) / float(slots)
+				var mid: Vector2 = a.lerp(b, t)
+				# About three slots in five get a lamp, with the side picked from
+				# the world position so every rebuild (and both chunk edges) agrees.
+				if _hash01(mid * 0.37 + Vector2(8.3, 4.1)) > LAMP_CHANCE:
+					continue
+				var side: float = 1.0 if _hash01(mid * 0.53 + Vector2(2.7, 6.9)) > 0.5 else -1.0
+				var p: Vector2 = mid + nrm * side * (half + 0.42)
+				if not chunk_rect.has_point(p):
+					continue
+				if _world.is_water(p) or _world.on_other_road(p, road, 0.4):
+					continue
+				_add_street_lamp(p, dir, nrm, side, lift)
+				_street_lamps += 1
+
+
+func _add_street_lamp(p: Vector2, dir: Vector2, nrm: Vector2, side: float, lift: float) -> void:
+	const METAL: Color = Color(0.15, 0.16, 0.18)
+	const METAL_HI: Color = Color(0.21, 0.22, 0.24)
+	var toward: Vector2 = -nrm * side
+	var base_y: float = WALK_Y
+	var top_y: float = base_y + LAMP_HEIGHT
+	# Pole: slim square steel post on the footpath edge.
+	_lamp_post(p, base_y, top_y, 0.075, METAL)
+	# Arm reaching over the carriageway and the lamp head at its end.
+	var arm_tip: Vector2 = p + toward * LAMP_ARM
+	var arm_y: float = top_y - 0.06
+	_lamp_bar(p, arm_tip, arm_y, 0.06, 0.055, METAL_HI)
+	var head_c: Vector2 = arm_tip + toward * 0.10
+	# Head centre sits so its top edge overlaps the arm's underside (no gap).
+	_lamp_bar(head_c - toward * 0.34, head_c + toward * 0.34, arm_y - 0.105, 0.15, 0.06, Color(0.20, 0.21, 0.23))
+	# Glowing lens under the head (additive, night only).
+	var lens_y: float = arm_y - 0.17
+	var hs: Vector2 = Vector2(-toward.y, toward.x)
+	var lens_col: Color = Color(1.0, 0.88, 0.62, 1.0)
+	var l0: Vector2 = head_c - toward * 0.27 - hs * 0.11
+	var l1: Vector2 = head_c + toward * 0.27 - hs * 0.11
+	var l2: Vector2 = head_c + toward * 0.27 + hs * 0.11
+	var l3: Vector2 = head_c - toward * 0.27 + hs * 0.11
+	_glow_quad(Vector3(l0.x, lens_y, l0.y), Vector3(l1.x, lens_y, l1.y), Vector3(l2.x, lens_y, l2.y), Vector3(l3.x, lens_y, l3.y), lens_col, Vector3.DOWN)
+	# Warm pool of light on the road under the head: an ellipse fan whose alpha
+	# fades to zero at the rim, so the additive light has no hard edge.
+	var pool_c: Vector2 = arm_tip + toward * 0.2
+	var pool_y: float = lift + 0.024
+	_glow_pool(Vector3(pool_c.x, pool_y, pool_c.y), dir, toward, LAMP_POOL_ALONG, LAMP_POOL_ACROSS,
+		Color(1.0, 0.80, 0.52, 0.40), Color(1.0, 0.80, 0.52, 0.16), Color(1.0, 0.80, 0.52, 0.0))
+	# The pole is solid: a car that hits it stops.
+	colliders.append({
+		"center": Vector3(p.x, base_y + LAMP_HEIGHT * 0.5, p.y),
+		"size": Vector3(0.18, LAMP_HEIGHT, 0.18),
+		"yaw": 0.0,
+	})
+
+
+func _lamp_post(p: Vector2, y0: float, y1: float, r: float, color: Color) -> void:
+	var c: Array[Vector2] = [p + Vector2(-r, -r), p + Vector2(r, -r), p + Vector2(r, r), p + Vector2(-r, r)]
+	for e in range(4):
+		var a: Vector2 = c[e]
+		var b: Vector2 = c[(e + 1) % 4]
+		var out_n: Vector3 = Vector3(a.x + b.x - 2.0 * p.x, 0.0, a.y + b.y - 2.0 * p.y).normalized()
+		_flat_quad(Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y), Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y), color, out_n)
+
+
+## Horizontal square bar from `a` to `b`, centred at height `y`.
+func _lamp_bar(a: Vector2, b: Vector2, y: float, half_w: float, half_h: float, color: Color) -> void:
+	var d: Vector2 = b - a
+	if d.length_squared() < 0.0001:
+		return
+	var across: Vector2 = Vector2(-d.y, d.x).normalized()
+	var side: Vector2 = across * half_w
+	var a0: Vector2 = a - side
+	var a1: Vector2 = a + side
+	var b0: Vector2 = b - side
+	var b1: Vector2 = b + side
+	var yb: float = y - half_h
+	var yt: float = y + half_h
+	_flat_quad(Vector3(a0.x, yt, a0.y), Vector3(a1.x, yt, a1.y), Vector3(b1.x, yt, b1.y), Vector3(b0.x, yt, b0.y), color, Vector3.UP)
+	_flat_quad(Vector3(a0.x, yb, a0.y), Vector3(a1.x, yb, a1.y), Vector3(b1.x, yb, b1.y), Vector3(b0.x, yb, b0.y), color.darkened(0.2), Vector3.DOWN)
+	var out_n: Vector3 = Vector3(across.x, 0.0, across.y)
+	_flat_quad(Vector3(a1.x, yb, a1.y), Vector3(b1.x, yb, b1.y), Vector3(b1.x, yt, b1.y), Vector3(a1.x, yt, a1.y), color, out_n)
+	_flat_quad(Vector3(a0.x, yb, a0.y), Vector3(b0.x, yb, b0.y), Vector3(b0.x, yt, b0.y), Vector3(a0.x, yt, a0.y), color, -out_n)
+
+
+func _glow_tri(a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color, normal: Vector3) -> void:
+	_vertex_counts[glow_st] = int(_vertex_counts.get(glow_st, 0)) + 3
+	glow_st.set_color(ca)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(a)
+	glow_st.set_color(cb)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(b)
+	glow_st.set_color(cc)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(c)
+
+
+func _glow_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: Vector3) -> void:
+	_glow_tri(a, color, b, color, c, color, normal)
+	_glow_tri(a, color, c, color, d, color, normal)
+
+
+## Fading ellipse of light on the road: centre (full tint), half-radius ring and
+## rim (alpha 0). 12 segments, 36 triangles.
+func _glow_pool(center: Vector3, along: Vector2, across: Vector2, along_r: float, across_r: float, c_center: Color, c_mid: Color, c_edge: Color) -> void:
+	var segs: int = 12
+	var ring0: Array[Vector3] = []
+	var ring1: Array[Vector3] = []
+	for k in range(segs):
+		var ang: float = TAU * float(k) / float(segs)
+		var off: Vector2 = along * (sin(ang) * along_r) + across * (cos(ang) * across_r)
+		ring0.append(Vector3(center.x + off.x * 0.5, center.y, center.z + off.y * 0.5))
+		ring1.append(Vector3(center.x + off.x, center.y, center.z + off.y))
+	for k in range(segs):
+		var k1: int = (k + 1) % segs
+		_glow_tri(center, c_center, ring0[k], c_mid, ring0[k1], c_mid, Vector3.UP)
+		_glow_tri(ring0[k], c_mid, ring1[k], c_edge, ring1[k1], c_edge, Vector3.UP)
+		_glow_tri(ring0[k], c_mid, ring1[k1], c_edge, ring0[k1], c_mid, Vector3.UP)
+
+
+# ---------------------------------------------------------------------------
 # Trees: parks and cemeteries get scattered low-poly trees, and residential
 # streets get small street trees on the footpath. Positions come from a
 # deterministic world grid so they stay fixed between chunk rebuilds.
@@ -1912,6 +2075,7 @@ func _commit() -> ArrayMesh:
 		[road_st, WorldMaterials.road()],
 		[flat_st, WorldMaterials.flat()],
 		[building_st, WorldMaterials.building()],
+		[glow_st, WorldMaterials.glow()],
 	]
 	for pair: Variant in pairs:
 		var st: SurfaceTool = pair[0] as SurfaceTool
