@@ -49,13 +49,13 @@ var _touch_on: bool = false
 ## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
 const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
 
-## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 62 %
-## 3D resolution (retina iPads have millions of pixels), High at 85 % on touch
+## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 55 %
+## 3D resolution (retina iPads have millions of pixels), High at 78 % on touch
 ## and 100 % on desktop. When a frame-rate window comes in under 30 FPS the
 ## governor lowers the 3D resolution, then shortens the view and cuts traffic,
 ## people and rain. It only raises settings again with plenty of headroom.
-const LOW_RENDER_SCALE: float = 0.62
-const MOBILE_HIGH_RENDER_SCALE: float = 0.85
+const LOW_RENDER_SCALE: float = 0.55
+const MOBILE_HIGH_RENDER_SCALE: float = 0.78
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
@@ -132,6 +132,18 @@ var _crash_hit_speed: float = 0.0
 var _crash_free_seen: bool = false
 var _crash_car_min_up: float = 1.0
 var _crash_car_max_air: float = 0.0
+var _crash_car_min_clear: float = 1.0
+var _crash_car_after_speed: float = 0.0
+var _selftest_side_setup_ok: bool = false
+var _selftest_side_ok: bool = false
+var _side_body: RigidBody3D = null
+var _side_hit_speed: float = 0.0
+var _side_hit_seen: bool = false
+var _side_car_min_up: float = 1.0
+var _side_car_max_air: float = 0.0
+var _side_car_min_clear: float = 1.0
+var _bridge_rects: Array[Rect2] = []
+var _bridge_rects_ready: bool = false
 
 
 
@@ -1791,6 +1803,9 @@ func _selftest_tick(delta: float) -> void:
 			var cg: float = WorldData.driving_surface_height(Vector2(car.global_position.x, car.global_position.z))
 			_crash_car_min_up = minf(_crash_car_min_up, car.global_transform.basis.y.y)
 			_crash_car_max_air = maxf(_crash_car_max_air, car.global_position.y - cg - 0.12)
+			_crash_car_min_clear = minf(_crash_car_min_clear, car.chassis_clearance())
+			if _crash_free_seen:
+				_crash_car_after_speed = maxf(_crash_car_after_speed, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
 		if not _crash_free_seen and traffic != null and _crash_body != null and is_instance_valid(_crash_body):
 			var ce: int = traffic._entry_index_for_body(_crash_body)
 			if ce >= 0:
@@ -1799,6 +1814,20 @@ func _selftest_tick(delta: float) -> void:
 					_crash_free_seen = true
 					_crash_hit_pos = _crash_body.global_position
 					_crash_hit_speed = Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length()
+	# Side-crash stage: watch the same things for the door hit.
+	if _selftest_stage == 15 and _selftest_side_setup_ok:
+		if car != null:
+			var cg2: float = WorldData.driving_surface_height(Vector2(car.global_position.x, car.global_position.z))
+			_side_car_min_up = minf(_side_car_min_up, car.global_transform.basis.y.y)
+			_side_car_max_air = maxf(_side_car_max_air, car.global_position.y - cg2 - 0.12)
+			_side_car_min_clear = minf(_side_car_min_clear, car.chassis_clearance())
+			if _side_body != null and is_instance_valid(_side_body):
+				var dx2: float = car.global_position.x - _side_body.global_position.x
+				var dz2: float = car.global_position.z - _side_body.global_position.z
+				if not _side_hit_seen:
+					_side_hit_speed = maxf(_side_hit_speed, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
+					if dx2 * dx2 + dz2 * dz2 < 3.6 * 3.6:
+						_side_hit_seen = true
 	match _selftest_stage:
 		0:
 			if _selftest_time > 0.3:
@@ -2040,11 +2069,23 @@ func _selftest_tick(delta: float) -> void:
 						if probe.plan(fp, town_hall).size() < 2:
 							route_near_ok = false
 				route_ok = route_ok and route_near_ok
+				# Heading-up minimap: straight ahead of the car maps straight up,
+				# and the car's right maps to the right of the circle.
+				var minimap_ok: bool = false
+				if hud != null and hud._map != null:
+					var mm: Minimap = hud._map
+					var saved_heading: float = mm._heading
+					mm._heading = 0.7
+					var mm_fwd: Vector2 = mm._to_map(Vector2(-sin(0.7), -cos(0.7)) * 60.0, Vector2.ZERO, Vector2.ZERO, 1.0)
+					var mm_right: Vector2 = mm._to_map(Vector2(cos(0.7), -sin(0.7)) * 60.0, Vector2.ZERO, Vector2.ZERO, 1.0)
+					minimap_ok = mm_fwd.distance_to(Vector2(0.0, -60.0)) < 0.05 and mm_right.distance_to(Vector2(60.0, 0.0)) < 0.05
+					mm._heading = saved_heading
 				var map_ctrl_ok: bool = panned_ok and cursor_ok and edge_ok and accept_ok and zoom_in_ok and zoom_out_ok and pinch_ok \
-					and lock_ok and places_ok and real_lock_ok and route_ok and map_screen.poi_count() >= 8
-				print("SELFTEST mapctrl pan=%s cur=%s edge=%s acc=%s zin=%s zout=%s pinch=%s lock=%s places=%s real=%s route=%s near=%s(%d) poi=%d" % [
+					and lock_ok and places_ok and real_lock_ok and route_ok and map_screen.poi_count() >= 8 and minimap_ok
+				print("SELFTEST mapctrl pan=%s cur=%s edge=%s acc=%s zin=%s zout=%s pinch=%s lock=%s places=%s real=%s route=%s near=%s(%d) poi=%d minimap=%s" % [
 					str(panned_ok), str(cursor_ok), str(edge_ok), str(accept_ok), str(zoom_in_ok), str(zoom_out_ok), str(pinch_ok),
-					str(lock_ok), str(places_ok), str(real_lock_ok), str(route_ok), str(route_near_ok), map_screen.route_points().size(), map_screen.poi_count()
+					str(lock_ok), str(places_ok), str(real_lock_ok), str(route_ok), str(route_near_ok), map_screen.route_points().size(), map_screen.poi_count(),
+					str(minimap_ok)
 				])
 				var wp: Vector2 = Vector2(car.global_position.x + 120.0, car.global_position.z + 80.0)
 				map_screen.set_waypoint_at(wp)
@@ -2242,7 +2283,12 @@ func _selftest_tick(delta: float) -> void:
 		14:
 			if _selftest_stage_time > 2.0:
 				_selftest_crash_ok = _selftest_check_crash()
-				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_extra and _selftest_crash_ok)
+				_selftest_prepare_side_crash()
+				_next_selftest_stage(15)
+		15:
+			if _selftest_stage_time > 1.6:
+				_selftest_side_ok = _selftest_check_side_crash()
+				_selftest_finish(car.global_position.distance_to(_selftest_start), _selftest_brake_ok, _selftest_final_extra and _selftest_crash_ok and _selftest_side_ok)
 
 
 ## Parks, kerbs and trees: the car has to climb a kerb to enter a park, the
@@ -2404,6 +2450,7 @@ func _selftest_home_life() -> bool:
 	var saved_yaw: float = player.look_yaw
 	var saved_pitch: float = player.look_pitch
 	var saved_external: String = player.external_hint
+	var walk_ok: bool = _home_spots_clear()
 	home.at_home = true
 	home.home_level = 1
 	home._refresh_visible()
@@ -2446,10 +2493,36 @@ func _selftest_home_life() -> bool:
 	player.look_pitch = saved_pitch
 	player.external_hint = saved_external
 	_update_mode_targets()
-	print("SELFTEST house family=%d inside_ok=%s up_hint=%s down_hint=%s up_ok=%s down_ok=%s leah_hint=%s talk_ok=%s adv_ok=%s end_ok=%s zara_ok=%s" % [
-		home.family_count(), str(inside_ok), up_hint, down_hint, str(up_ok), str(down_ok), leah_hint, str(talk_ok), str(adv_ok), str(end_ok), str(zara_ok)
+	print("SELFTEST house family=%d inside_ok=%s walk_ok=%s up_hint=%s down_hint=%s up_ok=%s down_ok=%s leah_hint=%s talk_ok=%s adv_ok=%s end_ok=%s zara_ok=%s" % [
+		home.family_count(), str(inside_ok), str(walk_ok), up_hint, down_hint, str(up_ok), str(down_ok), leah_hint, str(talk_ok), str(adv_ok), str(end_ok), str(zara_ok)
 	])
-	return fam_ok and inside_ok and up_hint == "Y  Go upstairs" and down_hint == "Y  Go downstairs" and up_ok and down_ok and leah_hint.begins_with("Y  Talk to Leah") and talk_ok and adv_ok and end_ok and zara_ok and mark_ok
+	return fam_ok and inside_ok and walk_ok and up_hint == "Y  Go upstairs" and down_hint == "Y  Go downstairs" and up_ok and down_ok and leah_hint.begins_with("Y  Talk to Leah") and talk_ok and adv_ok and end_ok and zara_ok and mark_ok
+
+
+## True when Liam's on-foot capsule fits at every room standing spot in the
+## house (spawn points, stair arrivals and one spot per room), so he can never
+## be wedged inside furniture or a wall.
+func _home_spots_clear() -> bool:
+	if player == null or home == null:
+		return false
+	var spots: Array[Vector3] = home.walk_spots()
+	if spots.size() < 12:
+		return false
+	var shape: CapsuleShape3D = CapsuleShape3D.new()
+	shape.radius = Player.CAPSULE_RADIUS - 0.02
+	shape.height = Player.STAND_HEIGHT
+	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	params.shape = shape
+	params.collision_mask = 1
+	params.collide_with_bodies = true
+	params.collide_with_areas = false
+	params.exclude = [player.get_rid()]
+	var space: PhysicsDirectSpaceState3D = player.get_world_3d().direct_space_state
+	for spot: Vector3 in spots:
+		params.transform = Transform3D(Basis.IDENTITY, spot + Vector3(0.0, shape.height * 0.5 + 0.02, 0.0))
+		if not space.intersect_shape(params, 1).is_empty():
+			return false
+	return true
 
 
 ## Small side-effect-free check that the radio subtitle reaches the HUD and
@@ -2457,41 +2530,104 @@ func _selftest_home_life() -> bool:
 func _on_radio_text_ok() -> bool:
 	if hud == null or police == null or police.radio == null:
 		return false
-	var line: String = "All units, armed robbery in progress near Bay Street. Code three."
+	var line: String = "All units, armed robbery in progress near Bay Street. Emergency response."
 	var voice_s: float = float(police.radio._tts_seconds(line))
-	var garble_s: float = float(police.radio._estimate_seconds(line))
+	var quiet_s: float = float(police.radio._estimate_seconds(line))
 	_on_radio_line(line)
-	var ok: bool = hud.radio_text().begins_with("POLICE RADIO") and hud._radio_timer > 3.5 \
-		and voice_s > garble_s * 1.15
+	# Godot only lists TTS voices when the project setting is on, and the radio
+	# must speak real words, so a missing setting would bring back the babble.
+	var tts_on: bool = bool(ProjectSettings.get_setting("audio/general/text_to_speech", false))
+	var ok: bool = tts_on and hud.radio_text().begins_with("POLICE RADIO") and hud._radio_timer > 3.5 \
+		and voice_s > quiet_s * 1.15
 	hud._radio_timer = 0.0
 	hud._radio_label.modulate.a = 0.0
 	return ok
 
 
-## Crash test setup: line Liam's car up about 11 m behind a moving traffic
-## car on the same lane and send it in at about 75 km/h.
+## True when p lies within `margin` metres of any bridge deck. Bridges raise
+## the surface by metres, so the crash checks keep well clear of them (surface
+## heights under or beside a deck would otherwise read as air or sinking).
+func _near_bridge(p: Vector2, margin: float) -> bool:
+	if not _bridge_rects_ready:
+		_bridge_rects_ready = true
+		for r: RoadData in WorldData.roads:
+			if r.is_bridge:
+				_bridge_rects.append(r.bounds)
+	for rect: Rect2 in _bridge_rects:
+		if rect.grow(margin).has_point(p):
+			return true
+	return false
+
+
+## True when the chunk at p is loaded and its building colliders exist, so a
+## physics shape query around p can see every building, fence and tree there.
+func _chunk_colliders_ready(p: Vector2) -> bool:
+	if chunk_manager == null:
+		return false
+	var key: Vector2i = WorldData.chunk_of(p)
+	if not chunk_manager._chunks.has(key):
+		return false
+	var entry: Dictionary = chunk_manager._chunks[key] as Dictionary
+	return entry.get("body") != null
+
+
+## Crash test setup: line Liam's car up right behind a moving traffic car on
+## a straight road and send it in at its own speed plus 14 m/s (about 80 km/h).
+## The hit lands within about 0.1 s, before the traffic car can brake, swerve
+## or reach a junction, so the ram is always square on the rear bumper.
 func _selftest_prepare_crash() -> void:
 	_selftest_crash_setup_ok = false
 	_crash_body = null
 	_crash_free_seen = false
 	_crash_car_min_up = 1.0
 	_crash_car_max_air = 0.0
+	_crash_car_min_clear = 1.0
+	_crash_car_after_speed = 0.0
 	_crash_hit_speed = 0.0
 	if traffic == null or car == null:
 		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var pick: int = -1
-	for i: int in range(traffic._cars.size()):
-		var e: Dictionary = traffic._cars[i]
-		if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)):
-			continue
-		var b: RigidBody3D = e["body"] as RigidBody3D
-		if not is_instance_valid(b):
-			continue
-		var road: RoadData = e["road"] as RoadData
-		if road == null or road.width < 6.0 or road.is_bridge:
-			continue
-		pick = i
-		break
+	# First pass wants a straight run well clear of junctions; later passes
+	# relax that (but never the clear-spawn check) so the test still runs if
+	# every traffic car happens to be near a bend or a junction right now.
+	var min_margins: Array[float] = [14.0, 8.0, 0.0]
+	var min_dots: Array[float] = [0.96, 0.90, -1.0]
+	for pass_i in range(min_margins.size()):
+		var min_margin: float = min_margins[pass_i]
+		var min_dot: float = min_dots[pass_i]
+		for i: int in range(traffic._cars.size()):
+			var e: Dictionary = traffic._cars[i]
+			if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)):
+				continue
+			var b: RigidBody3D = e["body"] as RigidBody3D
+			if not is_instance_valid(b):
+				continue
+			var road: RoadData = e["road"] as RoadData
+			if road == null or road.width < 6.0 or road.is_bridge or road.length < 40.0:
+				continue
+			if _near_bridge(Vector2(b.global_position.x, b.global_position.z), 50.0):
+				continue
+			var off: float = float(e.get("offset", 0.0))
+			if off < min_margin or off > road.length - min_margin:
+				continue
+			if min_dot > -0.5:
+				var dir_now: Vector2 = road.direction_at_offset(off)
+				var dir_a: Vector2 = road.direction_at_offset(clampf(off - 10.0, 0.0, road.length))
+				var dir_b: Vector2 = road.direction_at_offset(clampf(off + 10.0, 0.0, road.length))
+				if dir_now.dot(dir_a) < min_dot or dir_now.dot(dir_b) < min_dot:
+					continue
+			var back_chk: Vector3 = b.global_transform.basis.z
+			back_chk.y = 0.0
+			if back_chk.length_squared() > 0.01:
+				back_chk = back_chk.normalized()
+				var sp_chk: Vector3 = b.global_position + back_chk * 5.4
+				if _side_point_blocked(space, Vector3(sp_chk.x, WorldData.driving_surface_height(Vector2(sp_chk.x, sp_chk.z)) + 1.02, sp_chk.z)):
+					continue
+			pick = i
+			break
+		if pick >= 0:
+			break
 	if pick < 0:
 		return
 	var entry: Dictionary = traffic._cars[pick]
@@ -2501,14 +2637,16 @@ func _selftest_prepare_crash() -> void:
 	if back.length_squared() < 0.01:
 		return
 	back = back.normalized()
-	# Right behind the traffic car's rear bumper: contact within about 0.1 s,
-	# before the traffic car can swerve out of the way.
+	# Right behind the traffic car's rear bumper (about 1.2 m gap).
 	var start_pos: Vector3 = tbody.global_position + back * 5.4
 	start_pos.y = WorldData.driving_surface_height(Vector2(start_pos.x, start_pos.z)) + 0.12
+	if _side_point_blocked(space, start_pos + Vector3(0.0, 0.9, 0.0)):
+		return
+	var launch: float = minf(maxf(0.0, float(entry.get("cur_speed", 9.0))) + 14.0, 30.0)
 	var yaw: float = atan2(back.x, back.z)
 	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
 	car._ground_ready = false
-	car.linear_velocity = -back * 18.0
+	car.linear_velocity = -back * launch
 	_crash_body = tbody
 	_crash_hit_pos = tbody.global_position
 	_selftest_crash_setup_ok = true
@@ -2522,11 +2660,142 @@ func _selftest_check_crash() -> bool:
 		moved = Vector2(_crash_body.global_position.x - _crash_hit_pos.x, _crash_body.global_position.z - _crash_hit_pos.z).length()
 	var upright_ok: bool = _selftest_crash_setup_ok and _crash_car_min_up > 0.80
 	var grounded_ok: bool = _selftest_crash_setup_ok and _crash_car_max_air < 0.45
+	var floor_ok: bool = _selftest_crash_setup_ok and _crash_car_min_clear > -0.12
+	var shove_ok: bool = _crash_free_seen and _crash_car_after_speed > 5.0
 	var traffic_ok: bool = _crash_free_seen and _crash_hit_speed > 1.5 and moved > 0.6
-	var ok: bool = upright_ok and grounded_ok and traffic_ok
-	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f ok=%s" % [
-		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air, str(ok)
+	var ok: bool = upright_ok and grounded_ok and floor_ok and shove_ok and traffic_ok
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f ok=%s" % [
+		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air,
+		_crash_car_min_clear, _crash_car_after_speed, str(ok)
 	])
+	return ok
+
+
+## Side-crash test setup: ram a parked car-sized blocker in the doors at
+## about 86 km/h on a clear straight road near the car. The blocker is a
+## frozen physics body (not live traffic, so no swerve or AI can spoil the
+## run), and the spot must sit in chunks whose building colliders already
+## exist, so the clear-path checks can see every building. A side hit is the
+## crash that used to roll the body and push it under the road, so this
+## checks that the chassis stays on top of the road and upright.
+func _selftest_prepare_side_crash() -> void:
+	_selftest_side_setup_ok = false
+	_side_body = null
+	_side_hit_seen = false
+	_side_car_min_up = 1.0
+	_side_car_max_air = 0.0
+	_side_car_min_clear = 1.0
+	_side_hit_speed = 0.0
+	if car == null:
+		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var car2: Vector2 = Vector2(car.global_position.x, car.global_position.z)
+	for ri: int in range(WorldData.roads.size()):
+		var road: RoadData = WorldData.roads[ri]
+		if road == null or road.width < 6.0 or road.is_bridge or road.length < 40.0:
+			continue
+		for frac: float in [0.5, 0.4, 0.6, 0.3, 0.7]:
+			var offset: float = road.length * frac
+			var base: Vector2 = road.point_at_offset(offset)
+			if base.distance_to(car2) > 200.0 or _near_bridge(base, 50.0):
+				continue
+			var along: Vector2 = road.direction_at_offset(offset)
+			if along.length_squared() < 0.01:
+				continue
+			along = along.normalized()
+			var along_a: Vector2 = road.direction_at_offset(clampf(offset - 5.0, 0.0, road.length))
+			var along_b: Vector2 = road.direction_at_offset(clampf(offset + 5.0, 0.0, road.length))
+			if along.dot(along_a) < 0.95 or along.dot(along_b) < 0.95:
+				continue
+			var across: Vector2 = Vector2(-along.y, along.x)
+			var road_y: float = WorldData.ROAD_SURFACE_Y + road.height_at_offset(offset)
+			for side_sign: float in [1.0, -1.0]:
+				var side2: Vector2 = across * side_sign
+				var spawn2: Vector2 = base + side2 * 8.5
+				var spot_ok: bool = true
+				for di: int in range(9):
+					var pt2: Vector2 = spawn2.lerp(base, float(di) / 8.0)
+					if WorldData.is_water(pt2) or absf(WorldData.driving_surface_height(pt2) - road_y) > 0.3:
+						spot_ok = false
+						break
+					if not _chunk_colliders_ready(pt2):
+						spot_ok = false
+						break
+					if _side_point_blocked(space, Vector3(pt2.x, road_y + 0.9, pt2.y)):
+						spot_ok = false
+						break
+				if not spot_ok:
+					continue
+				# Keep the blocker footprint clear of bridges and raised decks.
+				for edge: Vector2 in [base + along * 2.2, base - along * 2.2]:
+					if absf(WorldData.driving_surface_height(edge) - road_y) > 0.3:
+						spot_ok = false
+						break
+				if spot_ok:
+					_start_side_crash(base, side2, along, road_y)
+					return
+
+
+func _start_side_crash(target2: Vector2, side2: Vector2, along: Vector2, road_y: float) -> void:
+	var blocker: RigidBody3D = RigidBody3D.new()
+	blocker.name = "SelftestSideBlocker"
+	blocker.freeze = true
+	blocker.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	blocker.axis_lock_linear_y = true
+	blocker.axis_lock_angular_x = true
+	blocker.axis_lock_angular_z = true
+	blocker.gravity_scale = 0.0
+	blocker.collision_layer = 1
+	blocker.collision_mask = 0
+	var material: PhysicsMaterial = PhysicsMaterial.new()
+	material.friction = 0.55
+	material.bounce = 0.04
+	blocker.physics_material_override = material
+	var shape: BoxShape3D = BoxShape3D.new()
+	shape.size = Vector3(1.78, 1.05, 4.2)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	col.shape = shape
+	col.position = Vector3(0.0, 0.86, 0.0)
+	blocker.add_child(col)
+	add_child(blocker)
+	var blocker_yaw: float = atan2(-along.x, -along.y)
+	blocker.global_transform = Transform3D(Basis(Vector3.UP, blocker_yaw), Vector3(target2.x, road_y, target2.y))
+	var spawn2: Vector2 = target2 + side2 * 8.5
+	var dir: Vector3 = Vector3(-side2.x, 0.0, -side2.y)
+	var start_pos: Vector3 = Vector3(spawn2.x, WorldData.driving_surface_height(spawn2) + 0.12, spawn2.y)
+	var yaw: float = atan2(-dir.x, -dir.z)
+	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
+	car._ground_ready = false
+	car.linear_velocity = dir * 24.0
+	_side_body = blocker
+	_selftest_side_setup_ok = true
+
+
+func _side_point_blocked(space: PhysicsDirectSpaceState3D, p: Vector3) -> bool:
+	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = 2.0
+	params.shape = sphere
+	params.collision_mask = 1
+	params.transform = Transform3D(Basis.IDENTITY, p)
+	return not space.intersect_shape(params, 1).is_empty()
+
+
+## Side-crash check: Liam's car must hit the blocker, stay upright, stay on
+## the road and never sink into the road surface (no going through the floor
+## in the roll that a door hit causes).
+func _selftest_check_side_crash() -> bool:
+	var hit_ok: bool = _selftest_side_setup_ok and _side_hit_seen and _side_hit_speed > 12.0
+	var upright_ok: bool = _selftest_side_setup_ok and _side_car_min_up > 0.80
+	var grounded_ok: bool = _selftest_side_setup_ok and _side_car_max_air < 0.45
+	var floor_ok: bool = _selftest_side_setup_ok and _side_car_min_clear > -0.12
+	var ok: bool = hit_ok and upright_ok and grounded_ok and floor_ok
+	print("SELFTEST crash_side setup=%s hit=%s hit_speed=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f ok=%s" % [
+		str(_selftest_side_setup_ok), str(_side_hit_seen), _side_hit_speed, _side_car_min_up, _side_car_max_air, _side_car_min_clear, str(ok)
+	])
+	if _side_body != null and is_instance_valid(_side_body):
+		_side_body.queue_free()
+	_side_body = null
 	return ok
 
 

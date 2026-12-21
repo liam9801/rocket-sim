@@ -35,7 +35,7 @@ const UPSTAIRS_ANCHOR: Vector2 = Vector2(-12260.0, 12000.0)
 const STAIR_RANGE: float = 0.95
 const GROUND_STAIR_TRIGGER: Vector2 = Vector2(-1.85, 0.62)
 const UP_STAIR_TRIGGER: Vector2 = Vector2(-0.60, 3.95)
-const GROUND_STAIR_ARRIVE: Vector3 = Vector3(-1.25, 0.0, 0.70)
+const GROUND_STAIR_ARRIVE: Vector3 = Vector3(-1.10, 0.0, 0.80)
 const GROUND_STAIR_ARRIVE_DIR: Vector2 = Vector2(0.95, 0.30)
 const UP_STAIR_ARRIVE: Vector3 = Vector3(-0.35, 0.0, 4.35)
 const UP_STAIR_ARRIVE_DIR: Vector2 = Vector2(0.0, 1.0)
@@ -483,7 +483,8 @@ func _build_ground_floor() -> void:
 
 	_door_inside = _interior_root.to_global(Vector3(DOOR_IN_X, 0.0, 0.85))
 	_door_inside.y = gy
-	_interior_spawn = _interior_root.to_global(Vector3(DOOR_IN_X, 0.0, 1.45))
+	# Stand clear of the sofa collider so Liam never spawns inside furniture.
+	_interior_spawn = _interior_root.to_global(Vector3(DOOR_IN_X - 0.15, 0.0, 1.10))
 	_interior_spawn.y = gy
 
 
@@ -519,12 +520,12 @@ func _ground_shell(kit: MeshKit, body: StaticBody3D) -> void:
 	_wall_z(kit, body, 7.4, 0.9, 3.2, [], C_WALL)     # laundry back / pantry front
 	_wall_x(kit, body, -0.7, 5.0, 7.4, [Vector2(5.35, 6.25)], C_WALL)   # study / hall
 	_wall_x(kit, body, 0.9, 5.0, 7.4, [Vector2(5.35, 6.25)], C_WALL)    # laundry / hall
-	_wall_x(kit, body, 1.55, 7.4, 9.4, [Vector2(7.95, 8.85)], C_WALL)   # walk-in pantry
+	_wall_x(kit, body, 1.55, 7.4, 9.4, [Vector2(7.9, 8.9)], C_WALL)   # walk-in pantry
 	_wall_z(kit, body, 9.4, 1.55, 3.2, [], C_WALL)
 	_wall_z(kit, body, 11.8, 0.9, 3.2, [], C_WALL)    # powder room front
-	_wall_x(kit, body, 0.9, 11.8, 13.6, [Vector2(12.15, 13.05)], C_WALL)  # powder room / hall
+	_wall_x(kit, body, 0.9, 11.8, 13.6, [Vector2(12.05, 13.15)], C_WALL)  # powder room / hall
 	_wall_z(kit, body, 11.8, -3.2, -0.9, [], C_WALL)  # garage front
-	_wall_x(kit, body, -0.9, 11.8, 17.0, [Vector2(12.3, 13.2)], C_WALL)   # garage / hall
+	_wall_x(kit, body, -0.9, 11.8, 17.0, [Vector2(12.05, 13.15)], C_WALL)   # garage / hall
 
 
 func _ground_lounge(kit: MeshKit, body: StaticBody3D) -> void:
@@ -738,13 +739,14 @@ func _ground_kitchen(kit: MeshKit, body: StaticBody3D) -> void:
 			var jc: Color = jar_cols[(si * 2 + ji) % jar_cols.size()]
 			var jh: float = 0.16 + float((ji + si) % 2) * 0.06
 			kit.box(Vector3(0.14, jh, 0.16), Vector3(2.98, 0.74 + float(si) * 0.40 + jh * 0.5, 7.85 + float(ji) * 0.34), jc)
-	kit.box(Vector3(1.40, 0.86, 0.55), Vector3(2.40, 0.43, 9.07), C_WHITE)
-	kit.box(Vector3(1.46, 0.06, 0.62), Vector3(2.40, 0.90, 9.05), C_MARBLE)
+	# Counter sits back from the doorway so Liam can step into the pantry.
+	kit.box(Vector3(1.40, 0.86, 0.44), Vector3(2.40, 0.43, 9.16), C_WHITE)
+	kit.box(Vector3(1.46, 0.06, 0.50), Vector3(2.40, 0.90, 9.15), C_MARBLE)
 	_add_box_collider(body, Vector3(0.45, 2.0, 1.65), Vector3(2.98, 1.0, 8.42))
-	_add_box_collider(body, Vector3(1.5, 0.95, 0.65), Vector3(2.40, 0.47, 9.05))
-	kit.cylinder(0.09, 0.24, Vector3(2.05, 1.05, 9.05), Color(0.92, 0.90, 0.86), 10)
-	kit.cylinder(0.07, 0.30, Vector3(2.28, 1.08, 9.05), C_WOOD_DARK, 10)
-	kit.box(Vector3(0.20, 0.30, 0.16), Vector3(2.62, 1.08, 9.05), Color(0.70, 0.40, 0.24))
+	_add_box_collider(body, Vector3(1.5, 0.95, 0.48), Vector3(2.40, 0.47, 9.16))
+	kit.cylinder(0.09, 0.24, Vector3(2.05, 1.05, 9.16), Color(0.92, 0.90, 0.86), 10)
+	kit.cylinder(0.07, 0.30, Vector3(2.28, 1.08, 9.16), C_WOOD_DARK, 10)
+	kit.box(Vector3(0.20, 0.30, 0.16), Vector3(2.62, 1.08, 9.16), Color(0.70, 0.40, 0.24))
 
 	# ---- dining table and six chairs (centre around x 1.55, z 10.55) ----
 	kit.box(Vector3(1.15, 0.07, 1.95), Vector3(1.55, 0.76, 10.55), C_WOOD_LIGHT)
@@ -773,14 +775,15 @@ func _ground_kitchen(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.42, 0.05, 0.42), Vector3(2.84, 0.44, 12.15), C_WHITE)
 	_add_box_collider(body, Vector3(0.6, 0.7, 0.55), Vector3(2.95, 0.35, 12.15))
 	# vanity with basin and mirror on the rear wall
-	kit.box(Vector3(0.80, 0.78, 0.45), Vector3(1.55, 0.40, 13.37), C_WOOD_LIGHT)
-	kit.box(Vector3(0.86, 0.06, 0.50), Vector3(1.55, 0.82, 13.35), C_MARBLE)
-	kit.cylinder(0.16, 0.10, Vector3(1.55, 0.89, 13.35), C_WHITE, 12, Vector3.ZERO, 0.19)
+	# Slimmer vanity leaves a clear path in front of the toilet.
+	kit.box(Vector3(0.80, 0.78, 0.34), Vector3(1.55, 0.40, 13.42), C_WOOD_LIGHT)
+	kit.box(Vector3(0.86, 0.06, 0.38), Vector3(1.55, 0.82, 13.40), C_MARBLE)
+	kit.cylinder(0.16, 0.10, Vector3(1.55, 0.89, 13.40), C_WHITE, 12, Vector3.ZERO, 0.19)
 	kit.box(Vector3(0.035, 0.16, 0.035), Vector3(1.55, 0.98, 13.54), C_STEEL)
 	kit.box(Vector3(0.05, 0.05, 0.10), Vector3(1.55, 1.05, 13.49), C_STEEL)
 	kit.box(Vector3(0.76, 0.94, 0.03), Vector3(1.55, 1.55, 13.58), C_CHARCOAL)
 	kit.box(Vector3(0.66, 0.84, 0.02), Vector3(1.55, 1.55, 13.56), Color(0.72, 0.82, 0.88))
-	_add_box_collider(body, Vector3(0.85, 0.9, 0.55), Vector3(1.55, 0.45, 13.32))
+	_add_box_collider(body, Vector3(0.85, 0.9, 0.42), Vector3(1.55, 0.45, 13.40))
 	kit.box(Vector3(0.04, 0.05, 0.42), Vector3(1.0, 1.15, 12.95), C_STEEL)
 
 
@@ -795,8 +798,9 @@ func _ground_rear(kit: MeshKit, body: StaticBody3D) -> void:
 		kit.box(Vector3(0.32, 0.14, 0.03), Vector3(px, 1.92, 16.835), Color(0.62, 0.76, 0.86))
 	kit.box(Vector3(0.24, 0.04, 0.05), Vector3(-2.05, 0.50, 16.82), C_STEEL)
 	# the family car
-	_garage_car(kit, -2.05, 14.78, Color(0.14, 0.24, 0.40))
-	_add_box_collider(body, Vector3(1.80, 1.40, 4.05), Vector3(-2.05, 0.70, 14.78))
+	# Parked back from the doorway so the front bay stays walkable.
+	_garage_car(kit, -2.05, 15.05, Color(0.14, 0.24, 0.40))
+	_add_box_collider(body, Vector3(1.78, 1.40, 3.50), Vector3(-2.05, 0.70, 15.05))
 	# storage shelves on the left wall
 	for sy: float in [0.42, 0.86, 1.30, 1.74]:
 		kit.box(Vector3(0.38, 0.03, 0.78), Vector3(-3.00, sy, 12.28), C_WOOD_LIGHT)
@@ -812,9 +816,9 @@ func _ground_rear(kit: MeshKit, body: StaticBody3D) -> void:
 	for ti: int in range(3):
 		kit.box(Vector3(0.03, 0.34, 0.05), Vector3(-3.09, 1.72, 13.05 + float(ti) * 0.36), C_STEEL)
 		kit.box(Vector3(0.04, 0.12, 0.06), Vector3(-3.08, 1.52, 13.05 + float(ti) * 0.36), Color(0.72, 0.22, 0.16))
-	# moving boxes by the garage door
-	kit.box(Vector3(0.46, 0.40, 0.46), Vector3(-1.22, 0.26, 16.50), Color(0.62, 0.50, 0.36))
-	kit.box(Vector3(0.40, 0.34, 0.40), Vector3(-1.70, 0.23, 16.62), Color(0.58, 0.46, 0.32))
+	# moving boxes tucked against the wall by the garage door
+	kit.box(Vector3(0.46, 0.40, 0.46), Vector3(-1.28, 0.26, 12.28), Color(0.62, 0.50, 0.36))
+	kit.box(Vector3(0.40, 0.34, 0.40), Vector3(-1.30, 0.23, 12.74), Color(0.58, 0.46, 0.32))
 
 	# ---- rear courtyard garden (z 13.6 .. 19.0, open to the sky) ----
 	kit.box(Vector3(4.10, 0.05, 1.80), Vector3(1.15, 0.025, 14.50), C_PAVING)
@@ -977,8 +981,8 @@ func _upstairs_shell(kit: MeshKit, body: StaticBody3D) -> void:
 	_window_on_x(kit, -3.12, 9.10, 1.88, 0.70, 0.75, 1.0, C_CHARCOAL, Color(0.80, 0.86, 0.90))
 	_window_on_x(kit, -3.12, 12.65, 1.80, 1.00, 0.95, 1.0, C_CHARCOAL, C_SKY)
 	# inner walls: hall runs front to back at x -1.0 .. 0.3
-	_wall_x(kit, body, -1.0, 0.0, 14.4, [Vector2(3.55, 4.45), Vector2(4.95, 5.85), Vector2(8.55, 9.35), Vector2(11.6, 12.5)], C_WALL_UP)
-	_wall_x(kit, body, 0.3, 0.0, 14.4, [Vector2(5.0, 5.9), Vector2(12.0, 12.9)], C_WALL_UP)
+	_wall_x(kit, body, -1.0, 0.0, 14.4, [Vector2(3.55, 4.45), Vector2(4.95, 5.85), Vector2(8.55, 9.35), Vector2(11.35, 12.25)], C_WALL_UP)
+	_wall_x(kit, body, 0.3, 0.0, 14.4, [Vector2(4.15, 5.05), Vector2(12.0, 12.9)], C_WALL_UP)
 	_wall_z(kit, body, 4.6, -3.2, -1.0, [], C_WALL_UP)    # stairwell / bedroom 2
 	_wall_z(kit, body, 7.9, -3.2, -1.0, [], C_WALL_UP)    # bedroom 2 / bathroom
 	_wall_z(kit, body, 11.0, -3.2, -1.0, [], C_WALL_UP)   # bathroom / Zara's room
@@ -1033,7 +1037,7 @@ func _upstairs_left_rooms(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.14, 0.07, 1.28), Vector3(-2.50, 0.60, 6.55), Color(0.86, 0.88, 0.92))
 	kit.box(Vector3(0.34, 0.13, 0.62), Vector3(-3.00, 0.645, 6.55), C_WHITE)
 	kit.box(Vector3(0.10, 0.95, 1.45), Vector3(-3.13, 0.62, 6.55), C_WOOD_DARK)
-	_add_box_collider(body, Vector3(1.96, 0.75, 1.30), Vector3(-2.20, 0.37, 6.55))
+	_add_box_collider(body, Vector3(1.96, 0.75, 1.22), Vector3(-2.20, 0.37, 6.66))
 	# bedside table and lamp
 	kit.box(Vector3(0.40, 0.46, 0.40), Vector3(-2.94, 0.29, 5.62), C_WOOD_DARK)
 	kit.box(Vector3(0.03, 0.025, 0.16), Vector3(-2.73, 0.36, 5.62), C_STEEL)
@@ -1045,7 +1049,7 @@ func _upstairs_left_rooms(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.02, 2.12, 0.92), Vector3(-1.63, 1.16, 7.29), C_WOOD_LIGHT)
 	kit.box(Vector3(0.03, 0.30, 0.025), Vector3(-2.28, 1.20, 7.27), C_STEEL)
 	kit.box(Vector3(0.03, 0.30, 0.025), Vector3(-2.07, 1.20, 7.27), C_STEEL)
-	_add_box_collider(body, Vector3(1.90, 2.30, 0.64), Vector3(-2.18, 1.15, 7.60))
+	_add_box_collider(body, Vector3(1.90, 2.30, 0.56), Vector3(-2.18, 1.15, 7.64))
 	# poster on the hall wall
 	kit.box(Vector3(0.03, 0.66, 0.48), Vector3(-1.095, 1.66, 6.95), C_CHARCOAL)
 	kit.box(Vector3(0.035, 0.56, 0.38), Vector3(-1.085, 1.66, 6.95), Color(0.55, 0.34, 0.52))
@@ -1086,19 +1090,19 @@ func _upstairs_left_rooms(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.55, 0.02, 0.80), Vector3(-2.00, 0.085, 9.55), Color(0.38, 0.50, 0.56))
 
 	# ---- Zara's bedroom (x -3.2 .. -1.0, z 11.0 .. 14.4) ----
-	kit.box(Vector3(1.45, 0.02, 1.30), Vector3(-2.20, 0.08, 12.70), Color(0.50, 0.42, 0.56))
-	kit.box(Vector3(1.94, 0.30, 1.15), Vector3(-2.20, 0.24, 12.65), C_WOOD_DARK)
-	kit.box(Vector3(1.86, 0.20, 1.08), Vector3(-2.20, 0.48, 12.65), C_WHITE)
-	kit.box(Vector3(1.22, 0.08, 1.15), Vector3(-1.84, 0.58, 12.65), Color(0.18, 0.50, 0.52))
-	kit.box(Vector3(0.14, 0.07, 1.17), Vector3(-2.50, 0.60, 12.65), Color(0.90, 0.86, 0.78))
-	kit.box(Vector3(0.34, 0.13, 0.50), Vector3(-3.00, 0.645, 12.42), C_WHITE)
-	kit.box(Vector3(0.34, 0.13, 0.50), Vector3(-3.00, 0.645, 12.88), C_WHITE)
-	kit.box(Vector3(0.10, 0.95, 1.35), Vector3(-3.13, 0.62, 12.65), C_WOOD_LIGHT)
-	_add_box_collider(body, Vector3(1.96, 0.75, 1.20), Vector3(-2.20, 0.37, 12.65))
+	kit.box(Vector3(1.45, 0.02, 1.30), Vector3(-2.20, 0.08, 12.90), Color(0.50, 0.42, 0.56))
+	kit.box(Vector3(1.94, 0.30, 1.15), Vector3(-2.20, 0.24, 12.85), C_WOOD_DARK)
+	kit.box(Vector3(1.86, 0.20, 1.08), Vector3(-2.20, 0.48, 12.85), C_WHITE)
+	kit.box(Vector3(1.22, 0.08, 1.15), Vector3(-1.84, 0.58, 12.85), Color(0.18, 0.50, 0.52))
+	kit.box(Vector3(0.14, 0.07, 1.17), Vector3(-2.50, 0.60, 12.85), Color(0.90, 0.86, 0.78))
+	kit.box(Vector3(0.34, 0.13, 0.50), Vector3(-3.00, 0.645, 12.62), C_WHITE)
+	kit.box(Vector3(0.34, 0.13, 0.50), Vector3(-3.00, 0.645, 13.08), C_WHITE)
+	kit.box(Vector3(0.10, 0.95, 1.35), Vector3(-3.13, 0.62, 12.85), C_WOOD_LIGHT)
+	_add_box_collider(body, Vector3(1.96, 0.75, 1.20), Vector3(-2.20, 0.37, 12.85))
 	# bedside table and lamp
-	kit.box(Vector3(0.38, 0.44, 0.38), Vector3(-2.94, 0.28, 13.48), C_WOOD_LIGHT)
-	kit.cylinder(0.05, 0.18, Vector3(-2.94, 0.60, 13.48), C_CHARCOAL, 8)
-	kit.cylinder(0.11, 0.15, Vector3(-2.94, 0.77, 13.48), Color(0.96, 0.88, 0.70), 10, Vector3.ZERO, 0.08)
+	kit.box(Vector3(0.38, 0.44, 0.38), Vector3(-2.94, 0.28, 13.62), C_WOOD_LIGHT)
+	kit.cylinder(0.05, 0.18, Vector3(-2.94, 0.60, 13.62), C_CHARCOAL, 8)
+	kit.cylinder(0.11, 0.15, Vector3(-2.94, 0.77, 13.62), Color(0.96, 0.88, 0.70), 10, Vector3.ZERO, 0.08)
 	# desk with laptop, lamp and books on the rear wall
 	kit.box(Vector3(1.55, 0.05, 0.58), Vector3(-2.02, 0.74, 14.05), C_WHITE)
 	kit.box(Vector3(0.05, 0.72, 0.52), Vector3(-2.76, 0.37, 14.05), C_CHARCOAL)
@@ -1126,7 +1130,7 @@ func _upstairs_left_rooms(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.50, 2.12, 0.02), Vector3(-2.26, 1.16, 11.65), C_WOOD_LIGHT)
 	kit.box(Vector3(0.025, 0.28, 0.03), Vector3(-2.57, 1.20, 11.67), C_STEEL)
 	kit.box(Vector3(0.025, 0.28, 0.03), Vector3(-2.47, 1.20, 11.67), C_STEEL)
-	_add_box_collider(body, Vector3(1.10, 2.30, 0.60), Vector3(-2.52, 1.15, 11.36))
+	_add_box_collider(body, Vector3(0.96, 2.30, 0.58), Vector3(-2.60, 1.15, 11.36))
 	# beanbag and posters
 	kit.sphere(0.36, Vector3(-1.42, 0.36, 11.55), Color(0.72, 0.36, 0.44), 10, 5)
 	kit.box(Vector3(0.03, 0.72, 0.52), Vector3(-1.095, 1.66, 13.15), C_CHARCOAL)
@@ -1173,7 +1177,7 @@ func _upstairs_right_rooms(kit: MeshKit, body: StaticBody3D) -> void:
 	kit.box(Vector3(0.40, 0.15, 0.62), Vector3(2.94, 0.70, 6.44), C_WHITE)
 	kit.box(Vector3(0.18, 0.34, 0.50), Vector3(2.72, 0.82, 6.00), Color(0.80, 0.74, 0.62))
 	kit.box(Vector3(0.10, 1.20, 1.94), Vector3(3.13, 0.68, 6.00), C_WOOD_LIGHT)
-	_add_box_collider(body, Vector3(1.92, 0.80, 1.78), Vector3(2.17, 0.40, 6.00))
+	_add_box_collider(body, Vector3(1.86, 0.80, 1.78), Vector3(2.25, 0.40, 6.00))
 	# bedside tables and lamps
 	for nz: float in [4.90, 7.10]:
 		kit.box(Vector3(0.42, 0.46, 0.42), Vector3(2.94, 0.29, nz), C_WOOD_DARK)
@@ -1276,7 +1280,7 @@ func _build_family() -> void:
 			"Mum's cooking in the kitchen, and Zara's upstairs.",
 			"Reckon we could nip out for a GYG feed later?",
 		])
-	_add_family_member("Zara", "Sister", 2, _upstairs_root, Vector3(-1.65, 0.06, 12.40), Vector3(-1.00, 0.0, 12.05),
+	_add_family_member("Zara", "Sister", 2, _upstairs_root, Vector3(-1.42, 0.06, 12.05), Vector3(-1.05, 0.0, 11.95),
 		Color(0.80, 0.56, 0.24), Color(0.26, 0.34, 0.50), Color(0.88, 0.70, 0.58), Color(0.50, 0.36, 0.18), 0, 31, [
 			"Oh hey! You're finally back.",
 			"Mum said dinner's nearly ready, so don't go far.",
@@ -1442,11 +1446,12 @@ func stair_spawn_yaw() -> float:
 func hint_at(pos: Vector3) -> String:
 	var flat: Vector2 = Vector2(pos.x, pos.z)
 	if at_home:
-		if home_level == 1 and flat.distance_to(Vector2(_door_inside.x, _door_inside.z)) < 1.9:
-			return "Y  Leave 139 Cruikshank St"
+		# Stairs first: the foot of the stairs is close to the front door.
 		var s: String = stair_hint_at(pos)
 		if not s.is_empty():
 			return s
+		if home_level == 1 and flat.distance_to(Vector2(_door_inside.x, _door_inside.z)) < 1.8:
+			return "Y  Leave 139 Cruikshank St"
 		return family_hint_at(pos)
 	if flat.distance_to(Vector2(_door_outside.x, _door_outside.z)) < 2.7:
 		return "Y  Enter 139 Cruikshank St"
@@ -1455,7 +1460,7 @@ func hint_at(pos: Vector3) -> String:
 
 func try_interact(pos: Vector3) -> bool:
 	if at_home:
-		if home_level == 1 and Vector2(pos.x, pos.z).distance_to(Vector2(_door_inside.x, _door_inside.z)) < 1.9:
+		if home_level == 1 and Vector2(pos.x, pos.z).distance_to(Vector2(_door_inside.x, _door_inside.z)) < 1.8:
 			at_home = false
 			home_level = 0
 			_refresh_visible()
@@ -1467,6 +1472,44 @@ func try_interact(pos: Vector3) -> bool:
 		_refresh_visible()
 		return true
 	return false
+
+
+## Standing spots in walkable floor space: entry and stair arrivals plus one
+## clear spot per room. The self-test checks Liam's capsule fits at every one,
+## so he can never be wedged inside furniture or a wall.
+func walk_spots() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	if _interior_root != null:
+		var gy: float = _interior_root.position.y
+		var floor_pts: Array[Vector3] = [
+			Vector3(DOOR_IN_X - 0.15, 0.0, 1.10),  # entry beside the sofa
+			Vector3(GROUND_STAIR_ARRIVE.x, 0.0, GROUND_STAIR_ARRIVE.z),  # foot of stairs
+			Vector3(0.10, 0.0, 5.50),    # hall
+			Vector3(0.20, 0.0, 7.60),    # kitchen hallway
+			Vector3(2.15, 0.0, 8.35),    # walk-in pantry
+			Vector3(1.55, 0.0, 12.55),   # powder room
+			Vector3(-1.45, 0.0, 12.55),  # garage bay
+		]
+		for p: Vector3 in floor_pts:
+			var w: Vector3 = _interior_root.to_global(Vector3(p.x, 0.0, p.z))
+			w.y = gy
+			out.append(w)
+	if _upstairs_root != null:
+		var uy: float = _upstairs_root.position.y
+		var up_pts: Array[Vector3] = [
+			Vector3(UP_STAIR_ARRIVE.x, 0.0, UP_STAIR_ARRIVE.z),  # top of stairs
+			Vector3(-1.45, 0.0, 5.30),   # bedroom 2
+			Vector3(-1.45, 0.0, 9.45),   # bathroom
+			Vector3(-1.50, 0.0, 11.80),  # Zara's room
+			Vector3(0.80, 0.0, 4.60),    # main bedroom
+			Vector3(0.80, 0.0, 10.20),   # ensuite
+			Vector3(1.20, 0.0, 12.60),   # linen store
+		]
+		for p: Vector3 in up_pts:
+			var w2: Vector3 = _upstairs_root.to_global(Vector3(p.x, 0.0, p.z))
+			w2.y = uy
+			out.append(w2)
+	return out
 
 
 func interior_spawn_pos() -> Vector3:

@@ -48,6 +48,32 @@ const RIGHTING_AIR: float = 1.2
 const ANTI_ROLL_FRONT: float = 22000.0
 const ANTI_ROLL_REAR: float = 15000.0
 
+# ---- body floor contact ----
+## The suspension holds the four wheels, but the body itself has no ground
+## collider. A flat physics floor follows the car just under the road so the
+## nose, sides or roof hit the road in a hard crash and scrape along it
+## instead of sinking through. Only the car scans this layer.
+const FLOOR_LAYER_MASK: int = 16
+const FLOOR_SIZE: float = 12.0
+const FLOOR_THICKNESS: float = 0.8
+## The floor top sits this far under the surface, so mounting a kerb or a
+## footpath never bumps the body but a crash still cannot sink far.
+const FLOOR_SINK: float = 0.03
+## Chassis corners checked by `chassis_clearance()` for the crash self-test.
+const BODY_CHECK_CORNERS: Array[Vector3] = [
+	Vector3(-0.93, 0.18, -2.13), Vector3(0.93, 0.18, -2.13),
+	Vector3(-0.93, 0.18, 2.13), Vector3(0.93, 0.18, 2.13),
+	Vector3(-0.93, 0.76, -2.13), Vector3(0.93, 0.76, -2.13),
+	Vector3(-0.93, 0.76, 2.13), Vector3(0.93, 0.76, 2.13),
+	Vector3(-0.78, 1.27, -0.94), Vector3(0.78, 1.27, -0.94),
+	Vector3(-0.78, 1.27, 1.06), Vector3(0.78, 1.27, 1.06),
+]
+## Share of Liam's speed kept after ramming a traffic car. The traffic car is
+## freed on the same frame, so the hit shoves it ahead instead of stopping
+## Liam dead as if he had hit a wall.
+const TRAFFIC_SHOVE_KEEP: float = 0.62
+const TRAFFIC_SHOVE_MIN_CLOSING: float = 3.5
+
 # ---- engine and drivetrain ----
 const PEAK_TORQUE: float = 470.0
 const IDLE_RPM: float = 850.0
@@ -137,6 +163,11 @@ var road_wetness: float = 0.0
 var damage: float = 0.0
 
 var _prev_velocity: Vector3 = Vector3.ZERO
+## Velocity at the start of this physics frame (before the solver step).
+var _move_velocity: Vector3 = Vector3.ZERO
+var _frozen_shove_speed: float = 0.0
+var _frozen_shove_dir: Vector3 = Vector3.ZERO
+var _floor_body: StaticBody3D = null
 var _crash_cd: float = 0.0
 var _crash_player: AudioStreamPlayer = null
 var _steer_angle: float = 0.0
@@ -201,6 +232,8 @@ func _ready() -> void:
 	contact_monitor = true
 	max_contacts_reported = 8
 	inertia = INERTIA_VECTOR
+	# Scan the normal city layer plus the private road-floor layer.
+	collision_mask = 1 | FLOOR_LAYER_MASK
 
 	var lower_shape: BoxShape3D = BoxShape3D.new()
 	lower_shape.size = Vector3(1.86, 0.58, 4.26)
@@ -222,6 +255,23 @@ func _ready() -> void:
 	physics_material.friction = 0.18
 	physics_material.bounce = 0.02
 	physics_material_override = physics_material
+
+	# Flat floor under the car so the chassis cannot pass through the road.
+	_floor_body = StaticBody3D.new()
+	_floor_body.name = "RoadFloor"
+	_floor_body.top_level = true
+	_floor_body.collision_layer = FLOOR_LAYER_MASK
+	_floor_body.collision_mask = 0
+	var floor_shape: BoxShape3D = BoxShape3D.new()
+	floor_shape.size = Vector3(FLOOR_SIZE, FLOOR_THICKNESS, FLOOR_SIZE)
+	var floor_cs: CollisionShape3D = CollisionShape3D.new()
+	floor_cs.shape = floor_shape
+	_floor_body.add_child(floor_cs)
+	var floor_material: PhysicsMaterial = PhysicsMaterial.new()
+	floor_material.friction = 0.55
+	floor_material.bounce = 0.0
+	_floor_body.physics_material_override = floor_material
+	add_child(_floor_body)
 
 	_body_instance = MeshInstance3D.new()
 	_body_instance.name = "Body"
@@ -309,6 +359,9 @@ func respawn() -> void:
 	if _door_cavity != null:
 		_door_cavity.visible = false
 	_prev_velocity = Vector3.ZERO
+	_move_velocity = Vector3.ZERO
+	_frozen_shove_speed = 0.0
+	_frozen_shove_dir = Vector3.ZERO
 	_ground_ready = false
 	_crash_cd = 0.0
 	_contact_impact = 0.0
@@ -330,6 +383,8 @@ func respawn() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_move_velocity = linear_velocity
+	_update_road_floor()
 	_read_input(delta)
 	_update_drivetrain(delta)
 	_update_suspension(delta)
@@ -375,6 +430,7 @@ func _physics_process(delta: float) -> void:
 	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
+	_apply_traffic_shove()
 	_update_fx(delta)
 	_update_tyre_fx(delta)
 	_update_damage_fx(delta)
@@ -403,8 +459,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			normal = Vector3.UP
 		else:
 			normal = normal.normalized()
-		var rel_vel: Vector3 = state.linear_velocity - state.get_contact_collider_velocity_at_position(i)
-		var closing: float = absf(rel_vel.dot(normal))
+		# `_integrate_forces` reports state.linear_velocity after the solver has
+		# already stopped the car, so the approach speed comes from the velocity
+		# this car carried into the step (`_move_velocity`).
+		var collider_vel: Vector3 = state.get_contact_collider_velocity_at_position(i)
+		var rel_vel: Vector3 = state.linear_velocity - collider_vel
+		var pre_rel: Vector3 = _move_velocity - collider_vel
+		var closing: float = maxf(absf(rel_vel.dot(normal)), absf(pre_rel.dot(normal)))
+		var report_rel: Vector3 = pre_rel if pre_rel.length_squared() > rel_vel.length_squared() else rel_vel
 		var impulse_speed: float = state.get_contact_impulse(i).length() * inv_mass
 		var severity: float = maxf(closing, impulse_speed)
 		if severity > _contact_impact:
@@ -414,8 +476,16 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if closing > tell_closing:
 			tell_closing = closing
 			tell_other = other
-			tell_rel = rel_vel
+			tell_rel = report_rel
 			tell_point = state.transform * state.get_contact_local_position(i)
+		# A frozen traffic car is about to be set free by the traffic manager:
+		# remember the speed Liam had before this wall-like first contact.
+		if other is RigidBody3D and (other as RigidBody3D).freeze and closing > TRAFFIC_SHOVE_MIN_CLOSING:
+			var old_h: Vector3 = Vector3(_move_velocity.x, 0.0, _move_velocity.z)
+			var old_speed: float = old_h.length()
+			if old_speed > _frozen_shove_speed and old_speed > 0.01:
+				_frozen_shove_speed = old_speed
+				_frozen_shove_dir = old_h / old_speed
 	if tell_other != null:
 		vehicle_contact.emit(tell_other, tell_closing, tell_rel, tell_point)
 
@@ -463,6 +533,46 @@ func _update_crash(delta: float) -> void:
 		_crash_player.volume_db = clampf(-15.0 + strength * 1.1, -14.0, -2.0)
 		_crash_player.pitch_scale = randf_range(0.86, 1.12)
 		_crash_player.play()
+
+
+## Place the physics road floor under the car at the surface height (road,
+## footpath, grass or bridge deck) so its top sits exactly on the ground.
+func _update_road_floor() -> void:
+	if _floor_body == null:
+		return
+	var p: Vector3 = global_position
+	var g: float = WorldData.driving_surface_height(Vector2(p.x, p.z))
+	_floor_body.global_transform = Transform3D(Basis.IDENTITY, Vector3(p.x, g - FLOOR_SINK - FLOOR_THICKNESS * 0.5, p.z))
+
+
+## Lowest corner of the chassis above the surface under it, in metres.
+## Negative means the body is below the road. Used by the crash self-test.
+func chassis_clearance() -> float:
+	var xf: Transform3D = global_transform
+	var lo: float = 999.0
+	for c: Vector3 in BODY_CHECK_CORNERS:
+		var w: Vector3 = xf * c
+		lo = minf(lo, w.y - WorldData.driving_surface_height(Vector2(w.x, w.z)))
+	return lo
+
+
+## Give back the momentum lost in the first solver step against a frozen
+## traffic car. The traffic manager frees that car this frame, so Liam's car
+## keeps rolling and shoves it ahead instead of stopping dead.
+func _apply_traffic_shove() -> void:
+	if _frozen_shove_speed <= 0.0:
+		return
+	var keep: float = _frozen_shove_speed * TRAFFIC_SHOVE_KEEP
+	var dir: Vector3 = _frozen_shove_dir
+	_frozen_shove_speed = 0.0
+	_frozen_shove_dir = Vector3.ZERO
+	if not driver_inside or dir.length_squared() < 0.0001:
+		return
+	var v: Vector3 = linear_velocity
+	var along: float = v.x * dir.x + v.z * dir.z
+	if along < keep:
+		var add: float = keep - along
+		linear_velocity = Vector3(v.x + dir.x * add, v.y, v.z + dir.z * add)
 
 
 func power_factor() -> float:
@@ -799,12 +909,13 @@ func _update_suspension(delta: float) -> void:
 
 	for i in range(4):
 		var offset: Vector3 = _contact_offset[i]
-		if _touching[i]:
+		if _touching[i] and up.y > 0.25:
 			apply_force(up * _spring_force[i], offset)
 			_wheel_load[i] = maxf(0.0, _spring_force[i] + _arb_force[i])
 		else:
 			_wheel_load[i] = 0.0
-		apply_force(up * _arb_force[i], offset)
+		if up.y > 0.25:
+			apply_force(up * _arb_force[i], offset)
 	_ground_ready = true
 
 

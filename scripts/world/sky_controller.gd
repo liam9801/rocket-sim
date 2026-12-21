@@ -35,6 +35,7 @@ var _target_cloud_boost: float = 0.35
 var _target_fog_multiplier: float = 1.45
 var _target_sun_multiplier: float = 0.72
 var _last_night: float = -1.0
+var _last_wetness: float = -1.0
 
 
 func setup(p_sun: DirectionalLight3D, p_environment: Environment, p_sky: ShaderMaterial) -> void:
@@ -229,7 +230,9 @@ func apply() -> void:
 		environment.glow_bloom = lerpf(0.06, 0.11, night)
 		environment.glow_hdr_threshold = lerpf(1.05, 0.95, night)
 
-	WorldMaterials.set_wetness(wetness)
+	if absf(wetness - _last_wetness) > 0.004:
+		_last_wetness = wetness
+		WorldMaterials.set_wetness(wetness)
 	if absf(night - _last_night) > 0.012:
 		_last_night = night
 		WorldMaterials.set_night(night)

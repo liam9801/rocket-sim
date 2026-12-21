@@ -56,10 +56,14 @@ world, streams chunks, settles the car on its suspension and drives it. It also
 checks the spawn at home, entering and staying in the house, the stairs and
 a family chat inside it, shops and both robbery routes (hold-up and
 shoot-then-register), the phone closed with B, the touch-controls toggle,
-the first mission flow, the GPS route, the controller bindings, the traffic
-(cars moving, on the road) and a real crash where Liam's car rams a traffic
-car (the traffic car must get shoved, and Liam's car must stay upright and
-on the road):
+the first mission flow, the GPS route (and that the corner minimap is
+heading-up), the controller bindings, the traffic (cars moving, on the road),
+the radio subtitle (and that text-to-speech is switched on), and two real
+crashes: a rear-end at about 80 km/h into a moving traffic car, and a door hit
+at about 86 km/h into a parked test car. In both, Liam's car must stay
+upright, stay on the road and never sink through the road surface; after the
+rear-end the traffic car must be shoved ahead and Liam's car must keep
+rolling:
 
 ```bash
 godot --headless --path . -- --selftest     # quick checks, quits by itself
@@ -221,11 +225,16 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   generated in the shader from road width, tyre-wear tracks, wet patches and
   puddles. 17,716 walking paths (footways, paths, cycleways, steps and
   pedestrian streets) are drawn as separate ribbons, so park and waterfront
-  paths are no longer bare grass. Asphalt is a little brighter, every road
-  wider than 3 m gets solid white edge lines, and dashed centre and lane
-  lines only appear on roads wider than 4.6 m, so it is easy to see the lane
-  edges at night and in the rain. Footpaths are pale concrete and kerb faces
-  are light, so the road edge reads clearly.
+  paths are no longer bare grass. Asphalt is brighter, every road wider than
+  2.5 m gets bold solid white edge lines, and dashed centre and lane lines
+  appear on roads wider than 4.6 m, so it is easy to see the lane edges at
+  night and in the rain. (The shader now reads the road width in metres: it
+  used to get width / 30, so the lines never drew before.) Footpaths are pale
+  concrete and kerb faces are light. Footpaths and kerbs stop at junctions:
+  a side street's gutter ends at the edge of the main road, and the main
+  road's kerb breaks at the side street mouth, so no gutter runs out across
+  another road. Collinear clear stretches merge into one long segment so the
+  extra detail costs almost no triangles.
 - **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
   world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
   metal fences / gates, each with its own height and colour variation. Timber
@@ -319,7 +328,15 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   a stability assist damps roll and eases a tilted car back onto its wheels.
   A crash now slides, scrapes and spins the car instead of flinging it into
   the air or flipping it; only a car that ends up almost upside down is
-  respawned after 6 seconds, as before.
+  respawned after 6 seconds, as before. The chassis has its own physics floor
+  just under the road (a flat collider on a private layer that follows the
+  surface height under the car), so in a hard crash the nose, side or roof
+  hits the road and scrapes along it instead of sinking through the road, and
+  the springs no longer push an upside-down car down into the ground. Ramming
+  a traffic car at speed feels like shunting a car, not hitting a wall: the
+  traffic car is freed on the same frame it is hit, the hit uses the real
+  closing speed to shove it ahead, and Liam keeps about 62 % of his speed
+  (where before his car stopped almost dead in one frame).
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
@@ -381,7 +398,12 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   so the water rescue check can no longer mistake the inside of the house for
   the sea. The house is marked `H` on the map. No public photos or plans were
   available, so furniture colours and the facade are a typical renovated Port
-  Melbourne townhouse.
+  Melbourne townhouse. Every room has a clear walking gap: the entry spawn and
+  both stair arrival points stand clear of the sofa and stairs, the pantry and
+  powder room counters sit back from their doors, the garage bay is free in
+  front of the car, and the bedroom doors open beside the beds. At the foot of
+  the stairs the prompt says `Go upstairs` (the front door is close by, so the
+  stairs prompt now comes first).
 - **First mission: First Day** - a three-step story mission starts as soon as
   the game loads. **Finn** and **Oscar** stand outside **Guzman y Gomez
   (GYG)** at 49 Bay Street (corner of Rouse Street), a new black, yellow and
@@ -433,16 +455,19 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   and shoot; in a car, stay still next to them for about 2.6 s and you are
   busted (fine, back to the road, stars cleared).
 - **Police radio voices** - dispatchers and officers talk on a GTA-style police
-  scanner as the scene plays out: a wanted call with the street name, backup
-  requests, "unit is ten seven on scene", "visual on suspect, on foot",
-  "failing to stop, pursuit in progress", "suspect lost, search the area",
-  "shots fired!", "suspect in custody" and "stand down". Robberies, car
-  thefts, gunfire and wanted level changes feed the radio. Lines are spoken
-  with the device's built-in text-to-speech voices when available (iPadOS
-  AVSpeechSynthesizer, Windows SAPI, macOS, Linux speech-dispatcher, Android),
-  choosing English voices with Australian first, and alternate low dispatcher
-  and higher officer pitch; when there is no voice, a procedural garbled
-  radio-voice fallback plays instead, so there is always chatter. Radio
+  scanner as the scene plays out, in plain English with no radio codes: a
+  wanted call with the street name, backup requests, "unit is on scene",
+  "visual on suspect, on foot", "failing to stop, pursuit in progress",
+  "suspect lost, search the area", "shots fired!", "suspect in custody" and
+  "stand down". Robberies, car thefts, gunfire and wanted level changes feed
+  the radio. Lines are spoken with the device's built-in text-to-speech
+  voices (iPadOS AVSpeechSynthesizer, Windows SAPI, macOS, Linux
+  speech-dispatcher, Android), choosing English voices with Australian first,
+  with a slightly lower dispatcher voice and a slightly higher officer voice.
+  Godot only offers text-to-speech when the project setting
+  `audio/general/text_to_speech` is on; it is set in `project.godot`. If a
+  device has no English voice, the radio plays the squelch clicks and the
+  subtitle carries the call - there is no made-up babble any more. Radio
   squelch clicks open and close each call, lines queue (at most 3) with a gap
   so they never spam, and every call shows as a subtitle on the HUD
   (`POLICE RADIO · ...`), timed to stay up while the voice reads the line.
@@ -499,7 +524,11 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   closes. A **cyan route line** follows the real roads from Liam to the pin or
   to the current mission objective, using an A* search over the road graph
   (`scripts/world/route_planner.gd`, cached), drawn on both the map and the
-  minimap with the distance to go. The world reaches east past Albert Park:
+  minimap with the distance to go. The **corner minimap is heading-up**: it
+  turns with Liam (on foot or in the car) so the way ahead is always the top
+  of the circle and left / right turns match the screen. The `N` marker moves
+  around the rim to show where north is; the full-screen map stays north-up
+  for panning and pins. The world reaches east past Albert Park:
   you can drive the streets around Albert Park Lake (Lakeside Drive, Aughtie
   Drive, Albert Road, Queens Road, Canterbury Road) and lap the Grand Prix
   circuit roads. The lake itself is in the water mask, so you cannot drive on
@@ -511,9 +540,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
 - **FPS counter and graphics quality** - top left under the street name and
   waypoint shows `FPS 60 · HIGH` (green at 29 or more, amber 24-28, red under
   24). Pause menu > QUALITY or the GFX touch button switches **Low** (shadows
-  off, glow off, 62 % 3D render scale, 520 m view, lighter rain, 10 traffic
+  off, glow off, 55 % 3D render scale, 470 m view, lighter rain, 10 traffic
   cars, simpler shaders, speed post pass off) and **High** (near shadows out
-  to 230 m, glow, 800 m view, 85 % render scale on touch / 100 % on desktop,
+  to 230 m, glow, 800 m view, 78 % render scale on touch / 100 % on desktop,
   16 cars). The game aims for a steady 30 FPS: it lowers resolution, view
   distance, traffic, people and rain by itself when frames drop (see
   Performance notes), and drops High to Low if High cannot hold it. The first
@@ -565,7 +594,7 @@ scripts/core/sfx.gd           procedural sound effects (crash, guns, door, siren
 scripts/core/shop_manager.gd  supermarkets and gun shops
 scripts/core/shop_interior.gd shop / robbery interior room, counter, cashier, register, cash
 scripts/core/mission_manager.gd first mission "First Day": GYG shopfront, Finn & Oscar, steps
-scripts/core/police_radio.gd  TTS police scanner voices, squelch, garble fallback, lines
+scripts/core/police_radio.gd  TTS police scanner voices, squelch, plain-English lines
 scripts/world/shop_site.gd    picks real houses clear of the road as shop sites
 scripts/world/route_planner.gd  A* road routing for the map / minimap GPS line
 scripts/world/home_manager.gd 139 Cruikshank St: exterior, two-floor interior, family
@@ -618,25 +647,31 @@ The game was fill-rate bound on iPad (the full-screen sky, ground, water and
 asphalt shaders did too much work per pixel), so the big wins are there:
 
 - **Shorter view.** Tuning lives at the top of `scripts/world/chunk_manager.gd`:
-  `BUILD_RADIUS` (800 m High / 520 m Low), `UNLOAD_RADIUS` (1100 m / 760 m),
-  `COLLIDER_RADIUS` (320 m / 200 m), `SHADOW_RADIUS` (230 m / 0 m) and
+  `BUILD_RADIUS` (800 m High / 470 m Low), `UNLOAD_RADIUS` (1100 m / 700 m),
+  `COLLIDER_RADIUS` (320 m / 190 m), `SHADOW_RADIUS` (230 m / 0 m) and
   `MAX_BUILDS_PER_FRAME` (1). Fog hides the far edge. This cut loaded chunks
   at the spawn from 54 to 26 and triangles from 134,451 to 41,913. The later
   realism pass (hip roofs, chimneys, trees) raised the 26-chunk count to 60,490,
   and the building detail pass (parapets, awnings, signs, roof clutter) raised
   it to 89,312. With the real-map tag pass the 26-chunk count was 93,882.
   The footpath/fence pass gave 27 chunks and 116,238 triangles at the old
-  Beach Street start. The start now moved to home at 139 Cruikshank St (inland,
-  more buildings in view): 31 chunks and 168,628 triangles on High, while Low
-  keeps its shorter 520 m radius. The new faces, shopfronts and GYG add only a
-  little geometry (faces are part of each ped's existing 5 parts, GYG is one
-  merged mesh); the new 3D detail still has per-chunk caps. The 30 FPS governor
-  and the Low quality path are unchanged.
+  Beach Street start. At home at 139 Cruikshank St (inland, more buildings in
+  view) High now loads 31 chunks with 187,848 triangles. The triangle count
+  was 1,682,720 for a while: the junction-split footpaths cut every metre of
+  a long straight OSM way into 0.2 m steps, and each step made footpath and
+  kerb triangles on both sides. Merging collinear clear stretches back into
+  two-point runs brought it down by 89 %. Low uses the shorter 470 m radius.
+  The faces, shopfronts and GYG add only a little geometry, and the 3D detail
+  still has per-chunk caps. The chunk triangle counter now counts only
+  loaded chunks, so the self-test reports the real current number.
 - **Simpler pixels.** Sky, ground, water, asphalt and building shaders now
   have a `low_detail` mode (set by the quality level) with far fewer noise
   lookups. On Low the full-screen ground plane uses just two noise lookups
-  and skips dirt, fine grain and tarmac patches; water stops as soon as a
+  and skips dirt, fine grain and tarmac patches; asphalt also uses two
+  lookups (puddles reuse the macro noise field); water stops as soon as a
   pixel is on land; rain is 320 / 900 drops; anisotropic filtering is 1x.
+  The sky controller only pushes wetness and night changes to the world
+  shaders when they actually change, instead of every frame.
 - **Merged chunk meshes.** Each chunk draws only 3 surfaces (roads, flat
   ground, buildings) instead of 5; the old chunk-edge parapet strips are gone
   (flat roofs now carry their own small parapet walls where they fit).
@@ -647,18 +682,22 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   fool it) and ignores the first second after a quality change while chunks
   stream in. Below 29 FPS it lowers the 3D render scale at once (drop is
   `(30 - fps) * 0.012`, clamped to 0.05-0.16, floor 35 %). If Low is still
-  under 29 FPS at the floor, it steps through 3 trim levels: view 520 -> 430
-  -> 350 -> 280 m, colliders 200 -> 160 -> 120 -> 100 m, cars 6 -> 4 -> 3 ->
-  2, people 16 -> 11 -> 8 -> 6, rain 320 -> 220 -> 150 -> 90 drops, and Low
+  under 29 FPS at the floor, it steps through 3 trim levels: view 470 -> 400
+  -> 330 -> 260 m, colliders 190 -> 150 -> 115 -> 95 m, cars 10 -> 7 -> 5 ->
+  3, people 18 -> 13 -> 9 -> 6, rain 320 -> 220 -> 150 -> 90 drops, and Low
   builds a chunk only every other frame. Between 29 and 42 FPS it holds the
   current settings, so the frame rate stays steady. It climbs back only after
   4 s above 42 FPS (8 s above 50 FPS to give back view distance). High at its
   lowest scale for 3.5 s below 29 FPS switches itself to Low and says so.
-  Base 3D render scale is 55 % on Low, 80 % on iPad High and 100 % on desktop
+  Base 3D render scale is 55 % on Low, 78 % on iPad High and 100 % on desktop
   High; MSAA stays off.
-- **Slower UI.** Minimap, speedometer, status card, crosshair and popups
-  redraw at 8-25 Hz instead of every frame, and the HUD text labels refresh
-  10 times a second instead of building new strings every frame.
+- **Slower UI.** Speedometer, status card, crosshair and popups redraw at
+  6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a
+  second instead of building new strings every frame. The minimap refreshes
+  its roads (at most 140), street name and clipped water polygons every
+  0.16 s; because the map is heading-up it also redraws between refreshes
+  when the heading changes by more than 0.7 degrees, using the cached water
+  polygons so the huge bay polygon is clipped once per refresh, not per draw.
 
 The in-game **QUALITY: HIGH / LOW** option (pause menu or GFX touch button)
 switches all of this at runtime. An iPad or phone starts on Low the first time.

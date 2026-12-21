@@ -1,11 +1,15 @@
 class_name Minimap
 extends Control
-## North-up minimap drawn from the real street graph: water, roads, a GPS
+## Heading-up minimap drawn from the real street graph: water, roads, a GPS
 ## route line along the streets to the waypoint (or the active mission
-## objective), Liam, shops and his destination pin.
+## objective), Liam, shops and his destination pin. The map turns with Liam
+## so the way ahead is always the top of the circle, and `N` on the rim shows
+## where north is.
 
 const RADIUS_METRES: float = 340.0
-const REFRESH: float = 0.12
+const REFRESH: float = 0.16
+## Redraw while the heading changes by more than this many radians.
+const HEADING_REDRAW: float = 0.012
 
 var car: Car
 var player: Player
@@ -13,9 +17,15 @@ var map_screen: MapScreen
 var home: HomeManager
 var shops: ShopManager
 
+var _heading: float = 0.0
+var _drawn_heading: float = 0.0
+var _heading_ready: bool = false
 var _timer: float = 0.0
 var _cached_roads: Array[int] = []
 var _cached_origin: Vector2 = Vector2.ZERO
+## Visible water polygons relative to the map centre, cached at REFRESH rate
+## so redrawing while the map turns does not re-clip the huge bay polygon.
+var _water_rel: Array[PackedVector2Array] = []
 var _planner: RoutePlanner = RoutePlanner.new()
 var _route: PackedVector2Array = PackedVector2Array()
 var _has_dest: bool = false
@@ -40,9 +50,23 @@ func _process(delta: float) -> void:
 	if car == null and player == null:
 		return
 	var on_foot: bool = player != null and player.active_on_foot
+	# Heading-up: rotate the whole map so forward is always up on the circle.
+	var target_heading: float = 0.0
+	if on_foot and player != null:
+		target_heading = -player.look_yaw
+	elif car != null:
+		target_heading = car.global_rotation.y
+	if _heading_ready:
+		_heading = lerp_angle(_heading, target_heading, 1.0 - exp(-14.0 * delta))
+	else:
+		_heading = target_heading
+		target_heading = _heading
+		_heading_ready = true
+	var redraw: bool = absf(angle_difference(_drawn_heading, _heading)) > HEADING_REDRAW
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = REFRESH
+		redraw = true
 		if on_foot:
 			_cached_origin = Vector2(player.global_position.x, player.global_position.z)
 		else:
@@ -52,8 +76,11 @@ func _process(delta: float) -> void:
 		if map_screen != null and map_screen.has_player_override():
 			_cached_origin = map_screen.player_override_world()
 		_refresh_street_label()
-		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 200)
+		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 140)
+		_cache_water()
 		_update_route()
+	if redraw:
+		_drawn_heading = _heading
 		queue_redraw()
 
 
@@ -73,6 +100,27 @@ func _refresh_street_label() -> void:
 		_street_label = "OFF ROAD"
 		return
 	_street_label = (road.road_name if not road.road_name.is_empty() else road.display_class()).to_upper()
+
+
+## Clip the water polygons to the visible square and store them around the
+## map centre, ready for the heading rotation in `_draw`.
+func _cache_water() -> void:
+	_water_rel.clear()
+	var view_rect: Rect2 = Rect2(_cached_origin - Vector2.ONE * RADIUS_METRES, Vector2.ONE * RADIUS_METRES * 2.0)
+	var water_bounds: Array[Rect2] = WorldData.water_bounds
+	for wi in range(WorldData.water_polygons.size()):
+		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_rect):
+			continue
+		var poly: PackedVector2Array = WorldData.water_polygons[wi]
+		if poly.size() < 3:
+			continue
+		var clipped: PackedVector2Array = _clip_to_view(poly, view_rect)
+		if clipped.size() < 3:
+			continue
+		var rel: PackedVector2Array = PackedVector2Array()
+		for point: Vector2 in clipped:
+			rel.append(point - _cached_origin)
+		_water_rel.append(rel)
 
 
 ## Destination = the waypoint if one is set, else the mission objective.
@@ -109,21 +157,11 @@ func _draw() -> void:
 	draw_circle(origin_offset, rect_size * 0.5, Color(0.05, 0.06, 0.08, 0.86))
 	draw_arc(origin_offset, rect_size * 0.5 - 1.0, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.16), 2.0, true)
 
-	# water (clipped to the visible square so the huge bay polygon stays cheap)
-	var view_rect: Rect2 = Rect2(_cached_origin - Vector2.ONE * RADIUS_METRES, Vector2.ONE * RADIUS_METRES * 2.0)
-	var water_bounds: Array[Rect2] = WorldData.water_bounds
-	for wi in range(WorldData.water_polygons.size()):
-		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_rect):
-			continue
-		var poly: PackedVector2Array = WorldData.water_polygons[wi]
-		if poly.size() < 3:
-			continue
-		var clipped: PackedVector2Array = _clip_to_view(poly, view_rect)
-		if clipped.size() < 3:
-			continue
+	# water (clipped once per refresh, then turned with the rest of the map)
+	for rel: PackedVector2Array in _water_rel:
 		var pts: PackedVector2Array = PackedVector2Array()
-		for point: Vector2 in clipped:
-			pts.append(_to_map(point, _cached_origin, origin_offset, scale))
+		for point: Vector2 in rel:
+			pts.append(origin_offset + point.rotated(_heading) * scale)
 		draw_colored_polygon(pts, Color(0.10, 0.22, 0.30))
 
 	# roads
@@ -154,7 +192,7 @@ func _draw() -> void:
 	# GPS route line along the streets, then the destination pin on top.
 	_draw_route_line(origin_offset, scale, rect_size * 0.5)
 	if _has_dest:
-		var rel: Vector2 = (_dest_world - _cached_origin) * scale
+		var rel: Vector2 = (_dest_world - _cached_origin).rotated(_heading) * scale
 		var max_r: float = rect_size * 0.5 - 15.0
 		var dist_px: float = rel.length()
 		var far_away: bool = dist_px > max_r
@@ -171,7 +209,7 @@ func _draw() -> void:
 
 	# home and shop markers
 	if home != null:
-		var hrel: Vector2 = (home.house_center() - _cached_origin) * scale
+		var hrel: Vector2 = (home.house_center() - _cached_origin).rotated(_heading) * scale
 		if hrel.length() < rect_size * 0.5 - 10.0:
 			var hp: Vector2 = origin_offset + hrel
 			draw_circle(hp, 7.5, Color(0.08, 0.06, 0.02, 0.92))
@@ -180,7 +218,7 @@ func _draw() -> void:
 			draw_colored_polygon(PackedVector2Array([hp + Vector2(-4.0, -1.5), hp + Vector2(0.0, -4.8), hp + Vector2(4.0, -1.5)]), Color(0.6, 0.14, 0.08))
 	if shops != null:
 		for spot: Dictionary in shops.spots():
-			var srel: Vector2 = ((spot["pos"] as Vector2) - _cached_origin) * scale
+			var srel: Vector2 = ((spot["pos"] as Vector2) - _cached_origin).rotated(_heading) * scale
 			if srel.length() > rect_size * 0.5 - 10.0:
 				continue
 			var sp: Vector2 = origin_offset + srel
@@ -188,14 +226,9 @@ func _draw() -> void:
 			draw_circle(sp, 6.2, Color(0.04, 0.05, 0.07, 0.9))
 			draw_circle(sp, 4.6, col)
 
-	# player arrow
+	# player arrow: always points straight up because the map turns with Liam
 	if player != null or car != null:
-		var rot_y: float = 0.0
-		if on_foot and player != null:
-			rot_y = -player.look_yaw
-		elif car != null:
-			rot_y = car.global_rotation.y
-		var fwd: Vector2 = Vector2(-sin(rot_y), -cos(rot_y))
+		var fwd: Vector2 = Vector2(0.0, -1.0)
 		var head: Vector2 = origin_offset + fwd * 11.0
 		var left: Vector2 = origin_offset + fwd.rotated(-2.5) * 8.0
 		var right_pt: Vector2 = origin_offset + fwd.rotated(2.5) * 8.0
@@ -203,9 +236,12 @@ func _draw() -> void:
 		draw_polyline(PackedVector2Array([head, left, right_pt, head]), Color(0.86, 0.93, 1.0), 1.2, true)
 		draw_circle(origin_offset, 2.2, Color(1.0, 1.0, 1.0, 0.95))
 
-	# north marker
-	draw_string(font, Vector2(size.x * 0.5 - 8.0, 18.0), "N", HORIZONTAL_ALIGNMENT_CENTER, 16.0, 12, Color(1.0, 1.0, 1.0, 0.6))
-	draw_line(Vector2(size.x * 0.5, 20.0), Vector2(size.x * 0.5, 25.0), Color(1.0, 1.0, 1.0, 0.4), 1.0)
+	# north marker on the rim; it moves around the circle as the map turns
+	var n_dir: Vector2 = Vector2(0.0, -1.0).rotated(_heading)
+	var n_pos: Vector2 = origin_offset + n_dir * (rect_size * 0.5 - 16.0)
+	draw_circle(n_pos, 9.5, Color(0.04, 0.05, 0.07, 0.86))
+	draw_arc(n_pos, 9.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.24), 1.2, true)
+	draw_string(font, Vector2(n_pos.x - 5.0, n_pos.y + 4.5), "N", HORIZONTAL_ALIGNMENT_CENTER, 10.0, 12, Color(1.0, 1.0, 1.0, 0.92))
 
 	# current street name pill at the bottom of the circle
 	if not _street_label.is_empty():
@@ -222,8 +258,10 @@ func _draw() -> void:
 		draw_string(font, Vector2(origin_offset.x - tw * 0.5, pill_y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.93, 0.96, 1.0, 0.96))
 
 
+## World XZ point to minimap pixels. The offset from the map centre is turned
+## by the heading so the way ahead points up.
 func _to_map(world: Vector2, origin: Vector2, offset: Vector2, scale: float) -> Vector2:
-	return offset + (world - origin) * scale
+	return offset + (world - origin).rotated(_heading) * scale
 
 
 ## Cyan GPS line with a dark casing, clipped to the minimap circle.
@@ -235,9 +273,9 @@ func _draw_route_line(origin_offset: Vector2, scale: float, radius_px: float) ->
 	for pass_i in range(pass_count):
 		var col: Color = Color(0.01, 0.07, 0.14, 0.88) if pass_i == 0 else Color(0.20, 0.74, 1.0, 0.97)
 		var width: float = 8.5 if pass_i == 0 else 5.2
-		var prev: Vector2 = origin_offset + (_route[0] - _cached_origin) * scale
+		var prev: Vector2 = origin_offset + (_route[0] - _cached_origin).rotated(_heading) * scale
 		for i in range(1, _route.size()):
-			var cur: Vector2 = origin_offset + (_route[i] - _cached_origin) * scale
+			var cur: Vector2 = origin_offset + (_route[i] - _cached_origin).rotated(_heading) * scale
 			var clipped: Array[Vector2] = _clip_segment_circle(prev, cur, origin_offset, clip_r)
 			if clipped.size() == 2:
 				draw_line(clipped[0], clipped[1], col, width, true)

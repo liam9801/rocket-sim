@@ -218,14 +218,112 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 		elif road.road_class >= 2:
 			# Pale concrete footpaths and kerbs frame every street, so the darker
 			# asphalt carriageway reads clearly against the footpath and grass.
+			# They are split at junctions (_footpath_runs) so no gutter runs
+			# across another road.
 			var walk: float = 2.4 if road.road_class >= 4 else 3.2
 			var walk_color: Color = Color(0.60, 0.59, 0.56)
-			_ribbon(flat_st, pts, ys, half, half + walk, WALK_Y, walk_color)
-			_ribbon(flat_st, pts, ys, -half - walk, -half, WALK_Y, walk_color)
-			_wall(flat_st, pts, ys, half, ROAD_Y, WALK_Y, Color(0.76, 0.75, 0.72), false)
-			_wall(flat_st, pts, ys, -half, ROAD_Y, WALK_Y, Color(0.76, 0.75, 0.72), true)
+			var kerb_color: Color = Color(0.76, 0.75, 0.72)
+			for run_v: Variant in _footpath_runs(road, pts, ys):
+				var run: Dictionary = run_v as Dictionary
+				var rp: PackedVector2Array = run["pts"] as PackedVector2Array
+				var ry: PackedFloat32Array = run["ys"] as PackedFloat32Array
+				_ribbon(flat_st, rp, ry, half, half + walk, WALK_Y, walk_color)
+				_ribbon(flat_st, rp, ry, -half - walk, -half, WALK_Y, walk_color)
+				_wall(flat_st, rp, ry, half, ROAD_Y, WALK_Y, kerb_color, false)
+				_wall(flat_st, rp, ry, -half, ROAD_Y, WALK_Y, kerb_color, true)
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
+
+
+## Split a road polyline where other streets cross it. Footpaths and kerb
+## faces are built per run, so a side street's gutter stops at the main road
+## instead of running out across it, and the main road's kerb stops at the
+## side street mouth. Most segments are far from any junction and stay whole,
+## so the triangle count stays low.
+func _footpath_runs(road: RoadData, pts: PackedVector2Array, ys: PackedFloat32Array) -> Array:
+	var runs: Array = []
+	var cur_pts: PackedVector2Array = PackedVector2Array()
+	var cur_ys: PackedFloat32Array = PackedFloat32Array()
+	var n: int = pts.size()
+	var has_y: bool = ys.size() == n
+	for i in range(n - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var ya: float = ys[i] if has_y else 0.0
+		var yb: float = ys[i + 1] if has_y else 0.0
+		var seg: float = a.distance_to(b)
+		if seg < 0.0001:
+			continue
+		var near: bool = _world.on_other_road(a, road, 0.4) or _world.on_other_road(b, road, 0.4) \
+			or _world.on_other_road((a + b) * 0.5, road, 0.4)
+		if not near:
+			_append_run_point(cur_pts, cur_ys, a, ya)
+			_append_run_point(cur_pts, cur_ys, b, yb)
+			continue
+		# Near a junction: walk the segment in 1 m pieces. Fully clear pieces
+		# stay coarse; only pieces that touch another road are cut in 0.2 m
+		# steps, so the kerb ends right at the other carriageway's edge.
+		var coarse_steps: int = maxi(1, int(ceilf(seg / 1.0)))
+		for c in range(coarse_steps):
+			var c0: float = float(c) / float(coarse_steps)
+			var c1: float = float(c + 1) / float(coarse_steps)
+			var q0: Vector2 = a.lerp(b, c0)
+			var q1: Vector2 = a.lerp(b, c1)
+			var b0: bool = _world.on_other_road(q0, road, 0.0)
+			var b1: bool = _world.on_other_road(q1, road, 0.0)
+			var bm: bool = _world.on_other_road((q0 + q1) * 0.5, road, 0.0)
+			var y0: float = lerpf(ya, yb, c0)
+			var y1: float = lerpf(ya, yb, c1)
+			if not b0 and not b1 and not bm:
+				_append_run_point(cur_pts, cur_ys, q0, y0)
+				_append_run_point(cur_pts, cur_ys, q1, y1)
+				continue
+			if b0 and b1 and bm:
+				if cur_pts.size() >= 2:
+					runs.append({"pts": cur_pts, "ys": cur_ys})
+				cur_pts = PackedVector2Array()
+				cur_ys = PackedFloat32Array()
+				continue
+			var fine: int = maxi(1, int(ceilf(q0.distance_to(q1) / 0.2)))
+			for s in range(fine):
+				var t0: float = float(s) / float(fine)
+				var t1: float = float(s + 1) / float(fine)
+				var p0: Vector2 = q0.lerp(q1, t0)
+				var p1: Vector2 = q0.lerp(q1, t1)
+				var blocked: bool = _world.on_other_road(p0, road, 0.0) or _world.on_other_road(p1, road, 0.0) \
+					or _world.on_other_road((p0 + p1) * 0.5, road, 0.0)
+				if blocked:
+					if cur_pts.size() >= 2:
+						runs.append({"pts": cur_pts, "ys": cur_ys})
+					cur_pts = PackedVector2Array()
+					cur_ys = PackedFloat32Array()
+				else:
+					_append_run_point(cur_pts, cur_ys, p0, lerpf(y0, y1, t0))
+					_append_run_point(cur_pts, cur_ys, p1, lerpf(y0, y1, t1))
+	if cur_pts.size() >= 2:
+		runs.append({"pts": cur_pts, "ys": cur_ys})
+	return runs
+
+
+## Append one point to a footpath run. A point that continues in the same
+## straight line just moves the last vertex, so clear stretches of road stay a
+## single two-point segment instead of hundreds of tiny triangles.
+func _append_run_point(cur_pts: PackedVector2Array, cur_ys: PackedFloat32Array, p: Vector2, y: float) -> void:
+	var count: int = cur_pts.size()
+	if count >= 1 and cur_pts[count - 1].distance_squared_to(p) < 0.0001:
+		return
+	if count >= 2:
+		var last: Vector2 = cur_pts[count - 1]
+		var prev: Vector2 = cur_pts[count - 2]
+		var d_new: Vector2 = p - last
+		var d_prev: Vector2 = last - prev
+		if d_new.length_squared() > 0.0001 and d_prev.length_squared() > 0.0001 \
+				and absf(d_prev.normalized().dot(d_new.normalized())) > 0.9995:
+			cur_pts[count - 1] = p
+			cur_ys[count - 1] = y
+			return
+	cur_pts.append(p)
+	cur_ys.append(y)
 
 
 func _ribbon(

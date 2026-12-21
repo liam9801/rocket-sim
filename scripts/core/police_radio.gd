@@ -5,11 +5,12 @@ extends Node
 ##
 ## Voices use the operating system's built-in text-to-speech when it is
 ## available (iOS / iPadOS AVSpeechSynthesizer through Godot's DisplayServer,
-## Windows SAPI, macOS, Linux speech-dispatcher, Android). Every callout is
-## bracketed by short radio squelch bursts. When no speech voice exists (for
-## example a headless test or a device without TTS languages) the radio falls
-## back to a procedural formant-synthesised "radio voice" so there is still
-## audible chatter.
+## Windows SAPI, macOS, Linux speech-dispatcher, Android). Godot only lists
+## voices when the project setting `audio/general/text_to_speech` is on; it is
+## set in project.godot. Every callout is bracketed by short radio squelch
+## bursts. When no speech voice exists (for example a headless test or a
+## device without English voices) the radio plays the squelch and shows the
+## plain-text subtitle, with no unintelligible babble.
 ##
 ## Emits `radio_line(text)` when a callout starts, so the HUD can show a
 ## subtitle. The queue is capped and throttled so the radio never spams.
@@ -18,10 +19,10 @@ signal radio_line(text: String)
 
 const MAX_QUEUE: int = 3
 const MIN_GAP: float = 2.2
-const TTS_VOLUME: int = 88
-const DISPATCH_PITCH: float = 0.80
-const OFFICER_PITCH: float = 0.90
-const SPEAK_RATE: float = 1.05
+const TTS_VOLUME: int = 92
+const DISPATCH_PITCH: float = 0.94
+const OFFICER_PITCH: float = 1.04
+const SPEAK_RATE: float = 1.0
 ## Per-scene repeat guard in milliseconds (radio is meant to feel alive, not nag).
 const SCENE_COOLDOWN_MS: Dictionary = {
 	"wanted": 6000, "backup": 8000, "unit_arriving": 9000, "sight_foot": 5000,
@@ -31,20 +32,21 @@ const SCENE_COOLDOWN_MS: Dictionary = {
 	"dispatch_assault": 5000,
 }
 
-## GTA-style dispatch and officer lines. %s is replaced with a street or area.
+## GTA-style dispatch and officer lines in plain English (no radio codes).
+## %s is replaced with a street or area name.
 const LINES: Dictionary = {
 	"wanted": [
-		"All units, we have a suspect wanted in Port Melbourne, last seen near %s. Code three.",
-		"Dispatch to all units, ten ninety-nine in progress near %s. Code three.",
-		"All units, suspect fleeing near %s. Respond code three.",
+		"All units, wanted suspect in Port Melbourne, last seen near %s. Emergency response.",
+		"Dispatch to all units, a crime is in progress near %s. Use lights and sirens.",
+		"All units, suspect running from police near %s. Respond now.",
 	],
 	"backup": [
-		"All units, request immediate backup near %s. Suspect is escalating. Code three.",
-		"Dispatch to all available units, additional units requested near %s. Code three.",
+		"All units, backup needed near %s. The suspect is getting away.",
+		"Dispatch to all available units, more units needed near %s. Respond now.",
 	],
 	"unit_arriving": [
-		"Dispatch, unit is ten seven near %s.",
-		"Control, we are on scene near %s.",
+		"Dispatch, unit is on scene near %s.",
+		"Control, we are at the scene near %s.",
 		"Dispatch, unit arriving in the area now.",
 	],
 	"sight_foot": [
@@ -53,8 +55,8 @@ const LINES: Dictionary = {
 		"All units, suspect is on foot near %s. Moving in.",
 	],
 	"sight_vehicle": [
-		"Dispatch, suspect is in a vehicle, failing to stop. Pursuit in progress.",
-		"Control, suspect vehicle is mobile and failing to stop near %s. Pursuing.",
+		"Dispatch, suspect is in a vehicle and failing to stop. Pursuit in progress.",
+		"Control, suspect vehicle is moving and failing to stop near %s. Pursuing.",
 		"All units, suspect vehicle moving away from %s. Pursuit in progress.",
 	],
 	"pursuit": [
@@ -77,7 +79,7 @@ const LINES: Dictionary = {
 	"shots": [
 		"Shots fired! Shots fired! Requesting urgent backup!",
 		"Officer needs assistance! Shots fired at police!",
-		"All units, shots fired at an officer. Code three, emergency traffic!",
+		"All units, shots fired at an officer. Emergency traffic!",
 	],
 	"stand_down": [
 		"All units, stand down. Suspect lost.",
@@ -88,20 +90,20 @@ const LINES: Dictionary = {
 		"Units, step down the search. Suspect believed to still be in the area.",
 	],
 	"dispatch_robbery": [
-		"All units, armed robbery in progress near %s. Code three.",
-		"Dispatch to all units, ten ninety robbery at %s. Respond code three.",
+		"All units, armed robbery in progress near %s. Emergency response.",
+		"Dispatch to all units, robbery at %s. Respond with lights and sirens.",
 	],
 	"dispatch_theft": [
-		"All units, theft in progress near %s. Code three.",
-		"Units respond, stolen vehicle report near %s. Code three.",
+		"All units, car theft in progress near %s. Respond now.",
+		"Units respond, stolen car reported near %s.",
 	],
 	"dispatch_shots": [
 		"All units, shots fired near %s. Proceed with caution.",
 		"Dispatch, reports of gunfire near %s. All available units respond.",
 	],
 	"dispatch_assault": [
-		"All units, assault in progress near %s. Code three.",
-		"Units respond, ten thirty-one near %s. Code three.",
+		"All units, assault in progress near %s. Emergency response.",
+		"Units respond, a fight in progress near %s.",
 	],
 }
 
@@ -112,11 +114,9 @@ var _speaking: float = 0.0
 var _gap: float = 0.0
 var _current_scene: String = ""
 var _current_text: String = ""
-var _fallback_voice: bool = false
 var _last_scene_time: Dictionary = {}
 
 var _squelch_player: AudioStreamPlayer
-var _garble_player: AudioStreamPlayer
 
 var _has_tts: bool = false
 var _voice_ids: Array[String] = []
@@ -129,10 +129,6 @@ func _ready() -> void:
 	_squelch_player.name = "RadioSquelch"
 	_squelch_player.volume_db = -4.0
 	add_child(_squelch_player)
-	_garble_player = AudioStreamPlayer.new()
-	_garble_player.name = "RadioFallbackVoice"
-	_garble_player.volume_db = -1.5
-	add_child(_garble_player)
 	_init_tts()
 
 
@@ -147,6 +143,9 @@ func _init_tts() -> void:
 	_voice_ids.clear()
 	if DisplayServer.get_name() == "headless":
 		return
+	# Godot turns text-to-speech off unless the project setting is on.
+	if not bool(ProjectSettings.get_setting("audio/general/text_to_speech", false)):
+		return
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		return
 	var voices: Array[Dictionary] = DisplayServer.tts_get_voices()
@@ -155,6 +154,9 @@ func _init_tts() -> void:
 	var ranked: Array[Dictionary] = []
 	for voice_v: Variant in voices:
 		var voice: Dictionary = voice_v as Dictionary
+		var vid: String = String(voice.get("id", ""))
+		if vid.is_empty():
+			continue
 		var lang: String = String(voice.get("language", "")).replace("_", "-").to_lower()
 		if not lang.begins_with("en"):
 			continue
@@ -165,17 +167,19 @@ func _init_tts() -> void:
 			rank = 1
 		elif lang.begins_with("en-us"):
 			rank = 2
-		ranked.append({"rank": rank, "id": String(voice.get("id", ""))})
+		ranked.append({"rank": rank, "id": vid})
 	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["rank"]) < int(b["rank"]))
-	for i in range(mini(ranked.size(), 3)):
-		var vid: String = String(ranked[i]["id"])
-		if not vid.is_empty():
-			_voice_ids.append(vid)
+	for i in range(ranked.size()):
+		var voice_id: String = String(ranked[i]["id"])
+		if not _voice_ids.has(voice_id):
+			_voice_ids.append(voice_id)
+		if _voice_ids.size() >= 3:
+			break
 	_has_tts = not _voice_ids.is_empty()
 
 
 ## True when the operating system text-to-speech voice is used. False means
-## the procedural radio-garble fallback speaks the lines.
+## the radio only plays squelch and the HUD subtitle carries the call.
 func uses_tts() -> bool:
 	return _has_tts
 
@@ -208,11 +212,8 @@ func stop() -> void:
 	_gap = 0.0
 	_current_scene = ""
 	_current_text = ""
-	_fallback_voice = false
 	if _squelch_player != null:
 		_squelch_player.stop()
-	if _garble_player != null:
-		_garble_player.stop()
 	if _has_tts:
 		DisplayServer.tts_stop()
 
@@ -266,12 +267,7 @@ func _enqueue(scene: String, place_text: String) -> void:
 func _process(delta: float) -> void:
 	if _speaking > 0.0:
 		_speaking = maxf(0.0, _speaking - delta)
-		if _fallback_voice and _speaking > 0.22 and _garble_player != null and not _garble_player.playing:
-			# keep the garbled voice going like sentences until the line ends
-			_garble_player.pitch_scale = randf_range(0.86, 1.14)
-			_garble_player.play()
 		if _speaking <= 0.0:
-			_fallback_voice = false
 			_play_squelch("radio_off")
 			_gap = MIN_GAP
 	if _gap > 0.0:
@@ -290,21 +286,15 @@ func _start_next() -> void:
 	var voice_index: int = _voice_turn
 	_voice_turn += 1
 	if _has_tts:
-		_fallback_voice = false
 		var voice_id: String = _voice_ids[voice_index % _voice_ids.size()]
 		var pitch: float = DISPATCH_PITCH if voice_index % 2 == 0 else OFFICER_PITCH
 		_utterance_id += 1
 		DisplayServer.tts_speak(text, voice_id, TTS_VOLUME, pitch, SPEAK_RATE, _utterance_id, false)
 		_speaking = _tts_seconds(text)
 	else:
-		# No OS voice: procedural dispatcher-style garble bursts.
-		_fallback_voice = true
-		if _garble_player != null:
-			_garble_player.stream = Sfx.stream("radio_garble")
-			_garble_player.pitch_scale = randf_range(0.88, 1.12) if voice_index % 2 == 0 else randf_range(0.96, 1.20)
-			_garble_player.play()
-		_speaking = _estimate_seconds(text) * 0.82 + 0.15
-
+		# No OS voice on this device: no babble. The squelch clicks and the
+		# subtitle on the HUD carry the call in plain English.
+		_speaking = _estimate_seconds(text) + 0.15
 
 
 func _play_squelch(kind: String) -> void:

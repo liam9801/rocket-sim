@@ -13,6 +13,10 @@ run/max_fps=60
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
 
+[audio]
+
+general/text_to_speech=true
+
 [autoload]
 
 WorldData="*res://scripts/world/world_data.gd"

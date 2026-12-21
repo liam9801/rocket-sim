@@ -8,10 +8,10 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx, depth_draw_opaq
 // octaves before), which matters a lot on mobile GPUs; Low skips the extra
 // patch/crack/paint-wear lookups.
 
-uniform vec3 asphalt_color : source_color = vec3(0.112, 0.115, 0.122);
+uniform vec3 asphalt_color : source_color = vec3(0.150, 0.154, 0.165);
 uniform vec3 concrete_color : source_color = vec3(0.44, 0.44, 0.42);
 uniform vec3 gravel_color : source_color = vec3(0.32, 0.28, 0.22);
-uniform vec3 line_color : source_color = vec3(0.90, 0.90, 0.85);
+uniform vec3 line_color : source_color = vec3(0.96, 0.965, 0.93);
 uniform vec3 wet_tint : source_color = vec3(0.42, 0.52, 0.64);
 uniform float wetness : hint_range(0.0, 1.0) = 0.35;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
@@ -50,13 +50,16 @@ void vertex() {
 void fragment() {
 	float u = road_uv.x;
 	float along = road_uv.y;
-	float width = v_width;
+	// Vertex colour blue stores road width / 30 (0..1); recover metres.
+	float width = v_width * 30.0;
 	vec2 wp = world_pos.xz;
 
 	float grain = vnoise(wp * 1.6);
-	float macro = vnoise(wp * 0.075 + 11.0) * 0.65 + vnoise(wp * 0.041 + 2.0) * 0.35;
+	// Low keeps one macro lookup; High blends a second, lower-frequency one.
+	float macro = vnoise(wp * 0.075 + 11.0);
 	if (low_detail < 0.5) {
 		grain = grain * 0.55 + vnoise(wp * 4.7) * 0.45;
+		macro = macro * 0.65 + vnoise(wp * 0.041 + 2.0) * 0.35;
 	}
 
 	vec3 base = asphalt_color * (0.78 + 0.42 * grain);
@@ -99,31 +102,32 @@ void fragment() {
 	// clearly against the pale footpaths and the grass. Wider roads add dashed
 	// lane dividers and a centre line.
 	float line = 0.0;
-	if (width > 3.0) {
+	if (width > 2.5) {
+		// Solid white edge lines sit just inside both sides of the carriageway.
 		float edge = 0.075;
 		float d_edge = min(abs(u - edge), abs(u - (1.0 - edge)));
-		line = 1.0 - smoothstep(0.009, 0.019, d_edge);
+		line = 1.0 - smoothstep(0.011, 0.023, d_edge);
 		if (width > 4.6) {
-			float dash = step(0.52, fract(along / 9.0));
+			float dash = step(0.50, fract(along / 9.0));
 			float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
 			for (int i = 1; i < 6; i++) {
 				float lane_u = float(i) / lanes;
 				if (lane_u < 0.97) {
 					float d_lane = abs(u - lane_u);
-					float lane_line = (1.0 - smoothstep(0.006, 0.013, d_lane)) * dash;
+					float lane_line = (1.0 - smoothstep(0.007, 0.016, d_lane)) * dash;
 					line = max(line, lane_line);
 				}
 			}
 			if (width < 9.5) {
 				float d_mid = abs(u - 0.5);
-				line = max(line, (1.0 - smoothstep(0.009, 0.019, d_mid)) * dash);
+				line = max(line, (1.0 - smoothstep(0.011, 0.023, d_mid)) * dash);
 			}
 		}
 	}
-	// worn paint: flecks and scuffs break the line up a little
-	float line_wear = 0.74 + 0.26 * grain;
+	// worn paint: a little grain breaks the line up, but it stays bright
+	float line_wear = 0.86 + 0.14 * grain;
 	if (low_detail < 0.5) {
-		line_wear *= 0.80 + 0.20 * smoothstep(0.24, 0.56, vnoise(wp * 2.6 + 13.0));
+		line_wear *= 0.86 + 0.14 * smoothstep(0.24, 0.56, vnoise(wp * 2.6 + 13.0));
 	}
 	line *= line_wear;
 
@@ -131,7 +135,14 @@ void fragment() {
 	float wet = 0.0;
 	float damp = 0.0;
 	if (wetness > 0.01) {
-		float puddle = smoothstep(0.60, 0.78, vnoise(wp * 0.085 + 3.0)) * wetness;
+		float puddle = 0.0;
+		if (low_detail < 0.5) {
+			puddle = smoothstep(0.60, 0.78, vnoise(wp * 0.085 + 3.0)) * wetness;
+		} else {
+			// Low reuses the macro field for puddles: one less noise lookup on
+			// full-screen road pixels.
+			puddle = smoothstep(0.60, 0.78, macro) * wetness;
+		}
 		damp = smoothstep(0.35, 0.7, macro) * wetness * 0.5 + wetness * 0.20;
 		wet = clamp(puddle + damp * 0.55, 0.0, 1.0);
 	}
