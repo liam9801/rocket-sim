@@ -828,11 +828,17 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   scales per field, and puddles reuse the broad tap); High asphalt uses four
   taps instead of up to nine hash-noise calls in the wet (eight when dry); the
   atlas has mipmaps, so distant grain blends instead of shimmering; water
-  stops as soon as a pixel is on land; rain is 320 (Low) / 520 (Balanced) / 900 (High) drops; anisotropic filtering is 1x. The sky
+  stops as soon as a pixel is on land; rain is 320 (Low) / 520 (Balanced) / 900 (High) drops; anisotropic filtering is 4x. The sky
   controller only pushes wetness and night changes to the world shaders when
   they actually change, instead of every frame. Glow renders two blur levels
   instead of three (weight moved to the two tighter levels), and the sun
-  shadow atlas is 2048 on touch devices (4096 on desktop).
+  shadow atlas follows the tier (1024 Low / 2048 Balanced / 4096 High).
+- **Living light and weather.** Drifting cloud shadows slide across roads
+  and grass with the cloud cover; expanding raindrop rings dent the harbour
+  water while it rains; lamp pools brighten on wet asphalt and rooftops
+  darken and turn glossy when wet; cat's-eye reflector studs (warm white
+  down the centre line, amber at the edges) shine in the lamp glow layer
+  after dark.
 - **Merged chunk meshes.** Each chunk draws at most 4 surfaces (roads, flat
   ground, buildings, and the additive lamp glow where the chunk has lamps);
   the old chunk-edge parapet strips are gone (flat roofs now carry their own
@@ -865,7 +871,9 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
   pedestrians re-check their footpath side at about 5 Hz, which frees CPU
   for the frame budget. Base 3D render scale is 55 % on Low, 66 % on touch
-  Balanced and 78 % on touch High (100 % on desktop High); MSAA stays off.
+  Balanced and 78 % on touch High (100 % on desktop High); FXAA runs at every tier and MSAA is
+  tier-gated (off on Low, 2x on desktop Balanced and touch High, 4x on
+  desktop High).
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a
   second instead of building new strings every frame. The corner minimap no
@@ -882,7 +890,8 @@ asphalt shaders did too much work per pixel), so the big wins are there:
 The in-game **QUALITY: LOW / BALANCED / HIGH** option (pause menu or GFX
 touch button) cycles all of this at runtime. An iPad or phone starts on
 Balanced, locked at 30 FPS, the first time; desktop starts on High.
-The renderer is the Mobile one with MSAA off and no volumetric effects. For
+The renderer is the Mobile one with no volumetric effects; FXAA is
+always on and MSAA follows the quality tier. For
 speed: traffic cars, police cars, boats, Liam's house and shops are each
 merged into one vertex-coloured mesh per object (`MeshKit`); pedestrians use
 5 merged parts with limb shadows off.
