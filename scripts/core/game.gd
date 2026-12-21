@@ -90,6 +90,7 @@ var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
 var _lighthouse_mat: StandardMaterial3D = null
+var _steam_vents: Array[Dictionary] = []
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -455,6 +456,7 @@ func _build_world_life() -> void:
 	_build_balloon()
 	_build_turbines()
 	_build_lighthouse()
+	_build_steam_vents()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -736,6 +738,7 @@ func _physics_process(_delta: float) -> void:
 	_update_balloon(_delta)
 	_update_turbines(_delta)
 	_update_lighthouse(_delta)
+	_update_steam(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2324,6 +2327,70 @@ func _update_lighthouse(delta: float) -> void:
 		_lighthouse_mat.albedo_color = Color(c.r, c.g, c.b, a)
 
 
+## Steam vents in the back streets: a dark grate with a slow billboard
+## puff breathing out of it. Three street-corner vents near Bay Street,
+## animated by _update_steam.
+func _build_steam_vents() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var offsets: Array[Vector2] = [Vector2(140.0, -90.0), Vector2(-260.0, 180.0), Vector2(420.0, 260.0), Vector2(-80.0, -420.0)]
+	for off: Vector2 in offsets:
+		if _steam_vents.size() >= 3:
+			break
+		var p: Vector2 = anchor + off
+		if WorldData.is_water(p):
+			continue
+		var root: Node3D = Node3D.new()
+		root.name = "SteamVent"
+		root.position = Vector3(p.x, WorldData.driving_surface_height(p), p.y)
+		add_child(root)
+		var grate: MeshInstance3D = MeshInstance3D.new()
+		var gm := BoxMesh.new()
+		gm.size = Vector3(1.3, 0.14, 1.3)
+		grate.mesh = gm
+		var gmat: StandardMaterial3D = StandardMaterial3D.new()
+		gmat.albedo_color = Color(0.13, 0.13, 0.14)
+		gmat.roughness = 0.7
+		gmat.metallic = 0.4
+		grate.material_override = gmat
+		grate.position = Vector3(0.0, 0.07, 0.0)
+		root.add_child(grate)
+		var puff: MeshInstance3D = MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		puff.mesh = qm
+		var pmat: StandardMaterial3D = StandardMaterial3D.new()
+		pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		pmat.billboard_keep_scale = true
+		pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		pmat.albedo_texture = CarMesh.soft_puff_texture()
+		pmat.albedo_color = Color(0.86, 0.88, 0.91, 0.0)
+		puff.material_override = pmat
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		puff.position = Vector3(0.0, 0.4, 0.0)
+		root.add_child(puff)
+		_steam_vents.append({"root": root, "puff": puff, "mat": pmat, "t": randf() * 4.0})
+
+
+## Breathe each vent's puff: rises, grows and fades on a slow cycle.
+func _update_steam(delta: float) -> void:
+	for vent_v: Variant in _steam_vents:
+		var vent: Dictionary = vent_v as Dictionary
+		var t: float = float(vent["t"]) + delta
+		vent["t"] = t
+		var puff: MeshInstance3D = vent["puff"] as MeshInstance3D
+		var mat: StandardMaterial3D = vent["mat"] as StandardMaterial3D
+		if puff == null or mat == null:
+			continue
+		var cyc: float = fmod(t * 0.22, 1.0)
+		var sc: float = lerpf(0.9, 3.2, cyc)
+		puff.scale = Vector3(sc, sc, sc)
+		puff.position.y = 0.4 + cyc * 2.4
+		var c: Color = mat.albedo_color
+		mat.albedo_color = Color(c.r, c.g, c.b, sin(cyc * PI) * 0.30)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -3505,6 +3572,17 @@ func _selftest_tick(delta: float) -> void:
 					var bp_before: Vector3 = _balloon.position
 					_update_balloon(1.0)
 					balloon_ok = _balloon.position.distance_squared_to(bp_before) > 0.01
+				var bag_ok: bool = false
+				var bag_ped := PedMesh.new()
+				bag_ped.setup(Color(0.5, 0.5, 0.5), Color(0.2, 0.2, 0.2), Color(0.7, 0.5, 0.4), Color(0.1, 0.1, 0.1), false, 3, 7)
+				bag_ok = bag_ped.has_bag()
+				bag_ped.free()
+				var steam_ok: bool = _steam_vents.size() >= 2
+				if steam_ok:
+					var puff0: MeshInstance3D = (_steam_vents[0] as Dictionary)["puff"] as MeshInstance3D
+					var sc0: Vector3 = puff0.scale
+					_update_steam(0.5)
+					steam_ok = puff0.scale.distance_squared_to(sc0) > 0.001
 				var turbine_ok: bool = _turbine_hubs.size() >= 2
 				if turbine_ok:
 					var ta0: float = _turbine_angle
@@ -3521,11 +3599,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

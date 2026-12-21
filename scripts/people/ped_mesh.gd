@@ -39,6 +39,7 @@ var _hands_up_override: bool = false
 var _talking: bool = false
 var _umbrella: Node3D = null
 var _umbrella_on: bool = false
+var _bag: Node3D = null
 
 
 func _make_limb(parent: Node3D, position: Vector3, kit: MeshKit, node_name: String) -> Node3D:
@@ -139,6 +140,18 @@ func setup(jacket: Color, pants: Color, skin: Color, hair: Color, is_cop: bool, 
 		ukit.box(Vector3(1.10, 0.02, 1.10), Vector3(0.14, 2.135, -0.12), umb_col.darkened(0.35), Vector3(0.06, 0.0, 0.03))
 		ukit.commit(_umbrella, 0.85, 0.0, true, "Canopy")
 		_umbrella.visible = false
+
+	# Paper shopping bag swinging from the left hand (style 3 shoppers).
+	if not is_cop and style == 3:
+		_bag = Node3D.new()
+		_bag.name = "Bag"
+		_arm_l.add_child(_bag)
+		var bag_cols: Array[Color] = [Color(0.82, 0.74, 0.58), Color(0.55, 0.62, 0.48), Color(0.42, 0.52, 0.66), Color(0.78, 0.62, 0.52)]
+		var bag_col: Color = bag_cols[rng.randi() % bag_cols.size()]
+		var bag_kit: MeshKit = MeshKit.new()
+		bag_kit.box(Vector3(0.27, 0.34, 0.15), Vector3(0.0, -0.80, 0.0), bag_col)
+		bag_kit.box(Vector3(0.28, 0.07, 0.16), Vector3(0.0, -0.60, 0.0), bag_col.darkened(0.25))
+		bag_kit.commit(_bag, 0.85, 0.0, true, "BagMesh")
 
 
 ## Head, face, hair / headwear. Front of the face is local -Z.
@@ -346,6 +359,10 @@ func set_umbrella(on: bool) -> bool:
 	_umbrella_on = on
 	_umbrella.visible = on and not _down
 	return true
+
+
+func has_bag() -> bool:
+	return _bag != null
 
 
 func umbrella_up() -> bool:
