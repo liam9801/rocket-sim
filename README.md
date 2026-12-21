@@ -797,6 +797,15 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   The faces, shopfronts and GYG add only a little geometry, and the 3D detail
   still has per-chunk caps. The chunk triangle counter now counts only
   loaded chunks, so the self-test reports the real current number.
+- **Playable immediately, then fill in.** On launch the streamed radius ramps
+  from 35% to the tier's full radius over about 26 seconds, and Low/Balanced
+  build at most one chunk every other frame, so the streets around Liam are
+  ready in seconds instead of the opening minutes being spent at a crawl
+  while every nearby chunk builds back to back. Physics catch-up is capped
+  at 3 steps per frame on device, so a slow patch dilates time slightly
+  instead of spiralling (render starved by physics catch-up). Touch devices
+  run without bloom glow, and the common one-shot sounds (crash, horn, door)
+  are synthesised once at load so the first crash does not hitch.
 - **Simpler pixels.** Sky, ground, water, asphalt and building shaders have a
   `low_detail` mode (set by the quality level) with far fewer noise lookups.
   The road, grass and building noise now comes from one tiny texture made at

@@ -68,6 +68,14 @@ var shadow_radius: float = SHADOW_RADIUS
 var max_builds_per_frame: int = MAX_BUILDS_PER_FRAME
 var trim_level: int = 0
 var build_interval: int = 1
+## Startup ramp: the streamed radius grows from 35% to full over ~26 s
+## so the game is playable within seconds instead of hitching through
+## every nearby chunk build back to back. The self-test disables it.
+var stream_ramp_enabled: bool = true
+var _radius_scale: float = 0.35
+var _stream_time: float = 0.0
+var _ramp_t: float = 0.0
+var _ramp_last_scale: float = 0.35
 
 var _chunks: Dictionary = {}
 var _cache: Dictionary = {}
@@ -115,13 +123,14 @@ func _apply_radii() -> void:
 	unload_radius = float(unload_row[trim_level])
 	collider_radius = float(collider_row[trim_level])
 	shadow_radius = TIER_SHADOW_RADIUS[_quality_tier]
-	if _quality_tier == 0:
-		# Spread chunk builds over two frames so streams do not hitch the iPad.
-		build_interval = 2
-		max_builds_per_frame = 1
-	else:
+	if _quality_tier >= 2:
 		build_interval = 1
 		max_builds_per_frame = MAX_BUILDS_PER_FRAME
+	else:
+		# Spread chunk builds over two frames, one at a time, so streaming
+		# never starves rendering on weaker devices.
+		build_interval = 2
+		max_builds_per_frame = 1
 	_center = Vector2i(999999, 999999)
 
 
@@ -134,6 +143,15 @@ func _process(delta: float) -> void:
 	if center != _center:
 		_center = center
 		_refresh(p)
+	_stream_time += delta
+	_radius_scale = clampf(0.35 + _stream_time / 40.0, 0.35, 1.0) if stream_ramp_enabled else 1.0
+	if _radius_scale < 1.0:
+		_ramp_t -= delta
+		if _ramp_t <= 0.0:
+			_ramp_t = 0.5
+			if absf(_radius_scale - _ramp_last_scale) > 0.01:
+				_ramp_last_scale = _radius_scale
+				_refresh(p)
 	_frame += 1
 	if _frame % maxi(build_interval, 1) == 0:
 		_build_step()
@@ -161,6 +179,7 @@ func _track_velocity(p: Vector2, delta: float) -> void:
 
 
 func _refresh(p: Vector2) -> void:
+	var eff_radius: float = build_radius * _radius_scale
 	# Unload far chunks into the mesh cache (or free them when it is full).
 	for key_v: Variant in _chunks.keys():
 		var key: Vector2i = key_v
@@ -175,17 +194,17 @@ func _refresh(p: Vector2) -> void:
 	# Instantly re-add cached chunks that are back in range.
 	for key_v: Variant in _cache.keys():
 		var key: Vector2i = key_v
-		if WorldData.chunk_rect(key).get_center().distance_to(p) <= build_radius:
+		if WorldData.chunk_rect(key).get_center().distance_to(p) <= eff_radius:
 			_restore_cached(key)
 
 	_queue.clear()
-	var reach: int = int(ceilf(build_radius / WorldData.CHUNK_SIZE))
+	var reach: int = int(ceilf(eff_radius / WorldData.CHUNK_SIZE))
 	for cx in range(_center.x - reach, _center.x + reach + 1):
 		for cz in range(_center.y - reach, _center.y + reach + 1):
 			var key: Vector2i = Vector2i(cx, cz)
 			if _chunks.has(key) or _cache.has(key) or not WorldData.chunks.has(key):
 				continue
-			if WorldData.chunk_rect(key).get_center().distance_to(p) > build_radius:
+			if WorldData.chunk_rect(key).get_center().distance_to(p) > eff_radius:
 				continue
 			_queue.append(key)
 	var origin: Vector2 = p
