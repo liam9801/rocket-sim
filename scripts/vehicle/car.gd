@@ -254,6 +254,7 @@ var _fx_puff_mesh: QuadMesh = null
 var _smoke_timer: float = 0.0
 var _tyre_smoke_timer: float = 0.0
 var _exhaust_timer: float = 0.0
+var _horn_cd: float = 0.0
 ## Dark tyre strips on the road while the rear wheels slide.
 var _skid: SkidMarks = null
 var _skid_timer: float = 0.0
@@ -863,6 +864,9 @@ func _read_input(delta: float) -> void:
 		Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
 		+ touch_steer_left - touch_steer_right, -1.0, 1.0)
 	handbrake = Input.is_action_pressed("handbrake") or touch_handbrake
+	_horn_cd = maxf(0.0, _horn_cd - delta)
+	if _horn_cd <= 0.0 and Input.is_physical_key_pressed(KEY_G):
+		_try_horn()
 
 	var forward_speed: float = linear_velocity.dot(-global_transform.basis.z)
 	var speed_abs: float = absf(forward_speed)
@@ -1744,6 +1748,16 @@ func _update_exhaust(delta: float) -> void:
 	var back: Vector3 = -global_transform.basis.z
 	var vel: Vector3 = back * (1.6 + load * 2.4) + linear_velocity * 0.25 + Vector3.UP * 0.55 + Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2))
 	_spawn_smoke_puff(pos, vel, lerpf(0.12, 0.22, load), _fx_smoke_mat, 0.55, 1.5)
+
+
+## One blast of the horn (G): positional 3D, rate-limited. Returns false
+## while the cooldown from the last blast is still running.
+func _try_horn() -> bool:
+	if _horn_cd > 0.0:
+		return false
+	_horn_cd = 0.85
+	Sfx.play(self, "horn", -4.0, 1.0)
+	return true
 
 
 func _update_damage_fx(delta: float) -> void:

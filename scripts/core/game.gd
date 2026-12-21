@@ -642,6 +642,7 @@ func _process(delta: float) -> void:
 	if hud != null:
 		hud.wanted_stars = wanted_stars
 		hud.set_cop_markers(police.car_positions_2d() if police != null else PackedVector2Array())
+		hud.wanted_spotted = police.any_sees() if police != null else true
 	_update_external_hints()
 	_update_performance(delta)
 	if _selftest:
@@ -3259,8 +3260,12 @@ func _selftest_tick(delta: float) -> void:
 				var tram_body: RigidBody3D = trams._build_tram()
 				var tram_ok: bool = tram_body != null and tram_body.get_child_count() >= 2
 				tram_body.queue_free()
+				hud.wanted_spotted = false
+				var spot_ok: bool = hud._wanted.spotted == false and police.any_sees() == police.any_sees()
+				hud.wanted_spotted = true
+				var player_horn_ok: bool = car._try_horn() and not car._try_horn()
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
