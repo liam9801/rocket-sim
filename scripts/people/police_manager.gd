@@ -32,6 +32,9 @@ const STOP_DISTANCE: float = 5.8
 const BUST_DISTANCE: float = 6.5
 const BUST_TIME: float = 2.6
 const COP_RANGE: float = 34.0
+const HELI_WANTED_MIN: int = 4
+const HELI_ORBIT_R: float = 75.0
+const HELI_HEIGHT: float = 48.0
 
 var car: Car
 var player: Player
@@ -45,6 +48,14 @@ var fallback_target: Vector2 = Vector2.ZERO
 var radio: PoliceRadioScript
 
 var _cars: Array[Dictionary] = []
+var sky: SkyController
+var _heli: Node3D = null
+var _heli_rotor: Node3D = null
+var _heli_tail_rotor: Node3D = null
+var _heli_spot: SpotLight3D = null
+var _heli_angle: float = 0.0
+var _heli_pos: Vector3 = Vector3.ZERO
+var _heli_ready: bool = false
 var _spawn_cd: float = 0.0
 var _block_cd: float = 0.0
 var _cop_cd: float = 0.0
@@ -584,6 +595,100 @@ func car_positions_2d() -> PackedVector2Array:
 	return pts
 
 
+func _process(delta: float) -> void:
+	_update_heli(delta)
+
+
+## Police helicopter at four stars and over: lazy-built once, it orbits
+## Liam with a night searchlight. Presence only — the ground cars chase.
+func _update_heli(delta: float) -> void:
+	if player == null or car == null:
+		return
+	if _heli == null:
+		_heli = _build_heli()
+		add_child(_heli)
+		if _heli_spot == null:
+			_heli_spot = SpotLight3D.new()
+			_heli_spot.spot_range = 150.0
+			_heli_spot.spot_angle = 17.0
+			_heli_spot.light_energy = 0.0
+			add_child(_heli_spot)
+	_heli.visible = heli_active()
+	if not _heli.visible:
+		return
+	_heli_angle += delta * 0.22
+	if _heli_rotor != null:
+		_heli_rotor.rotation.y += delta * 28.0
+	if _heli_tail_rotor != null:
+		_heli_tail_rotor.rotation.x += delta * 40.0
+	var pp: Vector3 = car.global_position
+	if not in_vehicle and player.active_on_foot:
+		pp = player.global_position
+	var target: Vector3 = pp + Vector3(cos(_heli_angle) * HELI_ORBIT_R, HELI_HEIGHT + sin(_heli_angle * 1.7) * 3.0, sin(_heli_angle) * HELI_ORBIT_R)
+	if not _heli_ready:
+		_heli_pos = target
+		_heli_ready = true
+	_heli_pos = _heli_pos.lerp(target, 1.0 - exp(-0.7 * delta))
+	_heli.global_position = _heli_pos
+	var dir2: Vector2 = Vector2(-sin(_heli_angle), cos(_heli_angle))
+	_heli.rotation = Vector3(0.06, atan2(-dir2.x, -dir2.y), 0.16)
+	if _heli_spot != null:
+		var night: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+		_heli_spot.light_energy = 5.0 * night
+		if night > 0.02:
+			_heli_spot.global_position = _heli.global_transform * Vector3(0.0, -1.4, -2.0)
+			_heli_spot.look_at(pp + Vector3(0.0, 1.0, 0.0), Vector3.UP)
+
+
+func _build_heli() -> Node3D:
+	var root: Node3D = Node3D.new()
+	root.name = "PoliceHeli"
+	var white: Color = Color(0.90, 0.91, 0.93)
+	var blue: Color = Color(0.07, 0.19, 0.62)
+	var glass: Color = Color(0.08, 0.13, 0.18)
+	var dark: Color = Color(0.05, 0.05, 0.055)
+	var kit: MeshKit = MeshKit.new()
+	# cabin and cockpit
+	kit.box(Vector3(2.00, 1.70, 5.20), Vector3(0.0, 0.0, 0.0), white)
+	kit.box(Vector3(1.82, 1.05, 1.70), Vector3(0.0, 0.18, -2.15), glass)
+	kit.box(Vector3(2.04, 0.42, 5.24), Vector3(0.0, -0.45, 0.0), blue)
+	# engine deck and mast
+	kit.box(Vector3(1.60, 0.50, 2.60), Vector3(0.0, 1.05, 0.60), dark)
+	kit.cylinder(0.12, 0.55, Vector3(0.0, 1.50, 0.40), dark, 8)
+	# tail boom, fin and stabiliser
+	kit.box(Vector3(0.55, 0.62, 4.60), Vector3(0.0, 0.38, 4.40), white)
+	kit.box(Vector3(0.12, 1.35, 0.95), Vector3(0.0, 0.72, 6.55), blue)
+	kit.box(Vector3(2.20, 0.08, 0.70), Vector3(0.0, 0.48, 5.60), white)
+	kit.box(Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.48, 6.55), Color(0.95, 0.15, 0.10))
+	# skids and struts
+	for sx: float in [-0.95, 0.95]:
+		kit.cylinder(0.07, 3.60, Vector3(sx, -1.38, 0.0), dark, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		for sz: float in [-1.30, 1.30]:
+			kit.box(Vector3(0.08, 0.62, 0.08), Vector3(sx, -1.05, sz), dark)
+	# searchlight housing under the nose
+	kit.cylinder(0.22, 0.30, Vector3(0.0, -1.05, -1.90), dark, 10)
+	kit.commit(root, 0.42, 0.18, true, "HeliMesh")
+	# main rotor on its own pivot so it can spin
+	_heli_rotor = Node3D.new()
+	_heli_rotor.name = "Rotor"
+	_heli_rotor.position = Vector3(0.0, 1.78, 0.40)
+	root.add_child(_heli_rotor)
+	var rkit: MeshKit = MeshKit.new()
+	rkit.box(Vector3(7.80, 0.04, 0.30), Vector3.ZERO, dark)
+	rkit.box(Vector3(0.30, 0.04, 7.80), Vector3.ZERO, dark)
+	rkit.commit(_heli_rotor, 0.42, 0.18, false, "RotorMesh")
+	# tail rotor pivot
+	_heli_tail_rotor = Node3D.new()
+	_heli_tail_rotor.name = "TailRotor"
+	_heli_tail_rotor.position = Vector3(0.16, 0.72, 6.55)
+	root.add_child(_heli_tail_rotor)
+	var tkit: MeshKit = MeshKit.new()
+	tkit.box(Vector3(0.04, 1.55, 0.14), Vector3.ZERO, dark)
+	tkit.box(Vector3(0.04, 0.14, 1.55), Vector3.ZERO, dark)
+	tkit.commit(_heli_tail_rotor, 0.42, 0.18, false, "TailRotorMesh")
+	return root
+
+
 func _update_lights(entry: Dictionary) -> void:
 	var red: StandardMaterial3D = entry["red"] as StandardMaterial3D
 	var blue: StandardMaterial3D = entry["blue"] as StandardMaterial3D
@@ -721,11 +826,38 @@ func active_count() -> int:
 
 
 func any_sees() -> bool:
+	if _ground_sees():
+		return true
+	return heli_sees()
+
+
+func _ground_sees() -> bool:
 	for entry: Dictionary in _cars:
 		var node: Node3D = entry["node"] as Node3D
 		if is_instance_valid(node) and bool(entry["sees"]):
 			return true
 	return false
+
+
+## The helicopter is up at four stars and over.
+func heli_active() -> bool:
+	return wanted >= HELI_WANTED_MIN
+
+
+## From the air only a moving target reads clearly: driving fast keeps
+## the search hot, parking up in a side street breaks it.
+func heli_sees() -> bool:
+	if not heli_active():
+		return false
+	return _player_speed() > 12.0
+
+
+func _player_speed() -> float:
+	if in_vehicle and car != null and is_instance_valid(car):
+		return car.linear_velocity.length()
+	if player != null and is_instance_valid(player):
+		return player.velocity.length()
+	return 0.0
 
 
 func nearest_distance(pos: Vector3) -> float:

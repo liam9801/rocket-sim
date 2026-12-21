@@ -404,6 +404,7 @@ func _build_world_life() -> void:
 	police.car = car
 	police.player = player
 	police.people = people
+	police.sky = sky_controller
 	police.busted.connect(_on_busted)
 
 	boats = BoatManager.new()
@@ -3264,8 +3265,13 @@ func _selftest_tick(delta: float) -> void:
 				var spot_ok: bool = hud._wanted.spotted == false and police.any_sees() == police.any_sees()
 				hud.wanted_spotted = true
 				var player_horn_ok: bool = car._try_horn() and not car._try_horn()
+				var heli_root: Node3D = police._build_heli()
+				var heli_ok: bool = heli_root != null and heli_root.get_child_count() >= 3
+				heli_root.queue_free()
+				var wet_factor: float = traffic._weather_speed_factor()
+				var wet_ok: bool = wet_factor >= 0.86 and wet_factor <= 1.0
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
