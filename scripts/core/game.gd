@@ -3566,15 +3566,17 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_night(float(old_night) if old_night != null else 0.0)
 	var lamps_n: int = chunk_manager.built_lamps
 	var lamps_ok: bool = lamps_n > 0
+	var props_n: int = chunk_manager.built_props
+	var props_ok: bool = props_n > 0
 	var car_ok: bool = car != null and car.fx_graphics_ok()
 	var env: Environment = world_environment.environment if world_environment != null else null
 	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
 		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d car_fx=%s env=%s atlas_ms=%.1f" % [
-		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, str(car_ok), str(env_ok),
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
-	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and car_ok and env_ok
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

@@ -59,6 +59,7 @@ var target: Node3D
 var built_triangles: int = 0
 ## Street lamps in the loaded chunks (self-test reads it).
 var built_lamps: int = 0
+var built_props: int = 0
 
 var build_radius: float = BUILD_RADIUS
 var unload_radius: float = UNLOAD_RADIUS
@@ -167,6 +168,7 @@ func _refresh(p: Vector2) -> void:
 			var entry: Dictionary = _chunks[key]
 			built_triangles = maxi(0, built_triangles - int(entry.get("tris", 0)))
 			built_lamps = maxi(0, built_lamps - int(entry.get("lamps", 0)))
+			built_props = maxi(0, built_props - int(entry.get("props", 0)))
 			_chunks.erase(key)
 			_store_cached(key, entry, p)
 
@@ -267,6 +269,7 @@ func _restore_cached(key: Vector2i) -> bool:
 	_chunks[key] = entry
 	built_triangles += int(entry.get("tris", 0))
 	built_lamps += int(entry.get("lamps", 0))
+	built_props += int(entry.get("props", 0))
 	return true
 
 
@@ -293,12 +296,15 @@ func _build_chunk(key: Vector2i) -> void:
 	built_triangles += tri_count
 	var lamps: int = int(result.get("lamps", 0))
 	built_lamps += lamps
+	var props: int = int(result.get("props", 0))
+	built_props += props
 	add_child(node)
 	_chunks[key] = {
 		"node": node,
 		"instance": instance,
 		"tris": tri_count,
 		"lamps": lamps,
+		"props": props,
 		"colliders": result["colliders"],
 		"body": null,
 	}
@@ -372,4 +378,5 @@ func clear_all() -> void:
 	_queue.clear()
 	built_triangles = 0
 	built_lamps = 0
+	built_props = 0
 	_center = Vector2i(999999, 999999)
