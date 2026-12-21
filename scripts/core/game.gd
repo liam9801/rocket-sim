@@ -11,6 +11,7 @@ var car: Car
 var camera_rig: CarCamera
 var chunk_manager: ChunkManager
 var traffic: TrafficManager
+var trams: TramManager
 var hud: GameHud
 var touch_controls: TouchControls
 var player: Player
@@ -466,6 +467,10 @@ func _build_traffic() -> void:
 	traffic.target = car
 	traffic.player_car = car
 	traffic.sky = sky_controller
+	trams = TramManager.new()
+	trams.name = "Trams"
+	add_child(trams)
+	trams.player = player
 
 
 func _build_ui() -> void:
@@ -3251,8 +3256,11 @@ func _selftest_tick(delta: float) -> void:
 				hud.set_cop_markers(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]))
 				var cop_ok: bool = hud.cop_marker_count() == 2
 				hud.set_cop_markers(PackedVector2Array())
+				var tram_body: RigidBody3D = trams._build_tram()
+				var tram_ok: bool = tram_body != null and tram_body.get_child_count() >= 2
+				tram_body.queue_free()
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
