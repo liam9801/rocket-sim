@@ -62,6 +62,13 @@ var _respray_hint_shown: bool = false
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
+## Photo mode: free orbit camera around Liam/car with HUD hidden.
+var _photo_mode: bool = false
+var _photo_cam: Camera3D = null
+var _photo_ui: CanvasLayer = null
+var _photo_yaw: float = 0.0
+var _photo_pitch: float = 0.35
+var _photo_dist: float = 14.0
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
@@ -511,6 +518,7 @@ func _build_ui() -> void:
 	pause_menu.quality_requested.connect(_pause_quality)
 	pause_menu.touch_controls_requested.connect(_toggle_touch_controls)
 	pause_menu.music_requested.connect(_toggle_music)
+	pause_menu.photo_requested.connect(_toggle_photo_mode)
 	pause_menu.set_music_text(_music_on)
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
@@ -598,6 +606,8 @@ func _process(delta: float) -> void:
 		_save_game()
 	if _music_player != null:
 		_music_player.stream_paused = not in_vehicle or _paused or _map_open or not _music_on
+	if _photo_mode and _photo_cam != null:
+		_update_photo_camera()
 	_update_talk_state()
 	_update_mission(delta)
 	_update_wanted(delta)
@@ -634,6 +644,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _photo_mode:
+		_handle_photo_input(event)
+		return
 	if _paused or _map_open or _shop_open or _dying_active:
 		return
 	if event.is_action_pressed("map_close") and (_talk_ped >= 0 or _talk_family >= 0):
@@ -1015,6 +1028,162 @@ func _save_music_pref() -> void:
 	cfg.load(_quality_path())
 	cfg.set_value("audio", "music_on", _music_on)
 	cfg.save(_quality_path())
+
+
+
+## Photo mode: hide the HUD/touch controls and orbit a free camera around
+## Liam (or the car, drone-style). Drag rotates, scroll/pinch zooms, the
+## on-screen buttons exit or save a PNG to the app's photo folder.
+func _toggle_photo_mode() -> void:
+	if _dying_active or _shop_open or _map_open:
+		return
+	if _photo_mode:
+		_exit_photo_mode()
+		return
+	_resume_game()
+	_photo_mode = true
+	if _photo_cam == null:
+		_photo_cam = Camera3D.new()
+		_photo_cam.name = "PhotoCamera"
+		_photo_cam.fov = 55.0
+		_photo_cam.far = 4000.0
+		add_child(_photo_cam)
+	var target_pos: Vector3 = _photo_target_pos()
+	var cam_now: Camera3D = camera_rig.camera if in_vehicle and camera_rig != null else player.camera
+	if cam_now != null:
+		var off: Vector3 = cam_now.global_position - (target_pos + Vector3(0.0, 1.0, 0.0))
+		if off.length() > 0.5:
+			_photo_yaw = atan2(off.x, off.z)
+			_photo_pitch = clampf(asin(clampf(off.normalized().y, -1.0, 1.0)), 0.03, 1.35)
+			_photo_dist = clampf(off.length(), _photo_min_dist(), 60.0)
+	if camera_rig != null:
+		camera_rig.set_active(false)
+	_photo_cam.current = true
+	if hud != null:
+		hud.visible = false
+	if touch_controls != null:
+		touch_controls.visible = false
+	_build_photo_ui()
+	_photo_ui.visible = true
+	_update_photo_camera()
+
+
+func _exit_photo_mode() -> void:
+	_photo_mode = false
+	if _photo_cam != null:
+		_photo_cam.current = false
+	if in_vehicle and camera_rig != null:
+		camera_rig.set_active(true)
+	elif player != null:
+		player.set_foot_camera_current(true)
+	if hud != null:
+		hud.visible = true
+	if touch_controls != null:
+		touch_controls.visible = true
+	if _photo_ui != null:
+		_photo_ui.visible = false
+
+
+func _photo_min_dist() -> float:
+	return 2.5
+
+
+func _photo_target_pos() -> Vector3:
+	if in_vehicle and car != null:
+		return car.global_position
+	if player != null:
+		return player.global_position
+	return Vector3.ZERO
+
+
+func _update_photo_camera() -> void:
+	var center: Vector3 = _photo_target_pos() + Vector3(0.0, 1.2, 0.0)
+	var cp: float = cos(_photo_pitch)
+	var off: Vector3 = Vector3(sin(_photo_yaw) * cp, sin(_photo_pitch), cos(_photo_yaw) * cp) * _photo_dist
+	_photo_cam.global_position = center + off
+	_photo_cam.look_at(center, Vector3.UP)
+
+
+func _handle_photo_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		_photo_yaw -= mm.relative.x * 0.005
+		_photo_pitch = clampf(_photo_pitch + mm.relative.y * 0.005, 0.03, 1.45)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event as InputEventScreenDrag
+		_photo_yaw -= sd.relative.x * 0.008
+		_photo_pitch = clampf(_photo_pitch + sd.relative.y * 0.008, 0.03, 1.45)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMagnifyGesture:
+		var mg: InputEventMagnifyGesture = event as InputEventMagnifyGesture
+		if mg.factor > 0.01:
+			_photo_dist = clampf(_photo_dist / mg.factor, _photo_min_dist(), 60.0)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_photo_dist = clampf(_photo_dist * 0.9, _photo_min_dist(), 60.0)
+			get_viewport().set_input_as_handled()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_photo_dist = clampf(_photo_dist * 1.1, _photo_min_dist(), 60.0)
+			get_viewport().set_input_as_handled()
+
+
+func _take_photo() -> bool:
+	var dir: String = "user://photos"
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+	var img: Image = get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return false
+	var path: String = "%s/photo_%d.png" % [dir, Time.get_ticks_msec() / 1000]
+	var err: Error = img.save_png(path)
+	if err == OK and hud != null:
+		hud.show_toast("PHOTO SAVED")
+	return err == OK
+
+
+func _build_photo_ui() -> void:
+	if _photo_ui != null:
+		return
+	_photo_ui = CanvasLayer.new()
+	_photo_ui.name = "PhotoUI"
+	_photo_ui.layer = 9
+	add_child(_photo_ui)
+	var hint: Label = Label.new()
+	hint.text = "PHOTO MODE · drag to orbit · scroll / pinch to zoom"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.anchor_right = 1.0
+	hint.offset_top = 10.0
+	hint.add_theme_font_size_override("font_size", 20)
+	hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	hint.add_theme_constant_override("shadow_offset_x", 2)
+	hint.add_theme_constant_override("shadow_offset_y", 2)
+	_photo_ui.add_child(hint)
+	var exit_btn: Button = Button.new()
+	exit_btn.text = "EXIT"
+	exit_btn.anchor_left = 1.0
+	exit_btn.anchor_right = 1.0
+	exit_btn.offset_left = -110.0
+	exit_btn.offset_right = -16.0
+	exit_btn.offset_top = 12.0
+	exit_btn.offset_bottom = 56.0
+	exit_btn.pressed.connect(_toggle_photo_mode)
+	_photo_ui.add_child(exit_btn)
+	var shot_btn: Button = Button.new()
+	shot_btn.text = "SAVE PHOTO"
+	shot_btn.anchor_left = 1.0
+	shot_btn.anchor_top = 1.0
+	shot_btn.anchor_right = 1.0
+	shot_btn.anchor_bottom = 1.0
+	shot_btn.offset_left = -190.0
+	shot_btn.offset_right = -24.0
+	shot_btn.offset_top = -84.0
+	shot_btn.offset_bottom = -24.0
+	shot_btn.pressed.connect(_take_photo)
+	_photo_ui.add_child(shot_btn)
+	_photo_ui.visible = false
 
 
 func _toggle_music() -> void:
@@ -2872,10 +3041,19 @@ func _selftest_tick(delta: float) -> void:
 				_toggle_music()
 				music_toggle_ok = music_toggle_ok and _music_on == music_pref_before
 				var horn_ok: bool = Sfx.stream("horn") != null
-				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok
+				_toggle_photo_mode()
+				var photo_ok: bool = _photo_mode and hud != null and not hud.visible and _photo_cam != null and _photo_cam.current
+				var yaw_before_photo: float = _photo_yaw
+				var drag_ev: InputEventMouseMotion = InputEventMouseMotion.new()
+				drag_ev.relative = Vector2(160.0, 0.0)
+				_unhandled_input(drag_ev)
+				photo_ok = photo_ok and absf(_photo_yaw - yaw_before_photo) > 0.1
+				_toggle_photo_mode()
+				photo_ok = photo_ok and not _photo_mode and hud.visible
+				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok and photo_ok
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
 				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok)])
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok)])
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()

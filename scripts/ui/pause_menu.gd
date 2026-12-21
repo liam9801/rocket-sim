@@ -12,6 +12,7 @@ signal weather_requested
 signal quality_requested
 signal touch_controls_requested
 signal music_requested
+signal photo_requested
 signal reset_car_requested
 signal quit_requested
 
@@ -97,6 +98,7 @@ func _build() -> void:
 	_add_button(box, "quality", "QUALITY: HIGH", func() -> void: quality_requested.emit())
 	_add_button(box, "touch", "TOUCH CONTROLS: OFF", func() -> void: touch_controls_requested.emit())
 	_add_button(box, "music", "MUSIC: ON", func() -> void: music_requested.emit())
+	_add_button(box, "photo", "PHOTO MODE", func() -> void: photo_requested.emit())
 	_add_button(box, "reset", "RESET TO ROAD", func() -> void: reset_car_requested.emit())
 	_add_button(box, "help", "HELP", func() -> void: show_help())
 	_add_button(box, "quit", "QUIT TO DESKTOP", func() -> void: quit_requested.emit())
