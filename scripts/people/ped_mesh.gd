@@ -40,6 +40,8 @@ var _talking: bool = false
 var _umbrella: Node3D = null
 var _umbrella_on: bool = false
 var _bag: Node3D = null
+var _guitar: Node3D = null
+var _busking: bool = false
 
 
 func _make_limb(parent: Node3D, position: Vector3, kit: MeshKit, node_name: String) -> Node3D:
@@ -152,6 +154,18 @@ func setup(jacket: Color, pants: Color, skin: Color, hair: Color, is_cop: bool, 
 		bag_kit.box(Vector3(0.27, 0.34, 0.15), Vector3(0.0, -0.80, 0.0), bag_col)
 		bag_kit.box(Vector3(0.28, 0.07, 0.16), Vector3(0.0, -0.60, 0.0), bag_col.darkened(0.25))
 		bag_kit.commit(_bag, 0.85, 0.0, true, "BagMesh")
+
+	# Busker guitar (style 4): warm body, neck and dark sound hole, cradled
+	# at the chest. The manager/game poses the strumming arm (set_busking).
+	if not is_cop and style == 4:
+		_guitar = Node3D.new()
+		_guitar.name = "Guitar"
+		_root.add_child(_guitar)
+		var gkit: MeshKit = MeshKit.new()
+		gkit.box(Vector3(0.44, 0.52, 0.15), Vector3(0.06, 1.06, -0.26), Color(0.55, 0.32, 0.14), Vector3(0.28, 0.0, 0.12))
+		gkit.box(Vector3(0.17, 0.17, 0.03), Vector3(0.03, 1.13, -0.345), Color(0.10, 0.06, 0.04), Vector3(0.28, 0.0, 0.12))
+		gkit.box(Vector3(0.07, 0.58, 0.05), Vector3(0.24, 1.47, -0.30), Color(0.35, 0.20, 0.10), Vector3(0.28, 0.0, -0.55))
+		gkit.commit(_guitar, 0.55, 0.0, true, "GuitarMesh")
 
 
 ## Head, face, hair / headwear. Front of the face is local -Z.
@@ -361,6 +375,14 @@ func set_umbrella(on: bool) -> bool:
 	return true
 
 
+func set_busking(on: bool) -> void:
+	_busking = on
+
+
+func has_guitar() -> bool:
+	return _guitar != null
+
+
 func has_bag() -> bool:
 	return _bag != null
 
@@ -444,6 +466,10 @@ func animate(delta: float, speed: float, fighting: bool, punch_t: float, down: b
 		arm_r_target = lerpf(arm_r_target, 2.72 - shake, _hands_up_blend)
 		arm_l_z = lerpf(arm_l_z, -0.30, _hands_up_blend)
 		arm_r_z = lerpf(arm_r_z, 0.30, _hands_up_blend)
+	if _busking and not _down and not fighting and not panic:
+		# strumming right arm over the guitar body
+		arm_r_target = 0.9 + sin(_time * 8.5) * 0.2
+		arm_r_z = 0.10
 	if _umbrella_on and not fighting and not panic and _hands_up_blend < 0.05:
 		# right arm up holding the umbrella shaft
 		arm_r_target = 2.3

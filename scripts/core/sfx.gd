@@ -78,6 +78,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_thunder()
 		"gull_cry":
 			return _build_gull_cry()
+		"pluck":
+			return _build_pluck()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -646,6 +648,19 @@ static func _build_gull_cry() -> AudioStreamWAV:
 		var env: float = sin(chirp_t * PI)
 		out[i] = (sin(phase) * 0.7 + sin(phase * 2.0) * 0.2) * env * (1.0 - t / dur * 0.3)
 	return _finish(out, 0.4)
+
+
+## One plucked guitar note (pitch-shifted per note by the caller):
+## a bright attack decaying over half a second.
+static func _build_pluck() -> AudioStreamWAV:
+	var dur: float = 0.5
+	var out: PackedFloat32Array = _make_out(dur)
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = exp(-t * 9.0)
+		var v: float = sin(t * TAU * 220.0) * 0.75 + sin(t * TAU * 440.0) * 0.30 + sin(t * TAU * 660.0) * 0.12
+		out[i] = v * env * clampf(t / 0.004, 0.0, 1.0)
+	return _finish(out, 0.5)
 
 
 static func _build_splash() -> AudioStreamWAV:

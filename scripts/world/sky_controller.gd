@@ -247,6 +247,7 @@ func apply() -> void:
 		sky_material.set_shader_parameter("moon_amount", moon_amount)
 		sky_material.set_shader_parameter("cloud_amount", cloud_amount)
 		sky_material.set_shader_parameter("cloud_sharpness", lerpf(0.5, 0.28, rain_amount))
+	sky_material.set_shader_parameter("shooting", clampf(night * (1.0 - cloud_amount * 0.8) * (1.0 - rain_amount), 0.0, 1.0))
 	_rainbow_target = clampf(daylight - 0.15, 0.0, 1.0) * clampf(wetness * 2.2, 0.0, 1.0) * clampf(1.0 - rain_amount * 6.0, 0.0, 1.0)
 	if absf(_rainbow - _last_rainbow) > 0.01:
 		_last_rainbow = _rainbow

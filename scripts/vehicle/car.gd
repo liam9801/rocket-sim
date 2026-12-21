@@ -237,6 +237,10 @@ var handling_steer: float = 1.0
 ## the car. Factors multiply the profile values at their use sites, so
 ## reapplying a handling profile after a steal never wipes them.
 var mod_engine: int = 0
+var mod_neon: int = 0
+var _underglow: MeshInstance3D = null
+var _underglow_mat: StandardMaterial3D = null
+var _underglow_t: float = 0.0
 var mod_grip: int = 0
 var mod_armor: int = 0
 var _contact_impact: float = 0.0
@@ -502,6 +506,7 @@ func _physics_process(delta: float) -> void:
 	_update_fx(delta)
 	_update_tyre_fx(delta)
 	_update_spray(delta)
+	_update_underglow(delta)
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
 	if _audio != null:
@@ -790,6 +795,8 @@ const MOD_ARMOR_FACTORS: Array[float] = [1.0, 0.85, 0.70, 0.55]
 const MOD_ENGINE_PRICES: Array[int] = [600, 1200, 2400]
 const MOD_GRIP_PRICES: Array[int] = [500, 1000, 2000]
 const MOD_ARMOR_PRICES: Array[int] = [500, 1100, 2200]
+const MOD_NEON_PRICES: Array[int] = [400, 800, 1200]
+const NEON_COLORS: Array[Color] = [Color(0.20, 0.90, 1.00), Color(1.00, 0.25, 0.85), Color(1.00, 0.75, 0.25)]
 
 
 func mod_level(kind: String) -> int:
@@ -800,6 +807,8 @@ func mod_level(kind: String) -> int:
 			return mod_grip
 		"armor":
 			return mod_armor
+		"neon":
+			return mod_neon
 	return 0
 
 
@@ -815,6 +824,8 @@ func mod_price(kind: String) -> int:
 			return MOD_GRIP_PRICES[lvl]
 		"armor":
 			return MOD_ARMOR_PRICES[lvl]
+		"neon":
+			return MOD_NEON_PRICES[lvl]
 	return -1
 
 
@@ -842,15 +853,20 @@ func apply_mod(kind: String) -> bool:
 			mod_grip += 1
 		"armor":
 			mod_armor += 1
+		"neon":
+			mod_neon += 1
 		_:
 			return false
+	_refresh_underglow()
 	return true
 
 
-func set_mods(engine: int, grip: int, armor: int) -> void:
+func set_mods(engine: int, grip: int, armor: int, neon: int = 0) -> void:
 	mod_engine = clampi(engine, 0, MOD_MAX_LEVEL)
 	mod_grip = clampi(grip, 0, MOD_MAX_LEVEL)
 	mod_armor = clampi(armor, 0, MOD_MAX_LEVEL)
+	mod_neon = clampi(neon, 0, MOD_MAX_LEVEL)
+	_refresh_underglow()
 
 
 ## Take over a stolen traffic / police car: same physics car, new paint and spot.
@@ -1465,6 +1481,25 @@ func _build_fx() -> void:
 	_fx_smoke_mat = _fx_material(Color(0.62, 0.63, 0.64), 0.42)
 	_fx_dust_mat = _fx_material(Color(0.55, 0.48, 0.36), 0.38)
 	_fx_engine_mat = _fx_material(Color(0.20, 0.20, 0.21), 0.52)
+	# Neon underglow kit (mod shop): an additive ground-hugging quad,
+	# parked in world space by _update_underglow. Hidden until fitted.
+	_underglow_mat = StandardMaterial3D.new()
+	_underglow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_underglow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_underglow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_underglow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_underglow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_underglow_mat.albedo_color = Color(0.20, 0.90, 1.00, 0.35)
+	_underglow = MeshInstance3D.new()
+	var ugm := QuadMesh.new()
+	ugm.size = Vector2(2.3, 4.8)
+	_underglow.mesh = ugm
+	_underglow.material_override = _underglow_mat
+	_underglow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_underglow.top_level = true
+	_underglow.visible = false
+	add_child(_underglow)
+	_refresh_underglow()
 	_fx_spark_mesh = BoxMesh.new()
 	_fx_spark_mesh.size = Vector3(0.045, 0.045, 0.17)
 	# Smoke and dust are soft camera-facing quads: two triangles instead of a
@@ -1865,6 +1900,39 @@ func _update_spray(delta: float) -> void:
 	var vel: Vector3 = rear.normalized() * speed_mps * 0.14 + linear_velocity * 0.22 \
 		+ Vector3(randf_range(-0.4, 0.4), randf_range(0.5, 1.0), randf_range(-0.4, 0.4))
 	_spawn_smoke_puff(pos, vel, randf_range(0.40, 0.70), _fx_dust_mat, randf_range(0.35, 0.55), 2.4)
+
+
+## Neon underglow state: shown once a kit is fitted, recoloured per level
+## (cyan, magenta, gold). Called on fit and at build.
+func _refresh_underglow() -> void:
+	if _underglow == null or _underglow_mat == null:
+		return
+	_underglow.visible = mod_neon > 0
+	if mod_neon > 0:
+		var c: Color = NEON_COLORS[clampi(mod_neon - 1, 0, NEON_COLORS.size() - 1)]
+		_underglow_mat.albedo_color = Color(c.r, c.g, c.b, 0.35)
+
+
+func underglow_visible() -> bool:
+	return _underglow != null and _underglow.visible
+
+
+## Park the glow quad under the car on the road surface, angled with it,
+## breathing gently. World-space so it hugs ramps and tracks jumps.
+func _update_underglow(delta: float) -> void:
+	if _underglow == null or _underglow_mat == null:
+		return
+	_underglow.visible = mod_neon > 0
+	if not _underglow.visible:
+		return
+	_underglow_t += delta
+	var p2: Vector2 = Vector2(global_position.x, global_position.z)
+	var gy: float = WorldData.driving_surface_height(p2)
+	var fwd: Vector3 = -global_transform.basis.z
+	_underglow.global_position = Vector3(p2.x, gy + 0.05, p2.y)
+	_underglow.rotation = Vector3(-PI * 0.5, atan2(fwd.x, fwd.z), 0.0)
+	var c: Color = _underglow_mat.albedo_color
+	_underglow_mat.albedo_color = Color(c.r, c.g, c.b, 0.30 + 0.07 * sin(_underglow_t * 3.0))
 
 
 ## Subtle exhaust puffs while the engine works: gentle streaks at low

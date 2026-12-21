@@ -96,6 +96,10 @@ var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
 var _pigeon_t: float = 0.0
+var _busker: PedMesh = null
+var _busker_note_timer: float = 0.0
+var _busker_note_idx: int = 0
+var _busker_notes_played: int = 0
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -463,6 +467,7 @@ func _build_world_life() -> void:
 	_build_lighthouse()
 	_build_steam_vents()
 	_build_pigeons()
+	_build_busker()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -746,6 +751,7 @@ func _physics_process(_delta: float) -> void:
 	_update_lighthouse(_delta)
 	_update_steam(_delta)
 	_update_pigeons(_delta)
+	_update_busker(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -1455,7 +1461,7 @@ func _save_game(force: bool = false) -> void:
 	cfg.set_value("save", "player_yaw", player.look_yaw)
 	cfg.set_value("save", "in_vehicle", in_vehicle)
 	cfg.set_value("save", "car_transform", car.global_transform)
-	cfg.set_value("save", "car_mods", [car.mod_engine, car.mod_grip, car.mod_armor])
+	cfg.set_value("save", "car_mods", [car.mod_engine, car.mod_grip, car.mod_armor, car.mod_neon])
 	if sky_controller != null:
 		cfg.set_value("save", "time_of_day", sky_controller.time_of_day)
 		cfg.set_value("save", "weather", int(sky_controller.weather))
@@ -1506,7 +1512,7 @@ func _load_game(force: bool = false) -> bool:
 	car.speed_kmh = 0.0
 	var car_mods: Array = cfg.get_value("save", "car_mods", [0, 0, 0]) as Array
 	if car_mods.size() >= 3:
-		car.set_mods(int(car_mods[0]), int(car_mods[1]), int(car_mods[2]))
+		car.set_mods(int(car_mods[0]), int(car_mods[1]), int(car_mods[2]), int(car_mods[3]) if car_mods.size() >= 4 else 0)
 	var player_pos: Vector3 = cfg.get_value("save", "player_pos", player.global_position) as Vector3
 	var player_yaw: float = float(cfg.get_value("save", "player_yaw", 0.0))
 	if was_in_vehicle:
@@ -2514,6 +2520,43 @@ func _update_pigeons(delta: float) -> void:
 				node.rotation.z = 0.0
 
 
+## Street busker by the pigeons: guitar out, strumming arm going, a quiet
+## pentatonic riff drifting over the plaza when Liam is close enough to hear.
+func _build_busker() -> void:
+	if _pigeons.is_empty():
+		return
+	_busker = PedMesh.new()
+	_busker.setup(Color(0.55, 0.30, 0.18), Color(0.25, 0.22, 0.30), Color(0.72, 0.52, 0.38), Color(0.15, 0.10, 0.08), false, 4, 42)
+	_busker.set_busking(true)
+	var bp: Vector2 = Vector2(_pigeon_home.x + 3.4, _pigeon_home.z + 1.6)
+	_busker.position = Vector3(bp.x, WorldData.driving_surface_height(bp), bp.y)
+	_busker.rotation.y = -0.7
+	add_child(_busker)
+
+
+## Strum animation plus notes when the player is within earshot (or forced
+## by the self-test). Volume falls off with distance.
+func _update_busker(delta: float, force_audible: bool = false) -> void:
+	if _busker == null:
+		return
+	_busker.animate(delta, 0.0, false, 0.0, false, false)
+	_busker_note_timer -= delta
+	if _busker_note_timer > 0.0:
+		return
+	_busker_note_timer = 0.32
+	var dist: float = 999.0
+	if player != null:
+		dist = player.global_position.distance_to(_busker.global_position)
+	if not force_audible and dist > 22.0:
+		return
+	var melody: Array[int] = [0, 4, 7, 4, 9, 7, 4, 2, 0, 4, 7, 11, 9, 7, 4, 2]
+	var semi: int = melody[_busker_note_idx % melody.size()]
+	_busker_note_idx += 1
+	var vol: float = -9.0 if force_audible else lerpf(-26.0, -9.0, clampf(1.0 - dist / 22.0, 0.0, 1.0))
+	Sfx.play(self, "pluck", vol, pow(2.0, float(semi) / 12.0))
+	_busker_notes_played += 1
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -2590,17 +2633,19 @@ func _mod_display_name(kind: String) -> String:
 			return "Grip & Brakes Upgrade"
 		"armor":
 			return "Armour Upgrade"
+		"neon":
+			return "Neon Underglow"
 	return kind.to_upper()
 
 
-## Rows for the ModShopUI: respray first, then the three upgrade lines.
+## Rows for the ModShopUI: respray first, then the four upgrade lines.
 func mod_rows() -> Array:
 	var rows: Array = []
 	if car == null or not is_instance_valid(car):
 		return rows
 	rows.append({"id": "respray", "name": "Respray", "desc": "New paint, repairs, clears wanted", "price": RESPRAY_PRICE, "state": ""})
-	var kinds: Array[String] = ["engine", "grip", "armor"]
-	var descs: Dictionary = {"engine": "More power and a longer top end", "grip": "Stickier tyres, later braking", "armor": "Reinforced panels, less crash damage"}
+	var kinds: Array[String] = ["engine", "grip", "armor", "neon"]
+	var descs: Dictionary = {"engine": "More power and a longer top end", "grip": "Stickier tyres, later braking", "armor": "Reinforced panels, less crash damage", "neon": "Glowing underbody kit in three colours"}
 	for kind: String in kinds:
 		var price: int = car.mod_price(kind)
 		rows.append({
@@ -3709,6 +3754,12 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var busker_ok: bool = _busker != null and _busker.has_guitar()
+				if busker_ok:
+					_busker_note_timer = 0.0
+					var notes0: int = _busker_notes_played
+					_update_busker(0.1, true)
+					busker_ok = _busker_notes_played == notes0 + 1
 				var bag_ok: bool = false
 				var bag_ped := PedMesh.new()
 				bag_ped.setup(Color(0.5, 0.5, 0.5), Color(0.2, 0.2, 0.2), Color(0.7, 0.5, 0.4), Color(0.1, 0.1, 0.1), false, 3, 7)
@@ -3736,11 +3787,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -4101,15 +4152,18 @@ func _selftest_tick(delta: float) -> void:
 						var r4: Dictionary = buy_car_mod("engine")
 						var r5: Dictionary = buy_car_mod("grip")
 						var r6: Dictionary = buy_car_mod("armor")
+						car.apply_mod("neon")
+						car.apply_mod("neon")
+						var neon_ok: bool = car.mod_neon == 2 and car.underglow_visible() and car.mod_price("neon") == 1200
 						mod_ok = bool(r1.get("ok", false)) and bool(r2.get("ok", false)) and bool(r3.get("ok", false)) \
 							and not bool(r4.get("ok", false)) and bool(r5.get("ok", false)) and bool(r6.get("ok", false)) \
 							and car.mod_engine == 3 and car.mod_grip == 1 and car.mod_armor == 1 \
 							and car.mod_factor("engine") > 1.39 and car.mod_factor("grip") > 1.09 and car.mod_factor("armor") < 0.86 \
-							and mod_rows().size() == 4 and mod_shop_available()
+							and mod_rows().size() == 5 and mod_shop_available() and neon_ok
 						player.change_cash(-player.cash, "test")
 						var r7: Dictionary = buy_car_mod("grip")
 						mod_ok = mod_ok and not bool(r7.get("ok", false)) and car.mod_grip == 1
-						car.set_mods(0, 0, 0)
+						car.set_mods(0, 0, 0, 0)
 						player.change_cash(mod_cash0 - player.cash, "test")
 				var near_ok: bool = false
 				var ng_fwd: Vector2 = Vector2(1.0, 0.0)
@@ -4566,14 +4620,18 @@ func _selftest_graphics() -> bool:
 	var gullcry_ok: bool = Sfx.stream("gull_cry") != null and Sfx.stream("gull_cry").data.size() > 44100
 	var cones_n: int = chunk_manager.built_cones
 	var cones_ok: bool = cones_n > 0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d atlas_ms=%.1f" % [
+	# Shooting-star uniform round-trips on the sky material.
+	sky_material.set_shader_parameter("shooting", 0.7)
+	var shooting_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("shooting")), 0.7)
+	sky_material.set_shader_parameter("shooting", 0.0)
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n,
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

@@ -17,6 +17,7 @@ uniform float cloud_sharpness : hint_range(0.0, 1.0) = 0.5;
 uniform float cloud_speed = 0.0035;
 uniform float star_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float rainbow : hint_range(0.0, 1.0) = 0.0;
+uniform float shooting : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
@@ -187,6 +188,27 @@ void sky() {
 		if (low_detail < 0.5) {
 			float band = vnoise(vec2(dir.x * 1.9 + dir.y * 1.1, dir.z * 1.9 - dir.y * 0.7) * 2.3);
 			col += vec3(0.20, 0.26, 0.42) * smoothstep(0.50, 0.88, band) * star_amount * 0.20 * smoothstep(0.05, 0.40, up);
+		}
+	}
+
+	// Occasional shooting star on clear nights: a bright head sweeps a
+	// short streak across a hashed patch of sky every ~9 seconds.
+	if (shooting > 0.01 && low_detail < 0.5 && up > 0.05) {
+		float cycle = TIME / 9.0;
+		float seg = floor(cycle);
+		float frac = fract(cycle);
+		float hseg = hash21(vec2(seg, 7.7));
+		if (hseg > 0.45) {
+			vec2 mdir = normalize(vec2(0.85, 0.4));
+			vec2 sorigin = vec2(hseg * 9.0 - 4.5, fract(hseg * 7.31) * 5.0 - 2.5);
+			vec2 sp = dir.xz / (up + 0.24);
+			vec2 rel = sp - sorigin;
+			float u: float = dot(rel, mdir);
+			float lat: float = abs(dot(rel, vec2(-mdir.y, mdir.x)));
+			float head: float = frac * 6.0;
+			float streak: float = smoothstep(0.055, 0.0, lat) * smoothstep(0.5, 0.0, head - u) * step(0.0, u) * step(u, head);
+			float fade: float = (1.0 - frac) * smoothstep(0.0, 0.06, frac);
+			col += vec3(0.90, 0.95, 1.0) * streak * fade * shooting * 2.4;
 		}
 	}
 
