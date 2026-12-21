@@ -22,21 +22,22 @@ varying float v_class;
 varying float v_surface;
 varying float v_width;
 
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+
 float hash21(vec2 p) {
 	p = fract(p * vec2(234.34, 435.345));
 	p += dot(p, p + 34.23);
 	return fract(p.x * p.y);
 }
 
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+// Tileable noise atlas (WorldTextures.noise_atlas). Sampling world metres as
+// `p / 32.0` gives one texture tap with four scales at once: R is the finest
+// (as fine as the old hash noise at the same input), B is half that scale, G a
+// quarter and A about a sixth. Two taps on Low and four on High replace every
+// field the old shader computed with up to nine hash-noise calls in the wet
+// (eight when dry).
+vec4 ntex(vec2 p) {
+	return texture(noise_tex, p * (1.0 / 32.0));
 }
 
 void vertex() {
@@ -54,26 +55,28 @@ void fragment() {
 	float width = v_width * 30.0;
 	vec2 wp = world_pos.xz;
 
-	float grain = vnoise(wp * 1.6);
-	// Low keeps one macro lookup; High blends a second, lower-frequency one.
-	float macro = vnoise(wp * 0.075 + 11.0);
-	if (low_detail < 0.5) {
-		grain = grain * 0.55 + vnoise(wp * 4.7) * 0.45;
-		macro = macro * 0.65 + vnoise(wp * 0.041 + 2.0) * 0.35;
-	}
+	// Fine grain tap and broad macro tap. Each blends two channels so even
+	// Low gets two noise scales from the same two texture taps.
+	vec4 n_fine = ntex(wp * 1.6);
+	vec4 n_macro = ntex(wp * 0.075 + 11.0);
+	float grain = n_fine.r * 0.55 + n_fine.b * 0.45;
+	float macro = n_macro.r * 0.65 + n_macro.b * 0.35;
 
 	vec3 base = asphalt_color * (0.78 + 0.42 * grain);
 	// sun-bleached, lightly worn blotches
 	base = mix(base, base * 1.28 + vec3(0.012, 0.012, 0.013), smoothstep(0.55, 0.90, macro) * 0.55);
 	if (low_detail < 0.5) {
-		// Resurfaced patches (large darker rectangles with soft, noise-warped edges).
-		float patch = smoothstep(0.70, 0.78, vnoise(wp * 0.028 + 19.0));
+		// One extra tap: R carries the crack field at 0.46 /m and G its broad
+		// mask at 0.115 /m. The patch field comes from the macro tap's A
+		// channel (about 0.012 /m), so resurfaced stretches stay large.
+		vec4 n_crack = ntex(wp * 0.46 + 7.0);
+		float patch = smoothstep(0.70, 0.78, n_macro.a);
 		vec3 patch_col = base * 0.80 + vec3(0.010, 0.011, 0.013);
 		base = mix(base, patch_col, patch * 0.62);
 
-		// Hairline cracks and dark tar repair seams share two noise fields.
-		float crack_n = vnoise(wp * 0.46 + 7.0);
-		float crack_mask = vnoise(wp * 0.11 + 31.0);
+		// Hairline cracks and dark tar repair seams share the crack field.
+		float crack_n = n_crack.r;
+		float crack_mask = n_crack.g;
 		float crack = (1.0 - smoothstep(0.0, 0.026, abs(crack_n - 0.5))) * smoothstep(0.48, 0.68, crack_mask);
 		base *= 1.0 - 0.32 * crack;
 		float seam = (1.0 - smoothstep(0.0, 0.014, abs(crack_n - 0.83))) * smoothstep(0.54, 0.70, crack_mask);
@@ -89,6 +92,10 @@ void fragment() {
 	float track = smoothstep(0.10, 0.0, abs(u - 0.27)) + smoothstep(0.10, 0.0, abs(u - 0.73));
 	base *= 1.0 - 0.18 * clamp(track, 0.0, 1.0);
 	base *= 1.0 - 0.07 * smoothstep(0.10, 0.0, abs(u - 0.5)) * smoothstep(0.45, 0.80, macro);
+	// Grime and rubber collect at the kerb edge of the carriageway; a cheap
+	// dark band there gives the lane more depth (no extra noise lookups).
+	float edge_grime = 1.0 - smoothstep(0.008, 0.038, min(u, 1.0 - u));
+	base *= 1.0 - 0.16 * edge_grime;
 
 	// surface variety
 	if (v_surface > 0.25 && v_surface < 0.75) {
@@ -100,7 +107,9 @@ void fragment() {
 	// ---- markings -------------------------------------------------------
 	// Every real street gets solid white edge lines so the carriageway reads
 	// clearly against the pale footpaths and the grass. Wider roads add dashed
-	// lane dividers and a centre line.
+	// lane dividers. Main roads (OSM class 1-3) carry a solid double centre
+	// line; local streets carry a dashed centre line.
+	float main_road = step(0.001, v_class) * step(v_class, 0.40);
 	float line = 0.0;
 	if (width > 2.5) {
 		// Solid white edge lines sit just inside both sides of the carriageway.
@@ -112,13 +121,20 @@ void fragment() {
 			float lanes = clamp(floor(width / 3.4), 1.0, 6.0);
 			for (int i = 1; i < 6; i++) {
 				float lane_u = float(i) / lanes;
-				if (lane_u < 0.97) {
+				float off_centre = step(0.02, abs(lane_u - 0.5));
+				if (lane_u < 0.97 && (main_road < 0.5 || off_centre > 0.5)) {
 					float d_lane = abs(u - lane_u);
 					float lane_line = (1.0 - smoothstep(0.007, 0.016, d_lane)) * dash;
 					line = max(line, lane_line);
 				}
 			}
-			if (width < 9.5) {
+			if (main_road > 0.5) {
+				// Solid double centre line: two 11 cm lines with a 10 cm gap,
+				// sized in real metres whatever the road width is.
+				float u_m = 1.0 / max(width, 1.0);
+				float d_mid = min(abs(u - (0.5 - 0.105 * u_m)), abs(u - (0.5 + 0.105 * u_m)));
+				line = max(line, 1.0 - smoothstep(0.030 * u_m, 0.055 * u_m, d_mid));
+			} else if (width < 9.5) {
 				float d_mid = abs(u - 0.5);
 				line = max(line, (1.0 - smoothstep(0.011, 0.023, d_mid)) * dash);
 			}
@@ -127,7 +143,7 @@ void fragment() {
 	// worn paint: a little grain breaks the line up, but it stays bright
 	float line_wear = 0.86 + 0.14 * grain;
 	if (low_detail < 0.5) {
-		line_wear *= 0.86 + 0.14 * smoothstep(0.24, 0.56, vnoise(wp * 2.6 + 13.0));
+		line_wear *= 0.86 + 0.14 * smoothstep(0.24, 0.56, ntex(wp * 2.6 + 13.0).r);
 	}
 	line *= line_wear;
 
@@ -137,7 +153,7 @@ void fragment() {
 	if (wetness > 0.01) {
 		float puddle = 0.0;
 		if (low_detail < 0.5) {
-			puddle = smoothstep(0.60, 0.78, vnoise(wp * 0.085 + 3.0)) * wetness;
+			puddle = smoothstep(0.60, 0.78, n_macro.g) * wetness;
 		} else {
 			// Low reuses the macro field for puddles: one less noise lookup on
 			// full-screen road pixels.
@@ -147,7 +163,7 @@ void fragment() {
 		wet = clamp(puddle + damp * 0.55, 0.0, 1.0);
 	}
 
-	vec3 col = mix(base, line_color * (0.90 + 0.12 * grain), line);
+	vec3 col = mix(base, line_color * (0.93 + 0.09 * grain), line);
 	// Wet asphalt darkens and picks up a cool sky sheen; puddles are darkest.
 	col = mix(col, col * 0.56, clamp(wet + damp * 0.30, 0.0, 1.0));
 	col = mix(col, wet_tint * 0.72, wet * 0.20);

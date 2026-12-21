@@ -20,12 +20,20 @@ const PATH_Y: float = 0.085
 const KERB_Y: float = 0.15
 const KERB_WIDTH: float = 0.34
 const KERB_COLOR: Color = Color(0.62, 0.61, 0.58)
-const MAX_STREET_TREES: int = 5
+const MAX_STREET_TREES: int = 8
 const GRASS_SPACING: float = 5.5
 const GRASS_CHANCE: float = 0.30
 const SHRUB_CHANCE: float = 0.008
-const MAX_GRASS_TUFTS: int = 36
-const MAX_SHRUBS: int = 3
+const MAX_GRASS_TUFTS: int = 56
+const MAX_SHRUBS: int = 5
+## Street lamps on the footpath edge of streets with footpaths (class 2-5).
+const MAX_STREET_LAMPS: int = 8
+const LAMP_SPACING: float = 34.0
+const LAMP_CHANCE: float = 0.62
+const LAMP_HEIGHT: float = 6.3
+const LAMP_ARM: float = 1.55
+const LAMP_POOL_ALONG: float = 4.2
+const LAMP_POOL_ACROSS: float = 3.2
 
 # Wall colour palettes give every building its own paint job instead of one
 # fixed colour per kind (GTA-style street variety, no texture files).
@@ -136,6 +144,8 @@ const ROOF_STYLE_COLORS: Array[Color] = [
 var road_st: SurfaceTool = SurfaceTool.new()
 var flat_st: SurfaceTool = SurfaceTool.new()
 var building_st: SurfaceTool = SurfaceTool.new()
+## Additive lamp light pools and lamp lenses (faded by night in the shader).
+var glow_st: SurfaceTool = SurfaceTool.new()
 var colliders: Array[Dictionary] = []
 
 var _world: Node
@@ -143,11 +153,12 @@ var _vertex_counts: Dictionary = {}
 var _street_trees: int = 0
 var _grass_tufts: int = 0
 var _shrubs: int = 0
+var _street_lamps: int = 0
 
 
 func _init(world_ref: Node) -> void:
 	_world = world_ref
-	for st: SurfaceTool in [road_st, flat_st, building_st]:
+	for st: SurfaceTool in [road_st, flat_st, building_st, glow_st]:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
@@ -161,8 +172,9 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_street_trees = 0
 	_grass_tufts = 0
 	_shrubs = 0
+	_street_lamps = 0
 	for idx: Variant in data["roads"] as Array:
-		_build_road(_world.roads[int(idx)] as RoadData, padded, rect)
+		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
 	for idx: Variant in data["green"] as Array:
 		var entry: Dictionary = (_world.green[int(idx)] as Dictionary)
 		var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
@@ -186,18 +198,22 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
 
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders}
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps}
 
 
 # ---------------------------------------------------------------------------
 # Roads
 # ---------------------------------------------------------------------------
 
-func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
+func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int = 0) -> void:
 	var pieces: Array = _clip_polyline(road.points, road.heights, rect)
 	if pieces.is_empty():
 		return
 	var half: float = road.width * 0.5
+	# Each carriageway sits a few millimetres above or below its neighbours
+	# (main roads on top, then by index), so roads that cross at a junction
+	# never z-fight. Driving heights come from WorldData, not from this lift.
+	var lift: float = ROAD_Y + _road_lift(road, road_index)
 	var surface_color: Color = Color(
 		float(road.road_class) / 8.0,
 		float(road.surface) / 2.0,
@@ -210,7 +226,8 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 		var ys: PackedFloat32Array = p["ys"] as PackedFloat32Array
 		if pts.size() < 2:
 			continue
-		_ribbon(road_st, pts, ys, -half, half, ROAD_Y, surface_color)
+		_ribbon(road_st, pts, ys, -half, half, lift, surface_color)
+		_build_junction_paint(road, pts, half, lift)
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
@@ -233,6 +250,164 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2) -> void:
 				_wall(flat_st, rp, ry, -half, ROAD_Y, WALK_Y, kerb_color, true)
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
+		_build_street_lamps(pieces, road, half, lift, chunk_rect)
+
+
+## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
+## for more important roads and spread over 16 steps by road index, so two roads
+## that cross at a junction almost never share a height. Driving heights come
+## from WorldData, not from this lift.
+func _road_lift(road: RoadData, road_index: int) -> float:
+	var class_part: float = clampf(6.0 - float(road.road_class), 0.0, 4.0) * 0.002
+	return class_part + float((road_index * 7 + 3) % 16) * 0.0004
+
+
+## Zebra crossing and stop line on the approach to a junction for local
+## streets (class 3-5). They are flat, pale vertex-coloured quads just above
+## the carriageway, merged into the same flat surface as the footpaths, so
+## they add no draw calls and no materials. Main roads keep their lane lines
+## only; bridges and dead ends get nothing.
+func _build_junction_paint(road: RoadData, pts: PackedVector2Array, half: float, lift: float) -> void:
+	if road.road_class < 3 or road.road_class > 5 or road.is_bridge or not road.is_drivable():
+		return
+	if road.width < 4.6 or road.width > 15.0 or road.length < 16.0:
+		return
+	for at_start: bool in [true, false]:
+		var end_pt: Vector2 = pts[0] if at_start else pts[pts.size() - 1]
+		var road_end: Vector2 = road.points[0] if at_start else road.points[road.points.size() - 1]
+		if end_pt.distance_squared_to(road_end) > 0.01:
+			continue
+		if not _junction_end(road, at_start):
+			continue
+		# The piece must run far enough into the chunk for the paint to fit.
+		var piece_len: float = 0.0
+		for i in range(pts.size() - 1):
+			piece_len += pts[i].distance_to(pts[i + 1])
+		if piece_len < 24.0:
+			continue
+		# Walk in from the road end and remember the farthest point still on
+		# another carriageway: that is the edge of the junction mouth. The
+		# mouth is not always square to the road (a street can join at an
+		# angle or clip the side of a wide crossing), so take the last hit
+		# rather than the first clear sample.
+		var mouth: float = -1.0
+		var d: float = 0.5
+		while d <= 16.0:
+			var step_pt: Array = _inward_point(pts, at_start, d)
+			var q: Vector2 = step_pt[0] as Vector2
+			if (step_pt[1] as Vector2) == Vector2.ZERO:
+				break
+			if _world.on_other_road(q, road, 0.25):
+				mouth = d
+			d += 0.5
+		if mouth < 0.0:
+			continue
+		# Paint window: zebra (2.6 m), a 0.35 m gap and the 0.4 m stop line.
+		var window_len: float = 3.35
+		var z0: float = mouth + 0.6
+		var limit: float = minf(16.0, piece_len - 1.0)
+		# Slide the paint further in until no part of it touches another
+		# carriageway: a side street joining at an angle can cover one half
+		# of the road while the centre line stays clear.
+		while z0 + window_len <= limit and not _paint_window_clear(road, pts, at_start, z0, z0 + window_len):
+			z0 += 0.5
+		if z0 + window_len > limit:
+			continue
+		var z1: float = z0 + 2.6
+		var paint: Color = Color(0.88, 0.88, 0.84)
+		var y: float = lift + 0.012
+		# Zebra stripes run along the road and repeat across its width.
+		var stripe_w: float = 0.46
+		var gap_w: float = 0.46
+		var usable: float = road.width - 0.8
+		var stripes: int = int(floor((usable + gap_w) / (stripe_w + gap_w)))
+		if stripes >= 2:
+			var span: float = float(stripes) * stripe_w + float(stripes - 1) * gap_w
+			var lat: float = -span * 0.5 + stripe_w * 0.5
+			for s in range(stripes):
+				_paint_bar(pts, at_start, z0, z1, lat, stripe_w, y, paint)
+				lat += stripe_w + gap_w
+		# Stop line across the left half of the approach (left-hand traffic).
+		var stop_lat: float = (half - 0.45 + 0.55) * 0.5
+		var stop_w: float = maxf(1.0, half - 0.45 - 0.55)
+		_paint_bar(pts, at_start, z1 + 0.35, z1 + 0.75, stop_lat, stop_w, y, paint)
+
+
+## True when the whole paint window [d0, d1] across the road width lies clear
+## of every other carriageway. The sample grid is finer than the paint and
+## asks for a 0.55 m gap instead of the 0.25 m a bar needs, so a curved road
+## chord or a crossing street's corner cannot slip between samples.
+func _paint_window_clear(road: RoadData, pts: PackedVector2Array, at_start: bool, d0: float, d1: float) -> bool:
+	var half: float = road.width * 0.5 - 0.2
+	var lat: float = -half
+	while lat <= half + 0.001:
+		for d: float in [d0, (d0 + d1) * 0.5, d1]:
+			var p: Vector3 = _paint_point(pts, at_start, d, lat)
+			if _world.on_other_road(Vector2(p.x, p.z), road, 0.55):
+				return false
+		lat += 0.6
+	return true
+
+
+## True when this end of the road meets other streets: the OSM road graph
+## links three or more drivable ways at that node, or the end touches another
+## drivable street. Side streets often end on a node in the middle of a longer
+## way (the way is not split there), so the graph has only two links at that
+## point even though the streets really meet.
+func _junction_end(road: RoadData, at_start: bool) -> bool:
+	var key: Vector2i = road.node_start if at_start else road.node_end
+	var links: Array = _world.road_links.get(key, []) as Array
+	if links.size() >= 3:
+		return true
+	var end_pt: Vector2 = road.points[0] if at_start else road.points[road.points.size() - 1]
+	return _world.on_other_road(end_pt, road, 0.8)
+
+
+## Point and direction `dist` metres along the polyline from one end, heading
+## into the road. Returns [point, dir]; dir is zero when the piece is shorter.
+func _inward_point(pts: PackedVector2Array, at_start: bool, dist: float) -> Array:
+	var n: int = pts.size()
+	var left: float = dist
+	var i: int = 0 if at_start else n - 2
+	while i >= 0 and i < n - 1:
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var seg: float = a.distance_to(b)
+		var from_pt: Vector2 = a if at_start else b
+		var to_pt: Vector2 = b if at_start else a
+		var dir: Vector2 = (to_pt - from_pt) / seg if seg > 0.0001 else Vector2.ZERO
+		if seg >= left and seg > 0.0001:
+			return [from_pt + dir * left, dir]
+		left -= seg
+		i += 1 if at_start else -1
+	return [pts[n - 1] if at_start else pts[0], Vector2.ZERO]
+
+
+## A point on the road plane `dist` metres in from the junction end and `lat`
+## metres to the left of the traffic that drives toward that end.
+func _paint_point(pts: PackedVector2Array, at_start: bool, dist: float, lat: float) -> Vector3:
+	var id: Array = _inward_point(pts, at_start, dist)
+	var q: Vector2 = id[0] as Vector2
+	var inward: Vector2 = id[1] as Vector2
+	var travel: Vector2 = -inward if at_start else inward
+	var left_n: Vector2 = Vector2(travel.y, -travel.x)
+	return Vector3(q.x + left_n.x * lat, 0.0, q.y + left_n.y * lat)
+
+
+## One flat paint bar: from `d0` to `d1` metres in from the end, `width`
+## metres wide, centred `lat` metres left of the approaching traffic.
+func _paint_bar(pts: PackedVector2Array, at_start: bool, d0: float, d1: float, lat: float, width: float, y: float, color: Color) -> void:
+	var l0: float = lat - width * 0.5
+	var l1: float = lat + width * 0.5
+	var a3: Vector3 = _paint_point(pts, at_start, d0, l0)
+	var b3: Vector3 = _paint_point(pts, at_start, d0, l1)
+	var c3: Vector3 = _paint_point(pts, at_start, d1, l1)
+	var d3: Vector3 = _paint_point(pts, at_start, d1, l0)
+	a3.y = y
+	b3.y = y
+	c3.y = y
+	d3.y = y
+	_flat_quad(a3, b3, c3, d3, color, Vector3.UP)
 
 
 ## Split a road polyline where other streets cross it. Footpaths and kerb
@@ -1412,6 +1587,156 @@ func _add_shrub(p: Vector2) -> void:
 
 
 # ---------------------------------------------------------------------------
+# Street lamps: slim poles on the footpath edge with a short arm over the road,
+# a small lamp head and a warm additive pool of light on the carriageway. The
+# pole, arm and head live in the flat surface; the lamp lens and the road pool
+# live in the additive glow surface (faded out by day in the shader). Both
+# merge into the chunk mesh, so lamps add no per-lamp draw calls and no real
+# lights; a chunk with lamps draws one extra additive surface.
+# ---------------------------------------------------------------------------
+
+func _build_street_lamps(pieces: Array, road: RoadData, half: float, lift: float, chunk_rect: Rect2) -> void:
+	if _street_lamps >= MAX_STREET_LAMPS:
+		return
+	for piece: Variant in pieces:
+		var pts: PackedVector2Array = (piece as Dictionary)["pts"] as PackedVector2Array
+		for i in range(1, pts.size()):
+			if _street_lamps >= MAX_STREET_LAMPS:
+				return
+			var a: Vector2 = pts[i - 1]
+			var b: Vector2 = pts[i]
+			var seg: float = a.distance_to(b)
+			if seg < 6.0:
+				continue
+			var dir: Vector2 = (b - a) / seg
+			var nrm: Vector2 = Vector2(-dir.y, dir.x)
+			var slots: int = maxi(1, int(seg / LAMP_SPACING))
+			for k in range(slots):
+				if _street_lamps >= MAX_STREET_LAMPS:
+					return
+				var t: float = (float(k) + 0.5) / float(slots)
+				var mid: Vector2 = a.lerp(b, t)
+				# About three slots in five get a lamp, with the side picked from
+				# the world position so every rebuild (and both chunk edges) agrees.
+				if _hash01(mid * 0.37 + Vector2(8.3, 4.1)) > LAMP_CHANCE:
+					continue
+				var side: float = 1.0 if _hash01(mid * 0.53 + Vector2(2.7, 6.9)) > 0.5 else -1.0
+				var p: Vector2 = mid + nrm * side * (half + 0.42)
+				if not chunk_rect.has_point(p):
+					continue
+				if _world.is_water(p) or _world.on_other_road(p, road, 0.4):
+					continue
+				_add_street_lamp(p, dir, nrm, side, lift)
+				_street_lamps += 1
+
+
+func _add_street_lamp(p: Vector2, dir: Vector2, nrm: Vector2, side: float, lift: float) -> void:
+	const METAL: Color = Color(0.15, 0.16, 0.18)
+	const METAL_HI: Color = Color(0.21, 0.22, 0.24)
+	var toward: Vector2 = -nrm * side
+	var base_y: float = WALK_Y
+	var top_y: float = base_y + LAMP_HEIGHT
+	# Pole: slim square steel post on the footpath edge.
+	_lamp_post(p, base_y, top_y, 0.075, METAL)
+	# Arm reaching over the carriageway and the lamp head at its end.
+	var arm_tip: Vector2 = p + toward * LAMP_ARM
+	var arm_y: float = top_y - 0.06
+	_lamp_bar(p, arm_tip, arm_y, 0.06, 0.055, METAL_HI)
+	var head_c: Vector2 = arm_tip + toward * 0.10
+	# Head centre sits so its top edge overlaps the arm's underside (no gap).
+	_lamp_bar(head_c - toward * 0.34, head_c + toward * 0.34, arm_y - 0.105, 0.15, 0.06, Color(0.20, 0.21, 0.23))
+	# Glowing lens under the head (additive, night only).
+	var lens_y: float = arm_y - 0.17
+	var hs: Vector2 = Vector2(-toward.y, toward.x)
+	var lens_col: Color = Color(1.0, 0.88, 0.62, 1.0)
+	var l0: Vector2 = head_c - toward * 0.27 - hs * 0.11
+	var l1: Vector2 = head_c + toward * 0.27 - hs * 0.11
+	var l2: Vector2 = head_c + toward * 0.27 + hs * 0.11
+	var l3: Vector2 = head_c - toward * 0.27 + hs * 0.11
+	_glow_quad(Vector3(l0.x, lens_y, l0.y), Vector3(l1.x, lens_y, l1.y), Vector3(l2.x, lens_y, l2.y), Vector3(l3.x, lens_y, l3.y), lens_col, Vector3.DOWN)
+	# Warm pool of light on the road under the head: an ellipse fan whose alpha
+	# fades to zero at the rim, so the additive light has no hard edge.
+	var pool_c: Vector2 = arm_tip + toward * 0.2
+	var pool_y: float = lift + 0.024
+	_glow_pool(Vector3(pool_c.x, pool_y, pool_c.y), dir, toward, LAMP_POOL_ALONG, LAMP_POOL_ACROSS,
+		Color(1.0, 0.80, 0.52, 0.40), Color(1.0, 0.80, 0.52, 0.16), Color(1.0, 0.80, 0.52, 0.0))
+	# The pole is solid: a car that hits it stops.
+	colliders.append({
+		"center": Vector3(p.x, base_y + LAMP_HEIGHT * 0.5, p.y),
+		"size": Vector3(0.18, LAMP_HEIGHT, 0.18),
+		"yaw": 0.0,
+	})
+
+
+func _lamp_post(p: Vector2, y0: float, y1: float, r: float, color: Color) -> void:
+	var c: Array[Vector2] = [p + Vector2(-r, -r), p + Vector2(r, -r), p + Vector2(r, r), p + Vector2(-r, r)]
+	for e in range(4):
+		var a: Vector2 = c[e]
+		var b: Vector2 = c[(e + 1) % 4]
+		var out_n: Vector3 = Vector3(a.x + b.x - 2.0 * p.x, 0.0, a.y + b.y - 2.0 * p.y).normalized()
+		_flat_quad(Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y), Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y), color, out_n)
+
+
+## Horizontal square bar from `a` to `b`, centred at height `y`.
+func _lamp_bar(a: Vector2, b: Vector2, y: float, half_w: float, half_h: float, color: Color) -> void:
+	var d: Vector2 = b - a
+	if d.length_squared() < 0.0001:
+		return
+	var across: Vector2 = Vector2(-d.y, d.x).normalized()
+	var side: Vector2 = across * half_w
+	var a0: Vector2 = a - side
+	var a1: Vector2 = a + side
+	var b0: Vector2 = b - side
+	var b1: Vector2 = b + side
+	var yb: float = y - half_h
+	var yt: float = y + half_h
+	_flat_quad(Vector3(a0.x, yt, a0.y), Vector3(a1.x, yt, a1.y), Vector3(b1.x, yt, b1.y), Vector3(b0.x, yt, b0.y), color, Vector3.UP)
+	_flat_quad(Vector3(a0.x, yb, a0.y), Vector3(a1.x, yb, a1.y), Vector3(b1.x, yb, b1.y), Vector3(b0.x, yb, b0.y), color.darkened(0.2), Vector3.DOWN)
+	var out_n: Vector3 = Vector3(across.x, 0.0, across.y)
+	_flat_quad(Vector3(a1.x, yb, a1.y), Vector3(b1.x, yb, b1.y), Vector3(b1.x, yt, b1.y), Vector3(a1.x, yt, a1.y), color, out_n)
+	_flat_quad(Vector3(a0.x, yb, a0.y), Vector3(b0.x, yb, b0.y), Vector3(b0.x, yt, b0.y), Vector3(a0.x, yt, a0.y), color, -out_n)
+
+
+func _glow_tri(a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color, normal: Vector3) -> void:
+	_vertex_counts[glow_st] = int(_vertex_counts.get(glow_st, 0)) + 3
+	glow_st.set_color(ca)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(a)
+	glow_st.set_color(cb)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(b)
+	glow_st.set_color(cc)
+	glow_st.set_normal(normal)
+	glow_st.set_uv(Vector2.ZERO)
+	glow_st.add_vertex(c)
+
+
+func _glow_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: Vector3) -> void:
+	_glow_tri(a, color, b, color, c, color, normal)
+	_glow_tri(a, color, c, color, d, color, normal)
+
+
+## Fading ellipse of light on the road: centre (full tint), half-radius ring and
+## rim (alpha 0). 12 segments, 36 triangles.
+func _glow_pool(center: Vector3, along: Vector2, across: Vector2, along_r: float, across_r: float, c_center: Color, c_mid: Color, c_edge: Color) -> void:
+	var segs: int = 12
+	var ring0: Array[Vector3] = []
+	var ring1: Array[Vector3] = []
+	for k in range(segs):
+		var ang: float = TAU * float(k) / float(segs)
+		var off: Vector2 = along * (sin(ang) * along_r) + across * (cos(ang) * across_r)
+		ring0.append(Vector3(center.x + off.x * 0.5, center.y, center.z + off.y * 0.5))
+		ring1.append(Vector3(center.x + off.x, center.y, center.z + off.y))
+	for k in range(segs):
+		var k1: int = (k + 1) % segs
+		_glow_tri(center, c_center, ring0[k], c_mid, ring0[k1], c_mid, Vector3.UP)
+		_glow_tri(ring0[k], c_mid, ring1[k], c_edge, ring1[k1], c_edge, Vector3.UP)
+		_glow_tri(ring0[k], c_mid, ring1[k1], c_edge, ring0[k1], c_mid, Vector3.UP)
+
+
+# ---------------------------------------------------------------------------
 # Trees: parks and cemeteries get scattered low-poly trees, and residential
 # streets get small street trees on the footpath. Positions come from a
 # deterministic world grid so they stay fixed between chunk rebuilds.
@@ -1750,6 +2075,7 @@ func _commit() -> ArrayMesh:
 		[road_st, WorldMaterials.road()],
 		[flat_st, WorldMaterials.flat()],
 		[building_st, WorldMaterials.building()],
+		[glow_st, WorldMaterials.glow()],
 	]
 	for pair: Variant in pairs:
 		var st: SurfaceTool = pair[0] as SurfaceTool

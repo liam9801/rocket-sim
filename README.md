@@ -56,8 +56,17 @@ world, streams chunks, settles the car on its suspension and drives it. It also
 checks the spawn at home, entering and staying in the house, the stairs and
 a family chat inside it, shops and both robbery routes (hold-up and
 shoot-then-register), the phone closed with B, the touch-controls toggle,
-the first mission flow, the GPS route (and that the corner minimap is
-heading-up), the controller bindings, the traffic (cars moving, on the road),
+the first mission flow and the second mission (meet Ishaan at Station Pier),
+the cash pop-up notes on the HUD (a robbery, the two mission rewards, and a
+test gain and spend through the one cash path), the GPS route (and that the
+corner minimap is heading-up on foot and in the car, and that its roads are
+clipped to the circle), the automatic gearbox (a one-step kickdown and no
+shift hunting), the crash effects (floor-scrape sparks and off-centre spin),
+the graphics pass (the runtime noise texture tiles without a seam and feeds
+the road, grass and building shaders, the street lamps and their night glow
+layer are built into the chunks, the car has its contact shadow, skid-marks
+mesh and soft smoke quads, and the glow trim is on),
+the controller bindings, the traffic (cars moving, on the road),
 the radio subtitle (and that text-to-speech is switched on), and two real
 crashes: a rear-end at about 80 km/h into a moving traffic car, and a door hit
 at about 86 km/h into a parked test car. In both, Liam's car must stay
@@ -228,13 +237,30 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   paths are no longer bare grass. Asphalt is brighter, every road wider than
   2.5 m gets bold solid white edge lines, and dashed centre and lane lines
   appear on roads wider than 4.6 m, so it is easy to see the lane edges at
-  night and in the rain. (The shader now reads the road width in metres: it
-  used to get width / 30, so the lines never drew before.) Footpaths are pale
+  night and in the rain. The shader reads the road width in metres. Main roads
+  (class 1-3) get a solid double centre line and a darker worn edge band on
+  the asphalt; local streets keep a dashed centre line. Local streets (class 3-5)
+  also get a white zebra crossing and a stop line on the approach to each
+  junction (a junction end in the road graph, or a road end that touches
+  another drivable street), placed just outside the junction mouth and slid
+  further in until no part of them touches another carriageway (skipped if
+  there is no room). Crossings are flat
+  vertex-coloured quads in the same merged surface as the footpaths, so they
+  add no draw calls and no materials. Each road sits a few millimetres above
+  or below its neighbours (main roads on top), so overlapping carriageways at
+  a junction no longer flicker against each other. Footpaths are pale
   concrete and kerb faces are light. Footpaths and kerbs stop at junctions:
   a side street's gutter ends at the edge of the main road, and the main
   road's kerb breaks at the side street mouth, so no gutter runs out across
   another road. Collinear clear stretches merge into one long segment so the
-  extra detail costs almost no triangles.
+  extra detail costs almost no triangles. Streets with footpaths (class 2-5)
+  also get street lamps: a slim pole on the footpath edge every 34 m or so
+  (about three slots in five, side picked from the world position), a short
+  arm over the road and a lamp head. At night each lamp shows a warm glowing
+  lens and a soft pool of light on the road. The poles are solid to cars, and
+  the poles, heads and glow merge into the chunk mesh, so lamps add no
+  per-lamp draw calls and no real lights; a chunk with lamps draws one extra
+  additive surface.
 - **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
   world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
   metal fences / gates, each with its own height and colour variation. Timber
@@ -251,7 +277,16 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   dry patches, clover and dirt wear instead of flat colour sheets; the
   asphalt shader adds resurfacing patches and hairline cracks on High; the
   building shader adds vertical weather streaks on High. Low quality keeps the
-  cheaper shader paths.
+  cheaper shader paths. The noise all of them use comes from one 128 x 128
+  RGBA tile made in memory at startup (`scripts/world/world_textures.gd`, about
+  64 KB and 90 ms once): four seamless noise channels at four scales (32, 16,
+  8 and 5 lattice cells across the tile). One texture tap gives four scales at
+  once, so the old per-pixel hash noise is gone: the grass plane needs one tap
+  on Low (two fields from its channels) and four on High, the asphalt two
+  taps on Low and four on High instead of up to nine hash-noise calls in the
+  rain (eight when dry), and the building walls use four taps on High. The
+  tile carries mipmaps, so distant grass and tarmac blend instead of
+  shimmering. No image files are stored and the repo stays about 10 MB.
 - **Buildings** - 41,372 real footprints. Where OpenStreetMap has tags, the
   game uses them: `height` and `building:levels` set the real height (15,550 of
   the 41,372 buildings have a real height or storey count: 14,306 levels tags,
@@ -285,9 +320,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
 - **Parks, grass and trees** - park and garden ground is painted by the grass
   shader and dressed with low-poly 3D grass tufts and wildflowers, shrubs, and
   round or conifer trees (some with a second crown lobe) up to 28 per chunk.
-  Street trees are planted along footpaths, up to 5 per chunk. Positions come
+  Street trees are planted along footpaths, up to 8 per chunk. Positions come
   from a fixed world grid, so the same park always has the same trees. Tufts
-  (36), shrubs (3), park trees (28) and street trees (5) are capped per chunk
+  (56), shrubs (5), park trees (28) and street trees (8) are capped per chunk
   to keep the triangle count and build time low. Parks and gardens have a low
   concrete kerb along their edge (open where a path enters the park and where
   the edge meets water), so a car has to climb the kerb to get in. Park kerbs
@@ -322,7 +357,20 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   every 12 damage points. Above 30 damage the car pulls to one side, above 35
   the lights dim, above 55 the engine smokes and loses power, and at 65 one
   headlight breaks. Tyre smoke, crash sparks and engine smoke use a capped
-  pool of 44 simple meshes (no particle systems). Crashes stay realistic: the
+  pool of 44 simple meshes (no particle systems). Smoke and dust are soft
+  camera-facing quads with a round alpha mask (two triangles each, instead of
+  small spheres), and the car paints draw a fresnel rim light so the body
+  catches light on its curves. A dark contact shadow sits under the car on the
+  road at every quality (Low has no sun shadows); it follows ramps and hills,
+  and hides while the car is in the air or in the bay, and hard slides leave dark
+  tyre strips on the asphalt from the rear wheels (a ring buffer of up to 240
+  flat quads in one mesh, oldest drops off; grass and gravel leave none). The
+  chassis scraping the road in a hard crash throws sparks, the automatic
+  gearbox kicks down straight to the lowest safe gear when you floor the
+  throttle at low revs (one shift, never past the redline, and never fighting
+  an upshift, so it no longer hunts between gears at part throttle), and a
+  crash into a traffic car now spins it from the real contact point, so a clip
+  on the corner spins it more than a square hit in the middle. Crashes stay realistic: the
   wheel ground height follows kerbs and footpaths as a short ramp instead of
   a step, bump stops are softer, the body has heavy custom roll inertia, and
   a stability assist damps roll and eases a tilted car back onto its wheels.
@@ -415,6 +463,15 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   police, and bring the cash back to Finn and Oscar for a **$600** reward.
   Walking away from them also ends a chat. The HUD shows the mission title
   and current goal at all times.
+- **Second mission: Meet Ishaan** - as soon as First Day is cleared, a notice
+  and the phone's mission card show a new job: meet **Ishaan** at **Station
+  Pier**, about 640 m west of GYG. He stands on the footpath beside the street
+  nearest the real Station Pier gatehouse, about 80 m north of it, so you can
+  drive right up to him and walk a few steps. The gold star, cyan route line,
+  minimap star and phone mission card switch to him.
+  Walk up and press **Y** to talk, and he pays you **$350** for your time and
+  says he will call with the next job. After that he stays at the pier for a
+  short chat, and both Finn & Oscar and Ishaan still talk to you.
 - **Talking (LT + Y)** - hold LT (or right mouse) near a pedestrian to see
   `Y Talk to <name>`, then press Y to chat. Y advances the dialogue and B ends it.
 - **Water and a flooded engine** - driving into the bay or Albert Park Lake
@@ -526,9 +583,10 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   (`scripts/world/route_planner.gd`, cached), drawn on both the map and the
   minimap with the distance to go. The **corner minimap is heading-up**: it
   turns with Liam (on foot or in the car) so the way ahead is always the top
-  of the circle and left / right turns match the screen. The `N` marker moves
-  around the rim to show where north is; the full-screen map stays north-up
-  for panning and pins. The world reaches east past Albert Park:
+  of the circle and left / right turns match the screen. The car heading comes
+  from the car's forward axis, not its body roll. The `N` marker moves around
+  the rim to show where north is; the full-screen map stays north-up for
+  panning and pins. The world reaches east past Albert Park:
   you can drive the streets around Albert Park Lake (Lakeside Drive, Aughtie
   Drive, Albert Road, Queens Road, Canterbury Road) and lap the Grand Prix
   circuit roads. The lake itself is in the water mask, so you cannot drive on
@@ -543,20 +601,25 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   off, glow off, 55 % 3D render scale, 470 m view, lighter rain, 10 traffic
   cars, simpler shaders, speed post pass off) and **High** (near shadows out
   to 230 m, glow, 800 m view, 78 % render scale on touch / 100 % on desktop,
-  16 cars). The game aims for a steady 30 FPS: it lowers resolution, view
+  16 cars). On touch devices the sun shadow atlas is 2048 (desktop 4096) and
+  glow blurs two levels instead of three, to save fill on the tablet chip.
+  The game aims for a steady 30 FPS: it lowers resolution, view
   distance, traffic, people and rain by itself when frames drop (see
   Performance notes), and drops High to Low if High cannot hold it. The first
   run on an iPad or phone starts on Low. The setting is saved in
   `user://port_melbourne.cfg`.
 - **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
-  bright overcast morning (dry roads, a little damp); press Y or use RAIN to
-  cycle to clear skies, drizzle or rain. Rain adds camera-following
+  clear, sunny morning (dry roads); press Y or use RAIN to cycle to overcast,
+  drizzle or rain. Rain adds camera-following
   streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
   sound and less tyre grip on wet asphalt.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
   full day/night cycle, a cool moon light at night (no shadows), fog, ACES
   tonemapping, glow, and a speed-reactive post pass with radial blur and
-  chromatic aberration.
+  chromatic aberration. The daytime picture is richer: a little more
+  saturation (1.14, up from 1.10), slightly more contrast and a stronger
+  glow on sunlit edges. After dark the street lamps come on with warm pools
+  of light on the roads, and shop windows light the footpaths.
 - **HUD** - analogue speedo with rev ring and gear badge while driving, Liam's
   name and health card, wanted stars, waypoint distance, weapon and ammo
   readout, cash, interaction prompts, aiming crosshair, live minimap drawn from
@@ -566,7 +629,15 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   weapon wheel with health bar, shop menu, dialogue panel, WASTED death overlay
   and pause menu with help page. The help card is hidden until you press H. The
   minimap, status card, stars and speedo redraw only when needed instead of
-  every frame.
+  every frame. **Cash notes:** when money comes in or goes out, a note slides
+  up on the right side of the screen and fades out: green `+$450` when you rob
+  a store, `+$600` or `+$350` for a mission reward and red `-$...` for a fine,
+  a shop purchase or the death medical bill, in large outlined type that eases
+  up and fades out. All cash changes go through `Player.change_cash()`, which
+  emits `cash_changed`; the HUD listens to that one signal, so every gain and
+  spend gets a note. The notes sit on their own top layer, so a shop purchase
+  shows above the shop menu and keeps animating while the game is paused
+  there. Up to five notes stay on screen; the newest sits at the top.
 - **Audio** - engine, tyre squeal, wind and rain are synthesised at runtime
   with `AudioStreamGenerator`; the engine now uses half-order firing pulses
   with intake noise and a soft-clipped growl, and tyres mix airy wind, road
@@ -593,17 +664,20 @@ scripts/core/mesh_kit.gd      merges coloured primitives into one vertex-coloure
 scripts/core/sfx.gd           procedural sound effects (crash, guns, door, siren...)
 scripts/core/shop_manager.gd  supermarkets and gun shops
 scripts/core/shop_interior.gd shop / robbery interior room, counter, cashier, register, cash
-scripts/core/mission_manager.gd first mission "First Day": GYG shopfront, Finn & Oscar, steps
+scripts/core/mission_manager.gd story missions: "First Day" (GYG, Finn & Oscar) and "Meet Ishaan" (Station Pier)
 scripts/core/police_radio.gd  TTS police scanner voices, squelch, plain-English lines
 scripts/world/shop_site.gd    picks real houses clear of the road as shop sites
 scripts/world/route_planner.gd  A* road routing for the map / minimap GPS line
 scripts/world/home_manager.gd 139 Cruikshank St: exterior, two-floor interior, family
 scripts/world/world_data.gd   autoload: parses the map, spatial + traffic-graph queries
-scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, piers...)
+scripts/world/world_textures.gd  runtime tileable noise atlas for the world shaders
+scripts/world/world_materials.gd shared cached materials for the world
+scripts/world/chunk_builder.gd merged geometry per chunk (roads, buildings, lamps, piers...)
 scripts/world/chunk_manager.gd streaming + collider lifecycle
 scripts/world/weather_effects.gd  camera-following rain and wet-grip link
 scripts/vehicle/car.gd        vehicle simulation
-scripts/vehicle/car_mesh.gd   procedural hero car
+scripts/vehicle/car_mesh.gd   procedural hero car, soft smoke and contact-shadow textures
+scripts/vehicle/skid_marks.gd ring buffer of tyre strips left on the road
 scripts/vehicle/car_camera.gd chase / bonnet / cinematic cameras
 scripts/vehicle/car_audio.gd  procedural engine and tyre audio
 scripts/vehicle/traffic_manager.gd ambient traffic on the OSM street graph
@@ -618,9 +692,9 @@ scripts/core/robbery_manager.gd  four enterable robbery shops in real houses
 scripts/ui/map_screen.gd      full-screen map and waypoints
 scripts/ui/player_status.gd   LIAM health / state card
 scripts/ui/wanted_stars.gd    wanted stars 1-5
-scripts/ui/                   HUD, speedometer, minimap, crosshair, touch maps,
+scripts/ui/                   HUD, speedometer, minimap, cash pop-up, crosshair, touch maps,
                               weapon wheel, phone, pause menu, shop UI, death overlay
-shaders/                      sky, asphalt, building, ground, water, post
+shaders/                      sky, asphalt, building, ground, water, glow, skid, post
 world/port_melbourne.json     baked map (8.7 MB: Port Melbourne + Albert Park,
                               real building tags, heights, 1,366 barriers,
                               17,716 footpaths and 7,597 named places)
@@ -656,7 +730,9 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   it to 89,312. With the real-map tag pass the 26-chunk count was 93,882.
   The footpath/fence pass gave 27 chunks and 116,238 triangles at the old
   Beach Street start. At home at 139 Cruikshank St (inland, more buildings in
-  view) High now loads 31 chunks with 187,848 triangles. The triangle count
+  view) High loads 31 chunks with 213,606 triangles (187,848 before the lamp
+  and planting pass: the extra grass tufts, shrubs, street trees and street
+  lamps add 13.7 %). The triangle count
   was 1,682,720 for a while: the junction-split footpaths cut every metre of
   a long straight OSM way into 0.2 m steps, and each step made footpath and
   kerb triangles on both sides. Merging collinear clear stretches back into
@@ -664,19 +740,30 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   The faces, shopfronts and GYG add only a little geometry, and the 3D detail
   still has per-chunk caps. The chunk triangle counter now counts only
   loaded chunks, so the self-test reports the real current number.
-- **Simpler pixels.** Sky, ground, water, asphalt and building shaders now
-  have a `low_detail` mode (set by the quality level) with far fewer noise
-  lookups. On Low the full-screen ground plane uses just two noise lookups
-  and skips dirt, fine grain and tarmac patches; asphalt also uses two
-  lookups (puddles reuse the macro noise field); water stops as soon as a
-  pixel is on land; rain is 320 / 900 drops; anisotropic filtering is 1x.
-  The sky controller only pushes wetness and night changes to the world
-  shaders when they actually change, instead of every frame.
-- **Merged chunk meshes.** Each chunk draws only 3 surfaces (roads, flat
-  ground, buildings) instead of 5; the old chunk-edge parapet strips are gone
-  (flat roofs now carry their own small parapet walls where they fit).
+- **Simpler pixels.** Sky, ground, water, asphalt and building shaders have a
+  `low_detail` mode (set by the quality level) with far fewer noise lookups.
+  The road, grass and building noise now comes from one tiny texture made at
+  startup (`scripts/world/world_textures.gd`), sampled instead of computed:
+  on Low the full-screen ground plane uses one tap and skips dirt, fine
+  grain and tarmac patches; asphalt uses two taps (its channels blend two
+  scales per field, and puddles reuse the broad tap); High asphalt uses four
+  taps instead of up to nine hash-noise calls in the wet (eight when dry); the
+  atlas has mipmaps, so distant grain blends instead of shimmering; water
+  stops as soon as a pixel is on land; rain is 320 / 900 drops; anisotropic filtering is 1x. The sky
+  controller only pushes wetness and night changes to the world shaders when
+  they actually change, instead of every frame. Glow renders two blur levels
+  instead of three (weight moved to the two tighter levels), and the sun
+  shadow atlas is 2048 on touch devices (4096 on desktop).
+- **Merged chunk meshes.** Each chunk draws at most 4 surfaces (roads, flat
+  ground, buildings, and the additive lamp glow where the chunk has lamps);
+  the old chunk-edge parapet strips are gone (flat roofs now carry their own
+  small parapet walls where they fit). Lamps are plain merged geometry plus a
+  few soft additive quads, so a street full of lamps adds no draw calls, no
+  real lights and only about 60 triangles per lamp.
 - **Fewer draws and lights.** Traffic is 6 cars on Low and 10 on High; chunk
-  shadow casting is only on near chunks; shadows are one 230 m split.
+  shadow casting is only on near chunks; shadows are one 230 m split. The
+  car's contact shadow, soft smoke quads and skid marks are one mesh or one
+  quad each; skid marks stop at 240 strips and rebuild only while sliding.
 - **30 FPS governor.** `_update_performance` in `scripts/core/game.gd` counts
   real frames over 0.5 s windows (wall clock, so slow-motion moments do not
   fool it) and ignores the first second after a quality change while chunks
@@ -693,11 +780,16 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   High; MSAA stays off.
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a
-  second instead of building new strings every frame. The minimap refreshes
-  its roads (at most 140), street name and clipped water polygons every
-  0.16 s; because the map is heading-up it also redraws between refreshes
-  when the heading changes by more than 0.7 degrees, using the cached water
-  polygons so the huge bay polygon is clipped once per refresh, not per draw.
+  second instead of building new strings every frame. The corner minimap no
+  longer clips roads or water inside `_draw`: every 0.18 s it clips the nearby
+  roads (at most 140) and the water polygons to the circle once and caches
+  them in pixel space around the centre. Each draw then only rotates and
+  paints those cached lines; markers (home, shops, pin, objective) are placed
+  from the same centre and heading on each draw (redrawn between refreshes
+  only when the heading changes by more than 0.7 degrees).
+  Water is clipped with a convex half-plane clip instead of a general polygon
+  clip, and thin road lines are drawn without anti-aliasing. That removes the
+  per-frame heap of polygon clipping that made the map lag on iPad.
 
 The in-game **QUALITY: HIGH / LOW** option (pause menu or GFX touch button)
 switches all of this at runtime. An iPad or phone starts on Low the first time.

@@ -110,7 +110,10 @@ func _draw() -> void:
 	if mission != null and mission.step != MissionManager.STEP_NONE:
 		draw_string(font, Vector2(card_x + 16.0, card_y + 44.0), mission.mission_title(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color(0.98, 0.82, 0.4, 0.95))
 		draw_multiline_string(font, Vector2(card_x + 16.0, card_y + 63.0), mission.mission_text(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, 3, Color(0.93, 0.95, 0.97))
-		draw_string(font, Vector2(card_x + 16.0, card_y + 116.0), "Finn & Oscar: GYG, Bay Street", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 11, Color(0.7, 0.76, 0.84, 0.75))
+		var contact: String = "Finn & Oscar: GYG, Bay Street"
+		if mission.step >= MissionManager.STEP_ISHAAN_MEET:
+			contact = "Ishaan: Station Pier"
+		draw_string(font, Vector2(card_x + 16.0, card_y + 116.0), contact, HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 11, Color(0.7, 0.76, 0.84, 0.75))
 	else:
 		draw_string(font, Vector2(card_x + 16.0, card_y + 52.0), "Liam, you are in Port Melbourne.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 14, Color(0.93, 0.95, 0.97))
 		draw_string(font, Vector2(card_x + 16.0, card_y + 76.0), "Rob the $ shops for quick cash.", HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 13, Color(0.7, 0.76, 0.84, 0.85))

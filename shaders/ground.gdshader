@@ -5,8 +5,9 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // noise fields so the surface never looks tiled. The sand beach band follows
 // the baked shoreline distance texture.
 // Kept cheap on purpose (no fbm stacks): this plane is shaded across most of
-// the screen on mobile GPUs. Low uses exactly two noise lookups (large, mid)
-// and skips fine grain, dirt, hardstanding, clover, flowers and sand ripples.
+// the screen on mobile GPUs. Low uses one texture tap from the noise atlas
+// (large and mid fields come from its channels) and skips fine grain, dirt,
+// hardstanding, clover, flowers and sand ripples.
 
 uniform vec3 grass_color : source_color = vec3(0.20, 0.29, 0.13);
 uniform vec3 grass_dark : source_color = vec3(0.09, 0.17, 0.075);
@@ -20,24 +21,16 @@ uniform float sdf_range = 200.0;
 uniform vec3 sand_color : source_color = vec3(0.73, 0.66, 0.50);
 uniform vec3 wet_sand_color : source_color = vec3(0.38, 0.33, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(127.1, 311.7));
-	p += dot(p, p + 19.19);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+// Tileable noise atlas (WorldTextures.noise_atlas). Sampling world metres as
+// `p / 32.0` gives one texture tap with four scales at once: R is the finest
+// (as fine as the old hash noise at the same input), B is half that scale, G a
+// quarter and A about a sixth.
+vec4 ntex(vec2 p) {
+	return texture(noise_tex, p * (1.0 / 32.0));
 }
 
 void vertex() {
@@ -53,21 +46,27 @@ void fragment() {
 	float hard_n = 0.5;
 	float clump = 0.5;
 	float leaf = 0.5;
+	// One broad tap feeds the whole Low path: R 0.09 /m, B 0.045 /m,
+	// G 0.0225 /m and A 0.014 /m.
+	vec4 n_broad = ntex(wp * 0.09 + 7.0);
 	if (low_detail > 0.5) {
 		// Cheap Low path: this plane covers most of the screen on iPad, so it
-		// uses just two low-frequency noise lookups and drops dirt, fine grain
-		// and wear patches completely.
-		large = vnoise(wp * 0.02 + 3.0);
-		mid = vnoise(wp * 0.09 + 7.0);
+		// uses just one texture tap and drops dirt, fine grain and wear. Both
+		// fields still blend two channels, so the grass keeps two scales.
+		large = n_broad.g * 0.65 + n_broad.a * 0.35;
+		mid = n_broad.r * 0.60 + n_broad.b * 0.40;
 	} else {
-		// Two octaves per field with unrelated offsets, so no tile repeats.
-		large = vnoise(wp * 0.013 + vec2(1.7, 4.1)) * 0.65 + vnoise(wp * 0.036 + 5.0) * 0.35;
-		mid = vnoise(wp * 0.075 + 7.0) * 0.60 + vnoise(wp * 0.165 + 1.0) * 0.40;
-		fine = vnoise(wp * 1.9);
-		leaf = vnoise(wp * 4.3 + 11.0);
-		dirt = vnoise(wp * 0.045 + 17.0);
-		hard_n = vnoise(wp * 0.03 + 41.0);
-		clump = vnoise(wp * 0.42 + 19.0);
+		// High adds a broad field tap, a fine tap for grain and clumps, and a
+		// leaf tap: four taps replace the old nine hash-noise fields.
+		vec4 n_far = ntex(wp * 0.045 + 17.0);
+		vec4 n_fine = ntex(wp * 1.9);
+		large = n_far.r * 0.65 + n_far.g * 0.35;
+		mid = n_broad.r * 0.60 + n_broad.b * 0.40;
+		fine = n_fine.r;
+		clump = n_fine.b;
+		leaf = ntex(wp * 4.3 + 11.0).r;
+		dirt = n_far.b;
+		hard_n = n_far.a;
 	}
 
 	// Base pasture: green to straw by the large-scale field.

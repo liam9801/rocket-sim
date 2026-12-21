@@ -349,7 +349,7 @@ func buy(index: int, item_id: String, player: Player) -> Dictionary:
 		Sfx.play(self, "punch", -12.0, 0.6)
 		return {"ok": false, "message": fail}
 
-	player.cash -= price
+	player.change_cash(-price, "shop")
 	var message: String = ""
 	match item_id:
 		"zombik":

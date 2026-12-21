@@ -212,6 +212,9 @@ func _build_environment() -> void:
 	sun.shadow_normal_bias = 1.4
 	sun.light_angular_distance = 0.6
 	add_child(sun)
+	# Shadow atlas for the single sun split: 2048 is plenty for 230 m and costs
+	# a quarter of the shadow memory and bandwidth of 4096 on touch devices.
+	RenderingServer.directional_shadow_atlas_set_size(2048 if _is_touch_platform() else 4096, false)
 
 	var sky: Sky = Sky.new()
 	sky_material = ShaderMaterial.new()
@@ -235,6 +238,16 @@ func _build_environment() -> void:
 	environment.glow_bloom = 0.10
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	environment.glow_hdr_threshold = 0.98
+	# Two glow blur levels (3 and 4) instead of three. Level 2 was the widest
+	# and most expensive pass; its soft halo is already given by fog and the
+	# sky shader. The higher weights on 3 and 4 keep the same total brightness.
+	environment.set("glow_levels/1", 0.0)
+	environment.set("glow_levels/2", 0.0)
+	environment.set("glow_levels/3", 0.9)
+	environment.set("glow_levels/4", 0.25)
+	environment.set("glow_levels/5", 0.0)
+	environment.set("glow_levels/6", 0.0)
+	environment.set("glow_levels/7", 0.0)
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.66, 0.76, 0.88)
 	environment.fog_light_energy = 0.9
@@ -288,6 +301,7 @@ func _build_player() -> void:
 	player.phone_toggle_requested.connect(_toggle_phone)
 	player.notice.connect(_on_player_notice)
 	player.water_reset_requested.connect(_reset_player_on_foot)
+	player.cash_changed.connect(_on_player_cash_changed)
 
 	chunk_manager.target = car
 
@@ -1228,6 +1242,7 @@ func _close_shop() -> void:
 
 
 func _on_shop_purchased(message: String, ok: bool) -> void:
+	# The "-$N" note comes from Player.cash_changed, like every other cash move.
 	if hud != null and ok:
 		hud.show_toast(message)
 
@@ -1472,7 +1487,7 @@ func _on_crime(stars: int, reason: String) -> void:
 func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
 	if player == null:
 		return
-	player.cash += amount
+	player.change_cash(amount, "robbery")
 	if people != null:
 		people.alert_robbery(pos, 38.0)
 	_add_heat(22.0, "Robbery")
@@ -1548,7 +1563,7 @@ func _on_busted() -> void:
 	if wanted_stars <= 0 or _dying_active:
 		return
 	var fine: int = mini(player.cash, 150)
-	player.cash = maxi(0, player.cash - fine)
+	player.change_cash(-fine, "fine")
 	_clear_wanted_state()
 	if in_vehicle:
 		car.reset_to_road()
@@ -1567,7 +1582,7 @@ func _on_player_knocked_out() -> void:
 	if _shop_open:
 		_close_shop()
 	_death_bill = mini(player.cash, 100)
-	player.cash = maxi(0, player.cash - _death_bill)
+	player.change_cash(-_death_bill, "bill")
 	_clear_wanted_state()
 	if mission != null:
 		mission.end_talk()
@@ -1610,15 +1625,15 @@ func _finish_death_respawn() -> void:
 		hud.show_toast("Liam woke up at 139 Cruikshank St · medical bill $%d" % _death_bill)
 
 
-## First mission (Finn & Oscar at GYG): per-frame state and HUD text.
+## Story missions (First Day, then Meet Ishaan): per-frame state and HUD text.
 func _update_mission(delta: float) -> void:
 	if mission == null:
 		return
 	var on_foot: bool = (not in_vehicle) and player != null and player.active_on_foot
 	mission.update(delta, on_foot, wanted_stars)
 	if mission.talking and on_foot and player != null:
-		# Walk away from Finn & Oscar and the chat ends by itself.
-		var mp: Vector3 = mission.gyg_meet_pos()
+		# Walk away from the person Liam is talking to and the chat ends.
+		var mp: Vector3 = mission.talk_anchor_pos()
 		if Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(mp.x, mp.z)) > 8.0:
 			mission.end_talk()
 	if hud != null:
@@ -1654,7 +1669,14 @@ func _on_mission_dialogue_ended() -> void:
 
 func _on_mission_reward(amount: int) -> void:
 	if player != null:
-		player.cash += amount
+		player.change_cash(amount, "reward")
+
+
+## Every gain or spend of Liam's cash arrives here as one HUD note ("+$N"
+## or "-$N") on the right of the screen.
+func _on_player_cash_changed(delta: int, _reason: String) -> void:
+	if hud != null:
+		hud.show_money(delta)
 
 
 func _on_radio_line(text: String) -> void:
@@ -2070,8 +2092,12 @@ func _selftest_tick(delta: float) -> void:
 							route_near_ok = false
 				route_ok = route_ok and route_near_ok
 				# Heading-up minimap: straight ahead of the car maps straight up,
-				# and the car's right maps to the right of the circle.
+				# and the car's right maps to the right of the circle. On foot the
+				# target is Liam's look yaw: walking east puts east at the top (the
+				# old negative yaw turned the map the wrong way on foot). Cached
+				# map layers are clipped to the circle and fit in pixels.
 				var minimap_ok: bool = false
+				var minimap_clip_ok: bool = false
 				if hud != null and hud._map != null:
 					var mm: Minimap = hud._map
 					var saved_heading: float = mm._heading
@@ -2079,13 +2105,23 @@ func _selftest_tick(delta: float) -> void:
 					var mm_fwd: Vector2 = mm._to_map(Vector2(-sin(0.7), -cos(0.7)) * 60.0, Vector2.ZERO, Vector2.ZERO, 1.0)
 					var mm_right: Vector2 = mm._to_map(Vector2(cos(0.7), -sin(0.7)) * 60.0, Vector2.ZERO, Vector2.ZERO, 1.0)
 					minimap_ok = mm_fwd.distance_to(Vector2(0.0, -60.0)) < 0.05 and mm_right.distance_to(Vector2(60.0, 0.0)) < 0.05
+					var walk_heading: float = Minimap.heading_for(true, -PI * 0.5, 0.0)
+					var car_test_heading: float = Minimap.heading_for(false, 0.0, -PI * 0.5)
+					mm._heading = walk_heading
+					var east_up: Vector2 = mm._to_map(Vector2(40.0, 0.0), Vector2.ZERO, Vector2.ZERO, 1.0)
+					var heading_ok: bool = is_equal_approx(walk_heading, -PI * 0.5) and is_equal_approx(car_test_heading, -PI * 0.5) \
+						and minimap_ok and east_up.distance_to(Vector2(0.0, -40.0)) < 0.05
+					# The cached layers (pixels) must stay inside the circle.
+					minimap_clip_ok = mm._radius_px > 10.0 and mm._radius_px < minf(mm.size.x, mm.size.y) * 0.5 \
+						and not mm._road_pts.is_empty() and mm.cached_max_radius() <= mm._radius_px + 0.05
+					minimap_ok = heading_ok
 					mm._heading = saved_heading
 				var map_ctrl_ok: bool = panned_ok and cursor_ok and edge_ok and accept_ok and zoom_in_ok and zoom_out_ok and pinch_ok \
-					and lock_ok and places_ok and real_lock_ok and route_ok and map_screen.poi_count() >= 8 and minimap_ok
-				print("SELFTEST mapctrl pan=%s cur=%s edge=%s acc=%s zin=%s zout=%s pinch=%s lock=%s places=%s real=%s route=%s near=%s(%d) poi=%d minimap=%s" % [
+					and lock_ok and places_ok and real_lock_ok and route_ok and map_screen.poi_count() >= 8 and minimap_ok and minimap_clip_ok
+				print("SELFTEST mapctrl pan=%s cur=%s edge=%s acc=%s zin=%s zout=%s pinch=%s lock=%s places=%s real=%s route=%s near=%s(%d) poi=%d minimap=%s mmclip=%s" % [
 					str(panned_ok), str(cursor_ok), str(edge_ok), str(accept_ok), str(zoom_in_ok), str(zoom_out_ok), str(pinch_ok),
 					str(lock_ok), str(places_ok), str(real_lock_ok), str(route_ok), str(route_near_ok), map_screen.route_points().size(), map_screen.poi_count(),
-					str(minimap_ok)
+					str(minimap_ok), str(minimap_clip_ok)
 				])
 				var wp: Vector2 = Vector2(car.global_position.x + 120.0, car.global_position.z + 80.0)
 				map_screen.set_waypoint_at(wp)
@@ -2171,7 +2207,15 @@ func _selftest_tick(delta: float) -> void:
 				# Rolling backwards: the brake slows the roll instead of selecting R,
 				# and the accelerator in R pulls forward at once to brake the roll.
 				var rollback_ok: bool = _selftest_rollback()
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok
+				# Automatic gearbox: one-step kickdown under the redline and no
+				# shift hunting at part throttle.
+				var gearbox_ok: bool = _selftest_gearbox()
+				# Crash effects: floor scrapes throw sparks, off-centre hits spin.
+				var crash_fx_ok: bool = _selftest_crash_fx()
+				# Graphics pass: runtime noise atlas, street lamp glow layer, car
+				# contact shadow, skid marks, soft smoke and the glow trim.
+				var graphics_ok: bool = _selftest_graphics()
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
@@ -2245,6 +2289,7 @@ func _selftest_tick(delta: float) -> void:
 					and not bool((robberies.spots()[ridx] as Dictionary)["robbed"])
 				# The robbery result goes through the real handler (cash, heat, mission).
 				_on_robbed(450, "Test store", player.global_position)
+				var rob_popup_ok: bool = hud.money_popup_text() == "+$450"
 				var step_ret_ok: bool = mission.step == MissionManager.STEP_RETURN and wanted_stars >= 1 \
 					and map_screen.has_objective() and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05
 				_clear_wanted_state()
@@ -2256,12 +2301,72 @@ func _selftest_tick(delta: float) -> void:
 				while mission.talking and guard < 20:
 					_interact_pressed()
 					guard += 1
-				var done_ok: bool = mission.completed and mission.step == MissionManager.STEP_DONE \
-					and (not map_screen.has_objective()) \
+				# First Day pays out, shows +$600 on the HUD and hands straight
+				# over to the second mission: Meet Ishaan at Station Pier.
+				var done_ok: bool = mission.completed and mission.step == MissionManager.STEP_ISHAAN_MEET \
 					and player.cash == cash0 + 450 + MissionManager.REWARD_CASH \
-					and hud.mission_text().begins_with("Mission passed")
-				_selftest_mission_flow_ok = talk_ok and step_rob_ok and step_ret_ok and ret_talk and done_ok
+					and hud.money_popup_text() == "+$%d" % MissionManager.REWARD_CASH \
+					and map_screen.has_objective() \
+					and map_screen.objective_world().distance_to(mission.objective_pos()) < 0.05 \
+					and map_screen.objective_world().distance_to(Vector2(mission.ishaan_meet_pos().x, mission.ishaan_meet_pos().z)) < 0.05 \
+					and mission.objective_label() == MissionManager.ISHAAN_LABEL \
+					and mission.mission_title() == "MEET ISHAAN" and hud.mission_title_text() == "MEET ISHAAN" \
+					and hud.mission_text().begins_with("Drive to Station Pier")
+				# After First Day, a chat with Finn & Oscar at GYG must stay open.
+				# It used to end on the next frame because the walk-away anchor was
+				# already Ishaan's spot at the pier.
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				_interact_pressed()
+				var flavor_ok: bool = mission.talking and mission.dialogue_speaker() == "Finn"
+				mission.update(0.05, true, 0)
+				_update_mission(0.05)
+				flavor_ok = flavor_ok and mission.talking and hud.dialogue_visible()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				flavor_ok = flavor_ok and (not mission.talking) and mission.step == MissionManager.STEP_ISHAAN_MEET
+				# Second mission: Ishaan waits at the Station Pier entrance, on
+				# the footpath by the pier approach road near the real gatehouse.
+				# Liam walks up, talks and gets paid; the HUD shows +$350.
+				var ishaan_setup_ok: bool = mission.ishaan_ready() and mission.ishaan_spot_clear() \
+					and mission.ishaan_pier_distance() < 100.0 \
+					and mission.ishaan_pos.distance_to(home.house_center()) > 50.0 \
+					and mission.ishaan_pos.distance_to(mission.gyg_pos()) > 50.0
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				var ishaan_hint: String = mission.hint_at(player.global_position, true)
+				_interact_pressed()
+				var ishaan_talk: bool = mission.talking and hud.dialogue_visible() and mission.dialogue_speaker() == "Ishaan"
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var ishaan_done_ok: bool = ishaan_talk and ishaan_hint.begins_with("Y") and ishaan_hint.contains("Ishaan") \
+					and mission.completed_ishaan and mission.step == MissionManager.STEP_ISHAAN_DONE \
+					and (not mission.talking) and (not hud.dialogue_visible()) and (not map_screen.has_objective()) \
+					and player.cash == cash0 + 450 + MissionManager.REWARD_CASH + MissionManager.ISHAAN_REWARD \
+					and hud.money_popup_text() == "+$%d" % MissionManager.ISHAAN_REWARD \
+					and hud.mission_title_text() == "MEET ISHAAN" and hud.mission_text().begins_with("Mission passed")
+				print("SELFTEST ishaan ready=%s clear=%s pos=%s pier=%.0fm home=%.0fm gyg=%.0fm hint=%s talk=%s second_mission=%s flavor=%s" % [
+					str(mission.ishaan_ready()), str(mission.ishaan_spot_clear()), mission.ishaan_pos,
+					mission.ishaan_pier_distance(), mission.ishaan_pos.distance_to(home.house_center()), mission.ishaan_pos.distance_to(mission.gyg_pos()),
+					str(ishaan_hint), str(ishaan_talk), str(ishaan_setup_ok and ishaan_done_ok and done_ok and flavor_ok), str(flavor_ok)
+				])
+				# One cash path: a gain shows "+$N", a spend shows "-$N", and the
+				# balance comes back to where it started.
 				player.cash = _selftest_mission_cash_before
+				var cash_restore: int = player.cash
+				player.change_cash(100, "test")
+				var gain_ok: bool = player.cash == cash_restore + 100 and hud.money_popup_text() == "+$100"
+				player.change_cash(-40, "test")
+				var spend_ok: bool = player.cash == cash_restore + 60 and hud.money_popup_text() == "-$40"
+				player.change_cash(-60, "test")
+				var cash_path_ok: bool = gain_ok and spend_ok and player.cash == cash_restore
+				print("SELFTEST cash_path gain=%s spend=%s balance_restored=%s" % [
+					str(gain_ok), str(spend_ok), str(player.cash == cash_restore)
+				])
+				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
@@ -2426,6 +2531,115 @@ func _selftest_rollback() -> bool:
 		str(slow_ok), str(fast_ok), str(reverse_ok), str(standstill_ok)
 	])
 	return slow_ok and fast_ok and reverse_ok and standstill_ok
+
+
+## Automatic gearbox, pure replay of Car.auto_shift:
+## 1. Right at the upshift point of every gear, at pedals from 85 % to full,
+##    the box must not kick straight back down. That was the shift hunting.
+## 2. A full-throttle kickdown from top gear at 100 km/h must pick one safe
+##    gear in a single step, under the kickdown ceiling and the redline.
+## 3. A light pedal must never kick down. The car is not touched.
+func _selftest_gearbox() -> bool:
+	if car == null:
+		return false
+	var no_hunt_ok: bool = true
+	for pi in range(85, 101):
+		var pedal: float = float(pi) / 100.0
+		var up_rpm: float = lerpf(Car.UPSHIFT_LOW_RPM, Car.UPSHIFT_HIGH_RPM, pedal)
+		for g in range(2, Car.GEAR_RATIOS.size() + 1):
+			# Road speed right where the box upshifts from gear g-1 into gear g.
+			var wheel_rpm: float = up_rpm / (Car.GEAR_RATIOS[g - 2] * Car.FINAL_DRIVE)
+			var engine_rpm: float = wheel_rpm * Car.GEAR_RATIOS[g - 1] * Car.FINAL_DRIVE
+			if car.auto_shift(g, pedal, wheel_rpm, engine_rpm) < g:
+				no_hunt_ok = false
+	var wheel_100: float = (100.0 / 3.6) / Car.WHEEL_RADIUS * 60.0 / TAU
+	var top: int = Car.GEAR_RATIOS.size()
+	var top_rpm: float = wheel_100 * Car.GEAR_RATIOS[top - 1] * Car.FINAL_DRIVE
+	var kick: int = car.auto_shift(top, 1.0, wheel_100, top_rpm)
+	var kick_rpm: float = wheel_100 * Car.GEAR_RATIOS[kick - 1] * Car.FINAL_DRIVE
+	var kick_ok: bool = kick < top and kick > 1 and kick_rpm <= Car.KICKDOWN_CEILING_RPM + 1.0 \
+		and kick_rpm < Car.REDLINE_RPM - 700.0
+	if kick > 1:
+		kick_ok = kick_ok and wheel_100 * Car.GEAR_RATIOS[kick - 2] * Car.FINAL_DRIVE > Car.KICKDOWN_CEILING_RPM
+	var light_ok: bool = car.auto_shift(top, 0.5, wheel_100, top_rpm) == top
+	print("SELFTEST gearbox no_hunt=%s kickdown=%d_to_%d rpm=%.0f kick_ok=%s light_ok=%s" % [
+		str(no_hunt_ok), top, kick, kick_rpm, str(kick_ok), str(light_ok)
+	])
+	return no_hunt_ok and kick_ok and light_ok
+
+
+## Crash effects: a chassis scraping the road at speed throws sparks, and a
+## traffic car hit on a corner spins harder (and the other way) than the same
+## hit square on the tail. The sparks expire on their own.
+func _selftest_crash_fx() -> bool:
+	if car == null or not car.driver_inside:
+		return false
+	var sparks_before: int = car.fx_sparks_spawned
+	car._floor_scrape_speed = 8.0
+	car._floor_scrape_point = car.global_position
+	car._floor_scrape_normal = Vector3.UP
+	car._floor_scrape_timer = 0.0
+	car._update_floor_scrape(0.016)
+	var spark_gain: int = car.fx_sparks_spawned - sparks_before
+	var scrape_ok: bool = spark_gain > 0
+	# Traffic car heading north (-z): a hit on its right rear corner turns it
+	# harder than the same hit square on its tail, and the other way.
+	var xf: Transform3D = Transform3D(Basis.IDENTITY, Vector3.ZERO)
+	var rel: Vector3 = Vector3(0.0, 0.0, -8.0)
+	var away: Vector2 = Vector2(0.0, -1.0)
+	var square: float = TrafficManager.hit_spin_rate(xf, Vector3(0.0, 0.6, 2.0), rel, away, 8.0)
+	var corner: float = TrafficManager.hit_spin_rate(xf, Vector3(0.85, 0.6, 2.0), rel, away, 8.0)
+	var spin_ok: bool = absf(corner) > absf(square) and corner * square < 0.0 and absf(corner) < 3.0
+	print("SELFTEST crash_fx sparks=+%d scrape_ok=%s spin_square=%.2f spin_corner=%.2f spin_ok=%s" % [
+		spark_gain, str(scrape_ok), square, corner, str(spin_ok)
+	])
+	return scrape_ok and spin_ok
+
+
+## Graphics pass: the runtime noise texture tiles without a seam and feeds the
+## road, grass and building shaders, street lamps and their night glow layer
+## are built into the streamed chunks, the glow trim is active, and the car's
+## own `fx_graphics_ok()` checks its contact shadow, soft smoke and the real
+## sliding path that lays tyre strips.
+func _selftest_graphics() -> bool:
+	var tex: ImageTexture = WorldTextures.noise_atlas()
+	var noise_ok: bool = tex != null and tex.get_width() == WorldTextures.NOISE_SIZE and tex.get_height() == WorldTextures.NOISE_SIZE
+	noise_ok = noise_ok and WorldTextures.noise_atlas() == tex
+	# The tile must repeat without a seam and carry four different channels.
+	var img: Image = tex.get_image() if noise_ok else null
+	var tile_ok: bool = img != null and img.get_pixel(0, 0).r != img.get_pixel(0, 0).g
+	if img != null:
+		var n: int = WorldTextures.NOISE_SIZE
+		for ch in range(4):
+			for probe: int in [11, 96]:
+				var px0: Color = img.get_pixel(0, probe)
+				var px1: Color = img.get_pixel(1, probe)
+				var pxw: Color = img.get_pixel(n - 1, probe)
+				var py0: Color = img.get_pixel(probe, 0)
+				var py1: Color = img.get_pixel(probe, 1)
+				var pyw: Color = img.get_pixel(probe, n - 1)
+				var v0: float = px0[ch]
+				tile_ok = tile_ok and absf(v0 - pxw[ch]) <= 0.45 and absf(v0 - px1[ch]) <= 0.45
+				tile_ok = tile_ok and absf(py0[ch] - pyw[ch]) <= 0.45 and absf(py0[ch] - py1[ch]) <= 0.45
+	var mats_ok: bool = true
+	for mat: ShaderMaterial in [WorldMaterials.road(), WorldMaterials.building(), WorldMaterials.ground()]:
+		mats_ok = mats_ok and mat != null and mat.shader != null and mat.get_shader_parameter("noise_tex") == tex
+	var glow_mat: ShaderMaterial = WorldMaterials.glow()
+	var old_night: Variant = glow_mat.get_shader_parameter("night") if glow_mat != null else null
+	WorldMaterials.set_night(0.5)
+	var glow_ok: bool = glow_mat != null and glow_mat.shader != null and is_equal_approx(float(glow_mat.get_shader_parameter("night")), 0.5)
+	WorldMaterials.set_night(float(old_night) if old_night != null else 0.0)
+	var lamps_n: int = chunk_manager.built_lamps
+	var lamps_ok: bool = lamps_n > 0
+	var car_ok: bool = car != null and car.fx_graphics_ok()
+	var env: Environment = world_environment.environment if world_environment != null else null
+	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
+		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, str(car_ok), str(env_ok),
+		float(WorldTextures.noise_build_usec) / 1000.0
+	])
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and car_ok and env_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

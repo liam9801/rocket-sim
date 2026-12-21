@@ -5,11 +5,17 @@ extends Control
 ## objective), Liam, shops and his destination pin. The map turns with Liam
 ## so the way ahead is always the top of the circle, and `N` on the rim shows
 ## where north is.
+##
+## Geometry is clipped to the circle and stored in pixels around the map
+## centre once per refresh. A redraw then only sets one rotation transform and
+## draws the cached arrays, so turning the map costs almost no script time.
 
 const RADIUS_METRES: float = 340.0
-const REFRESH: float = 0.16
+const REFRESH: float = 0.18
 ## Redraw while the heading changes by more than this many radians.
 const HEADING_REDRAW: float = 0.012
+## Sides of the polygon used to clip the map to its circle.
+const CIRCLE_SEGMENTS: int = 28
 
 var car: Car
 var player: Player
@@ -21,11 +27,15 @@ var _heading: float = 0.0
 var _drawn_heading: float = 0.0
 var _heading_ready: bool = false
 var _timer: float = 0.0
-var _cached_roads: Array[int] = []
 var _cached_origin: Vector2 = Vector2.ZERO
-## Visible water polygons relative to the map centre, cached at REFRESH rate
-## so redrawing while the map turns does not re-clip the huge bay polygon.
-var _water_rel: Array[PackedVector2Array] = []
+var _px_per_m: float = 1.0
+var _radius_px: float = 118.0
+# Map layers in pixels relative to the map centre, clipped to the circle.
+var _road_pts: Array[PackedVector2Array] = []
+var _road_colors: Array[Color] = []
+var _road_widths: PackedFloat32Array = PackedFloat32Array()
+var _water_px: Array[PackedVector2Array] = []
+var _route_runs: Array[PackedVector2Array] = []
 var _planner: RoutePlanner = RoutePlanner.new()
 var _route: PackedVector2Array = PackedVector2Array()
 var _has_dest: bool = false
@@ -46,21 +56,24 @@ func _ready() -> void:
 	set_process(true)
 
 
+## Heading (radians) that puts the way ahead at the top of the circle.
+## Liam's look yaw and the car's forward yaw use the same convention: a
+## positive angle turns left, and forward is (-sin, -cos) on the map plane.
+static func heading_for(on_foot: bool, look_yaw: float, car_yaw: float) -> float:
+	return look_yaw if on_foot else car_yaw
+
+
 func _process(delta: float) -> void:
 	if car == null and player == null:
 		return
 	var on_foot: bool = player != null and player.active_on_foot
-	# Heading-up: rotate the whole map so forward is always up on the circle.
-	var target_heading: float = 0.0
-	if on_foot and player != null:
-		target_heading = -player.look_yaw
-	elif car != null:
-		target_heading = car.global_rotation.y
+	var look: float = player.look_yaw if player != null else 0.0
+	var car_yaw: float = car.heading_yaw() if car != null else 0.0
+	var target_heading: float = heading_for(on_foot, look, car_yaw)
 	if _heading_ready:
 		_heading = lerp_angle(_heading, target_heading, 1.0 - exp(-14.0 * delta))
 	else:
 		_heading = target_heading
-		target_heading = _heading
 		_heading_ready = true
 	var redraw: bool = absf(angle_difference(_drawn_heading, _heading)) > HEADING_REDRAW
 	_timer -= delta
@@ -76,9 +89,8 @@ func _process(delta: float) -> void:
 		if map_screen != null and map_screen.has_player_override():
 			_cached_origin = map_screen.player_override_world()
 		_refresh_street_label()
-		_cached_roads = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 140)
-		_cache_water()
 		_update_route()
+		_cache_geometry()
 	if redraw:
 		_drawn_heading = _heading
 		queue_redraw()
@@ -102,27 +114,6 @@ func _refresh_street_label() -> void:
 	_street_label = (road.road_name if not road.road_name.is_empty() else road.display_class()).to_upper()
 
 
-## Clip the water polygons to the visible square and store them around the
-## map centre, ready for the heading rotation in `_draw`.
-func _cache_water() -> void:
-	_water_rel.clear()
-	var view_rect: Rect2 = Rect2(_cached_origin - Vector2.ONE * RADIUS_METRES, Vector2.ONE * RADIUS_METRES * 2.0)
-	var water_bounds: Array[Rect2] = WorldData.water_bounds
-	for wi in range(WorldData.water_polygons.size()):
-		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_rect):
-			continue
-		var poly: PackedVector2Array = WorldData.water_polygons[wi]
-		if poly.size() < 3:
-			continue
-		var clipped: PackedVector2Array = _clip_to_view(poly, view_rect)
-		if clipped.size() < 3:
-			continue
-		var rel: PackedVector2Array = PackedVector2Array()
-		for point: Vector2 in clipped:
-			rel.append(point - _cached_origin)
-		_water_rel.append(rel)
-
-
 ## Destination = the waypoint if one is set, else the mission objective.
 ## The route follows real roads and the planner throttles the recomputes.
 func _update_route() -> void:
@@ -144,28 +135,22 @@ func _update_route() -> void:
 		_planner.clear()
 
 
-func _draw() -> void:
-	if car == null and player == null:
-		return
-	var on_foot: bool = player != null and player.active_on_foot
-	var font: Font = ThemeDB.fallback_font
+## Rebuild the cached pixel-space map layers around the current centre.
+func _cache_geometry() -> void:
 	var rect_size: float = minf(size.x, size.y)
-	var origin_offset: Vector2 = Vector2(size.x, size.y) * 0.5
-	var scale: float = (rect_size * 0.5) / RADIUS_METRES
+	_px_per_m = (rect_size * 0.5) / RADIUS_METRES
+	_radius_px = maxf(rect_size * 0.5 - 5.0, 10.0)
+	_cache_roads()
+	_cache_water()
+	_cache_route()
 
-	# clipped frame
-	draw_circle(origin_offset, rect_size * 0.5, Color(0.05, 0.06, 0.08, 0.86))
-	draw_arc(origin_offset, rect_size * 0.5 - 1.0, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.16), 2.0, true)
 
-	# water (clipped once per refresh, then turned with the rest of the map)
-	for rel: PackedVector2Array in _water_rel:
-		var pts: PackedVector2Array = PackedVector2Array()
-		for point: Vector2 in rel:
-			pts.append(origin_offset + point.rotated(_heading) * scale)
-		draw_colored_polygon(pts, Color(0.10, 0.22, 0.30))
-
-	# roads
-	for road_index: int in _cached_roads:
+func _cache_roads() -> void:
+	_road_pts.clear()
+	_road_colors.clear()
+	_road_widths = PackedFloat32Array()
+	var indices: Array[int] = WorldData.roads_in_radius(_cached_origin, RADIUS_METRES, 140)
+	for road_index: int in indices:
 		var road: RoadData = WorldData.roads[road_index]
 		if road.road_class > 6:
 			continue
@@ -184,13 +169,90 @@ func _draw() -> void:
 			color = Color(0.80, 0.81, 0.84, 0.65)
 			width = 1.6
 		var pts: PackedVector2Array = PackedVector2Array()
-		for i in range(0, road.points.size()):
-			pts.append(_to_map(road.points[i], _cached_origin, origin_offset, scale))
-		if pts.size() >= 2:
-			draw_polyline(pts, color, width, true)
+		pts.resize(road.points.size())
+		for i in range(road.points.size()):
+			pts[i] = (road.points[i] - _cached_origin) * _px_per_m
+		for run: PackedVector2Array in _clip_polyline_circle(pts, _radius_px):
+			_road_pts.append(run)
+			_road_colors.append(color)
+			_road_widths.append(width)
 
-	# GPS route line along the streets, then the destination pin on top.
-	_draw_route_line(origin_offset, scale, rect_size * 0.5)
+
+## Clip the water polygons to the view square and then to the map circle,
+## once per refresh, so redrawing while the map turns never re-clips them.
+func _cache_water() -> void:
+	_water_px.clear()
+	var view_rect: Rect2 = Rect2(_cached_origin - Vector2.ONE * RADIUS_METRES, Vector2.ONE * RADIUS_METRES * 2.0)
+	var clip_circle: PackedVector2Array = _circle_polygon(_radius_px)
+	var water_bounds: Array[Rect2] = WorldData.water_bounds
+	for wi in range(WorldData.water_polygons.size()):
+		if wi < water_bounds.size() and not water_bounds[wi].intersects(view_rect):
+			continue
+		var poly: PackedVector2Array = WorldData.water_polygons[wi]
+		if poly.size() < 3:
+			continue
+		var clipped: PackedVector2Array = _clip_to_view(poly, view_rect)
+		if clipped.size() < 3:
+			continue
+		var rel: PackedVector2Array = PackedVector2Array()
+		rel.resize(clipped.size())
+		for i in range(clipped.size()):
+			rel[i] = (clipped[i] - _cached_origin) * _px_per_m
+		var inside: PackedVector2Array = _clip_convex(rel, clip_circle)
+		if inside.size() >= 3:
+			_water_px.append(inside)
+
+
+func _cache_route() -> void:
+	_route_runs.clear()
+	if _route.size() < 2:
+		return
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(_route.size())
+	for i in range(_route.size()):
+		pts[i] = (_route[i] - _cached_origin) * _px_per_m
+	_route_runs = _clip_polyline_circle(pts, _radius_px)
+
+
+func _circle_polygon(radius: float) -> PackedVector2Array:
+	var out: PackedVector2Array = PackedVector2Array()
+	out.resize(CIRCLE_SEGMENTS)
+	for i in range(CIRCLE_SEGMENTS):
+		var a: float = TAU * float(i) / float(CIRCLE_SEGMENTS)
+		out[i] = Vector2(cos(a), sin(a)) * radius
+	return out
+
+
+func _draw() -> void:
+	if car == null and player == null:
+		return
+	var font: Font = ThemeDB.fallback_font
+	var rect_size: float = minf(size.x, size.y)
+	var origin_offset: Vector2 = Vector2(size.x, size.y) * 0.5
+	var scale: float = (rect_size * 0.5) / RADIUS_METRES
+
+	# clipped frame
+	draw_circle(origin_offset, rect_size * 0.5, Color(0.05, 0.06, 0.08, 0.86))
+
+	# Water, roads and route are cached in pixels around the centre: one
+	# transform turns the whole layer with the heading.
+	draw_set_transform(origin_offset, _heading, Vector2.ONE)
+	for poly: PackedVector2Array in _water_px:
+		draw_colored_polygon(poly, Color(0.10, 0.22, 0.30))
+	for i in range(_road_pts.size()):
+		var road_w: float = _road_widths[i]
+		# Only the main roads are antialiased: fewer triangles every redraw.
+		draw_polyline(_road_pts[i], _road_colors[i], road_w, road_w >= 2.2)
+	if not _route_runs.is_empty():
+		for pass_i in range(2):
+			var rcol: Color = Color(0.01, 0.07, 0.14, 0.88) if pass_i == 0 else Color(0.20, 0.74, 1.0, 0.97)
+			var rwidth: float = 8.5 if pass_i == 0 else 5.2
+			for run: PackedVector2Array in _route_runs:
+				draw_polyline(run, rcol, rwidth, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_arc(origin_offset, rect_size * 0.5 - 1.0, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.16), 2.0, true)
+
+	# Destination pin on the rim (or on the spot) and mission marker.
 	if _has_dest:
 		var rel: Vector2 = (_dest_world - _cached_origin).rotated(_heading) * scale
 		var max_r: float = rect_size * 0.5 - 15.0
@@ -259,27 +321,56 @@ func _draw() -> void:
 
 
 ## World XZ point to minimap pixels. The offset from the map centre is turned
-## by the heading so the way ahead points up.
+## by the heading so the way ahead points up. Snap markers use this; the
+## cached layers are turned by an equivalent draw transform.
 func _to_map(world: Vector2, origin: Vector2, offset: Vector2, scale: float) -> Vector2:
 	return offset + (world - origin).rotated(_heading) * scale
 
 
-## Cyan GPS line with a dark casing, clipped to the minimap circle.
-func _draw_route_line(origin_offset: Vector2, scale: float, radius_px: float) -> void:
-	if _route.size() < 2:
-		return
-	var clip_r: float = radius_px - 2.0
-	var pass_count: int = 2
-	for pass_i in range(pass_count):
-		var col: Color = Color(0.01, 0.07, 0.14, 0.88) if pass_i == 0 else Color(0.20, 0.74, 1.0, 0.97)
-		var width: float = 8.5 if pass_i == 0 else 5.2
-		var prev: Vector2 = origin_offset + (_route[0] - _cached_origin).rotated(_heading) * scale
-		for i in range(1, _route.size()):
-			var cur: Vector2 = origin_offset + (_route[i] - _cached_origin).rotated(_heading) * scale
-			var clipped: Array[Vector2] = _clip_segment_circle(prev, cur, origin_offset, clip_r)
-			if clipped.size() == 2:
-				draw_line(clipped[0], clipped[1], col, width, true)
-			prev = cur
+## Largest distance from the map centre of any cached water or road point, in
+## pixels. Kept under the circle radius by the clippers; the self-test checks it.
+func cached_max_radius() -> float:
+	var lo: float = 0.0
+	for poly: PackedVector2Array in _water_px:
+		for p: Vector2 in poly:
+			lo = maxf(lo, p.length())
+	for pts: PackedVector2Array in _road_pts:
+		for p: Vector2 in pts:
+			lo = maxf(lo, p.length())
+	for run: PackedVector2Array in _route_runs:
+		for p: Vector2 in run:
+			lo = maxf(lo, p.length())
+	return lo
+
+
+## Clip a polyline (map pixels around the centre) to the circle. Returns the
+## pieces that lie inside, each a connected run of points.
+func _clip_polyline_circle(pts: PackedVector2Array, radius: float) -> Array[PackedVector2Array]:
+	var runs: Array[PackedVector2Array] = []
+	var cur: PackedVector2Array = PackedVector2Array()
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var clipped: Array[Vector2] = _clip_segment_circle(a, b, Vector2.ZERO, radius)
+		if clipped.is_empty():
+			if cur.size() >= 2:
+				runs.append(cur)
+			cur = PackedVector2Array()
+			continue
+		if not cur.is_empty() and cur[cur.size() - 1].distance_squared_to(clipped[0]) > 0.01:
+			if cur.size() >= 2:
+				runs.append(cur)
+			cur = PackedVector2Array()
+		if cur.is_empty():
+			cur.append(clipped[0])
+		cur.append(clipped[1])
+		if clipped[1].distance_squared_to(b) > 0.0001:
+			# The segment left the circle: this run ends here.
+			runs.append(cur)
+			cur = PackedVector2Array()
+	if cur.size() >= 2:
+		runs.append(cur)
+	return runs
 
 
 ## Clip a screen-space segment to a circle. Returns [] or [start, end].
@@ -308,6 +399,45 @@ func _clip_segment_circle(a: Vector2, b: Vector2, center: Vector2, radius: float
 	out.append(a + d * lo)
 	out.append(a + d * hi)
 	return out
+
+
+## Sutherland-Hodgman clip of a polygon against a convex polygon.
+func _clip_convex(poly: PackedVector2Array, clip: PackedVector2Array) -> PackedVector2Array:
+	var out: PackedVector2Array = poly
+	var n: int = clip.size()
+	for i in range(n):
+		if out.size() < 3:
+			return PackedVector2Array()
+		out = _clip_halfplane(out, clip[i], clip[(i + 1) % n])
+	return out
+
+
+func _clip_halfplane(points: PackedVector2Array, a: Vector2, b: Vector2) -> PackedVector2Array:
+	var out: PackedVector2Array = PackedVector2Array()
+	var count: int = points.size()
+	if count == 0:
+		return out
+	var edge: Vector2 = b - a
+	for i in range(count):
+		var cur: Vector2 = points[i]
+		var prv: Vector2 = points[(i - 1 + count) % count]
+		var cur_in: bool = edge.cross(cur - a) >= 0.0
+		var prv_in: bool = edge.cross(prv - a) >= 0.0
+		if cur_in:
+			if not prv_in:
+				out.append(_edge_intersect(prv, cur, a, edge))
+			out.append(cur)
+		elif prv_in:
+			out.append(_edge_intersect(prv, cur, a, edge))
+	return out
+
+
+static func _edge_intersect(p: Vector2, q: Vector2, a: Vector2, edge: Vector2) -> Vector2:
+	var d: Vector2 = q - p
+	var denom: float = edge.cross(d)
+	if absf(denom) < 0.000001:
+		return q
+	return p + d * (edge.cross(a - p) / denom)
 
 
 ## Gold diamond marker for the mission objective on the minimap.

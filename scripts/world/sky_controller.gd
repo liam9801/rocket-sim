@@ -20,20 +20,21 @@ var running: bool = true
 var shadows_allowed: bool = true
 var view_fog_density: float = 0.00080
 
-## The session starts on a dry, bright overcast morning so the first view is
-## clear and the roads have grip. Press Y or use RAIN to cycle to rain.
-var weather: Weather = Weather.OVERCAST
-var wetness: float = 0.22
+## The session starts on a clear, sunny Melbourne morning: blue sky, crisp
+## shadows and dry roads with full grip. Press Y or use RAIN to cycle to
+## overcast, drizzle or rain.
+var weather: Weather = Weather.CLEAR
+var wetness: float = 0.06
 var rain_amount: float = 0.0
 
-var _target_wetness: float = 0.22
+var _target_wetness: float = 0.06
 var _target_rain: float = 0.0
-var _cloud_boost: float = 0.35
-var _fog_multiplier: float = 1.45
-var _sun_multiplier: float = 0.72
-var _target_cloud_boost: float = 0.35
-var _target_fog_multiplier: float = 1.45
-var _target_sun_multiplier: float = 0.72
+var _cloud_boost: float = 0.0
+var _fog_multiplier: float = 1.0
+var _sun_multiplier: float = 1.0
+var _target_cloud_boost: float = 0.0
+var _target_fog_multiplier: float = 1.0
+var _target_sun_multiplier: float = 1.0
 var _last_night: float = -1.0
 var _last_wetness: float = -1.0
 
@@ -223,11 +224,11 @@ func apply() -> void:
 	environment.tonemap_exposure = lerpf(1.04, 1.18, night) * lerpf(1.0, 0.95, rain_amount)
 	if environment.adjustment_enabled:
 		environment.adjustment_brightness = 1.0
-		environment.adjustment_contrast = 1.05
-		environment.adjustment_saturation = lerpf(1.10, 0.96, rain_amount)
+		environment.adjustment_contrast = 1.06
+		environment.adjustment_saturation = lerpf(1.14, 0.96, rain_amount)
 	if environment.glow_enabled:
-		environment.glow_intensity = lerpf(0.55, 0.72, night)
-		environment.glow_bloom = lerpf(0.06, 0.11, night)
+		environment.glow_intensity = lerpf(0.58, 0.72, night)
+		environment.glow_bloom = lerpf(0.07, 0.11, night)
 		environment.glow_hdr_threshold = lerpf(1.05, 0.95, night)
 
 	if absf(wetness - _last_wetness) > 0.004:
