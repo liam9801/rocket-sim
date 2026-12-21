@@ -3535,15 +3535,15 @@ func _selftest_prepare_crash() -> void:
 			back_chk.y = 0.0
 			if back_chk.length_squared() > 0.01:
 				back_chk = back_chk.normalized()
-				var sp_chk: Vector3 = b.global_position + back_chk * 5.4
+				var sp_chk: Vector3 = b.global_position + back_chk * 13.5
 				if _side_point_blocked(space, Vector3(sp_chk.x, WorldData.driving_surface_height(Vector2(sp_chk.x, sp_chk.z)) + 1.02, sp_chk.z)):
 					continue
 				# the launch corridor between spawn and the target's rear must
 				# be clear too (a kerbside parked car there would slow the ram)
-				var mid_chk: Vector3 = b.global_position + back_chk * 3.8
+				var mid_chk: Vector3 = b.global_position + back_chk * 7.0
 				if _side_point_blocked(space, Vector3(mid_chk.x, WorldData.driving_surface_height(Vector2(mid_chk.x, mid_chk.z)) + 1.02, mid_chk.z), 1.1):
 					continue
-				var mid_chk2: Vector3 = b.global_position + back_chk * 4.9
+				var mid_chk2: Vector3 = b.global_position + back_chk * 11.0
 				if _side_point_blocked(space, Vector3(mid_chk2.x, WorldData.driving_surface_height(Vector2(mid_chk2.x, mid_chk2.z)) + 1.02, mid_chk2.z), 1.1):
 					continue
 			pick = i
@@ -3560,8 +3560,10 @@ func _selftest_prepare_crash() -> void:
 	if back.length_squared() < 0.01:
 		return
 	back = back.normalized()
-	# Right behind the traffic car's rear bumper (about 1.2 m gap).
-	var start_pos: Vector3 = tbody.global_position + back * 5.4
+	# A proper run-up behind the traffic car: launching from the bumper
+	# meant deep penetration in one tick before the shove could register;
+	# from further back the car arrives under throttle like a real ram.
+	var start_pos: Vector3 = tbody.global_position + back * 13.5
 	start_pos.y = WorldData.driving_surface_height(Vector2(start_pos.x, start_pos.z)) + 0.12
 	if _side_point_blocked(space, start_pos + Vector3(0.0, 0.9, 0.0)):
 		return
