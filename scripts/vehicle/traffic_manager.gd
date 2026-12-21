@@ -1067,7 +1067,7 @@ func _build_motorcycle(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Colo
 	return body
 
 
-func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
+func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> RigidBody3D:
 	# Frozen rigid body while it drives. A hit makes it dynamic, but only in
 	# the ground plane: it slides and spins, it never tips over or flies.
 	var body: RigidBody3D = RigidBody3D.new()
@@ -1178,19 +1178,33 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var top_y: float = body_y + body_h * 0.5
 	var roof_top: float = cabin_y + cabin_h * 0.5
 
+	# Some sedans run as convertibles: open cockpit instead of a cabin.
+	var convertible: bool = style == 0 and (force_open or randf() < 0.16)
 	# lower body and roof shell
 	kit.box(Vector3(1.78, body_h, length), Vector3(0.0, body_y, 0.0), paint)
-	kit.box(Vector3(1.58, cabin_h, cabin_len), Vector3(0.0, cabin_y, cabin_z), paint)
-	# side glass band, windscreen and rear screen sit just proud of the shell
-	kit.box(Vector3(1.615, cabin_h * 0.66, cabin_len - 0.62), Vector3(0.0, cabin_y + 0.01, cabin_z), glass)
-	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z - cabin_len * 0.5 + 0.02), glass)
-	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z + cabin_len * 0.5 - 0.02), glass)
-	var roof_col: Color = paint
-	if (style == 0 or style == 1 or style == 2 or style == 3 or style == 7) and randf() < 0.55:
-		roof_col = Color(0.07, 0.07, 0.08)  # contrast black roof
-	kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), roof_col)
-	# B pillar
-	kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z + 0.12), paint)
+	if convertible:
+		# open cockpit: dark tub, raked windscreen, seats, folded roof stack
+		kit.box(Vector3(1.60, 0.26, cabin_len - 0.30), Vector3(0.0, top_y - 0.02, cabin_z), Color(0.10, 0.10, 0.11))
+		kit.box(Vector3(1.52, 0.44, 0.05), Vector3(0.0, top_y + 0.30, cabin_z - cabin_len * 0.5 + 0.16), glass, Vector3(-0.30, 0.0, 0.0))
+		var seat_c: Color = Color(0.30, 0.10, 0.10)
+		for sx: float in [-0.38, 0.38]:
+			kit.box(Vector3(0.56, 0.13, 0.52), Vector3(sx, top_y + 0.06, cabin_z + 0.22), seat_c)
+			kit.box(Vector3(0.56, 0.58, 0.14), Vector3(sx, top_y + 0.32, cabin_z + 0.38), seat_c)
+		kit.box(Vector3(1.52, 0.14, 0.46), Vector3(0.0, top_y + 0.05, cabin_z + cabin_len * 0.5 - 0.42), seat_c)
+		kit.box(Vector3(1.52, 0.52, 0.14), Vector3(0.0, top_y + 0.28, cabin_z + cabin_len * 0.5 - 0.18), seat_c)
+		kit.box(Vector3(1.56, 0.15, 0.52), Vector3(0.0, top_y + 0.10, cabin_z + cabin_len * 0.5 + 0.02), Color(0.09, 0.09, 0.10))
+	else:
+		kit.box(Vector3(1.58, cabin_h, cabin_len), Vector3(0.0, cabin_y, cabin_z), paint)
+		# side glass band, windscreen and rear screen sit just proud of the shell
+		kit.box(Vector3(1.615, cabin_h * 0.66, cabin_len - 0.62), Vector3(0.0, cabin_y + 0.01, cabin_z), glass)
+		kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z - cabin_len * 0.5 + 0.02), glass)
+		kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z + cabin_len * 0.5 - 0.02), glass)
+		var roof_col: Color = paint
+		if (style == 0 or style == 1 or style == 2 or style == 3 or style == 7) and randf() < 0.55:
+			roof_col = Color(0.07, 0.07, 0.08)  # contrast black roof
+		kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), roof_col)
+		# B pillar
+		kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z + 0.12), paint)
 	if style == 2:
 		kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z - 0.62), paint)
 		# roof rails
@@ -1227,9 +1241,11 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	for sx: float in [-0.94, 0.94]:
 		kit.box(Vector3(0.15, 0.07, 0.10), Vector3(sx, cabin_y - cabin_h * 0.10, mirror_z), dark)
 	# driver (right-hand drive) and an occasional passenger
-	_add_occupant_kit(kit, 0.36, true, cabin_z, roof_top)
+	var occ_top: float = top_y + 0.40 if convertible else roof_top
+	var occ_z: float = cabin_z + 0.15 if convertible else cabin_z
+	_add_occupant_kit(kit, 0.36, true, occ_z, occ_top)
 	if randf() < 0.55:
-		_add_occupant_kit(kit, -0.36, false, cabin_z + 0.08, roof_top)
+		_add_occupant_kit(kit, -0.36, false, occ_z + 0.08, occ_top)
 	# wheels with hub caps
 	for sx: float in [-0.82, 0.82]:
 		for sz: float in [-wheel_base, wheel_base]:

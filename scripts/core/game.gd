@@ -3270,8 +3270,12 @@ func _selftest_tick(delta: float) -> void:
 				heli_root.queue_free()
 				var wet_factor: float = traffic._weather_speed_factor()
 				var wet_ok: bool = wet_factor >= 0.86 and wet_factor <= 1.0
+				var conv_body: RigidBody3D = traffic._build_car(Color.WHITE, 0, true)
+				var conv_ok: bool = conv_body != null and conv_body.has_meta("tail_mat")
+				conv_body.queue_free()
+				var bell_ok: bool = Sfx.stream("tram_bell") != null
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
