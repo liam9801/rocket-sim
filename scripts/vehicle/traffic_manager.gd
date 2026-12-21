@@ -1161,6 +1161,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			cabin_y = 1.25
 			cabin_z = 0.40
 			wheel_r = 0.32
+			if randf() < 0.35:
+				# coupe: long bonnet, cabin pushed back and shortened
+				cabin_len = 1.85
+				cabin_z = 0.74
 		2:
 			length = 4.35
 			body_h = 0.78
