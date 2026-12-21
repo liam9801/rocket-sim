@@ -1216,9 +1216,19 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 	var base_dir: Vector3 = (aim_point - muzzle).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = -camera.global_transform.basis.z
+	var snapped_this_shot: bool = false
+	if not drive_by and people != null:
+		var snap: Dictionary = people.snap_target(muzzle, base_dir, 95.0, 1.3 if aiming else 0.85)
+		if not snap.is_empty():
+			var to_center: Vector3 = ((snap["center"] as Vector3) - muzzle).normalized()
+			if to_center.length_squared() > 0.01:
+				base_dir = to_center
+				snapped_this_shot = true
 	if w.id == "shotgun":
 		spread = minf(spread, 0.075 + _spread_bloom) if aiming else 0.10 + _spread_bloom
 	spread = minf(spread, 0.16)
+	if snapped_this_shot:
+		spread *= 0.45
 	var any_ped_hit: bool = false
 	var pellets: int = maxi(1, w.pellets)
 	for pellet in range(pellets):

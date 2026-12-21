@@ -227,6 +227,12 @@ var _damage_bucket: int = 0
 var _pending_damage_bucket: int = -1
 var _damage_rebuild_t: float = 0.0
 var _headlight_pool: MeshInstance3D = null
+## Per-car handling profile multipliers (1.0 = Liam's own car). Set when a
+## traffic/police car is stolen: styles handle differently, GTA-style.
+var handling_power: float = 1.0
+var handling_ratio: float = 1.0
+var handling_grip: float = 1.0
+var handling_steer: float = 1.0
 var _contact_impact: float = 0.0
 var _contact_point: Vector3 = Vector3.ZERO
 var _contact_normal: Vector3 = Vector3.UP
@@ -767,10 +773,40 @@ func set_paint(color: Color) -> void:
 
 
 ## Take over a stolen traffic / police car: same physics car, new paint and spot.
-func adopt_stolen(spawn_t: Transform3D, new_paint: Color) -> void:
+## Handling profiles: 0 sedan (Liam's car), 1 hatchback, 2 SUV/wagon,
+## 3 ute, 4 police interceptor. Power / gearing / grip / steering.
+func apply_handling_profile(profile: int) -> void:
+	handling_power = 1.0
+	handling_ratio = 1.0
+	handling_grip = 1.0
+	handling_steer = 1.0
+	match profile:
+		1:
+			handling_power = 0.95
+			handling_ratio = 0.94
+			handling_grip = 1.05
+			handling_steer = 1.08
+		2:
+			handling_power = 0.93
+			handling_ratio = 1.07
+			handling_grip = 0.96
+			handling_steer = 0.92
+		3:
+			handling_power = 1.03
+			handling_grip = 0.90
+			handling_steer = 0.95
+		4:
+			handling_power = 1.18
+			handling_ratio = 0.94
+			handling_grip = 1.08
+			handling_steer = 1.05
+
+
+func adopt_stolen(spawn_t: Transform3D, new_paint: Color, profile: int = 0) -> void:
 	paint_color = new_paint
 	_spawn = spawn_t
 	respawn()
+	apply_handling_profile(profile)
 	global_transform = spawn_t
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
@@ -816,7 +852,7 @@ func _read_input(delta: float) -> void:
 		var v_fwd: float = linear_velocity.dot(-global_transform.basis.z)
 		var v_max: float = clampf(
 			atan(WHEELBASE * STEER_LATERAL_REF / maxf(absf(v_fwd) * absf(v_fwd), 9.0)),
-			0.06, MAX_STEER)
+			0.06, MAX_STEER * handling_steer)
 		_steer_angle = move_toward(_steer_angle, v_max * steer_input, 3.0 * delta)
 		return
 	throttle = maxf(Input.get_action_strength("accelerate"), touch_throttle)
@@ -832,7 +868,7 @@ func _read_input(delta: float) -> void:
 	# at highway speed so the tyres sit near their peak slip angle.
 	var max_steer: float = clampf(
 		atan(WHEELBASE * STEER_LATERAL_REF / maxf(speed_abs * speed_abs, 9.0)),
-		0.06, MAX_STEER)
+		0.06, MAX_STEER * handling_steer)
 	# Ease the wheel toward the target instead of snapping to full lock, and
 	# let it self-centre a little faster when the stick is released.
 	var steer_rate: float = lerpf(STEER_RATE_LOW, STEER_RATE_HIGH, clampf(speed_abs / 38.0, 0.0, 1.0))
@@ -911,13 +947,14 @@ func _update_drivetrain(delta: float) -> void:
 	_axle_torque = 0.0
 	if gear == -1:
 		if _shift_timer <= 0.0:
-			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter
+			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter * handling_power
 			_axle_torque = -reverse_torque * REVERSE_RATIO * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 	else:
 		var engine_torque: float = PEAK_TORQUE * _torque_curve(rpm) * throttle * limiter
 		# Traction control trims engine torque when the rear tyres overspeed.
 		engine_torque *= 1.0 - clampf(_tcs_cut, 0.0, 0.95)
 		engine_torque *= power_factor()
+		engine_torque *= handling_power
 		_axle_torque = engine_torque * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 		if _shift_timer > 0.0:
 			_axle_torque = 0.0
@@ -997,8 +1034,8 @@ func kickdown_target_gear(current_gear: int, pedal: float, road_wheel_rpm: float
 
 func _current_ratio() -> float:
 	if gear == -1:
-		return -REVERSE_RATIO
-	return GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)]
+		return -REVERSE_RATIO * handling_ratio
+	return GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)] * handling_ratio
 
 
 func _torque_curve(rpm_value: float) -> float:
@@ -1144,7 +1181,7 @@ func _update_tyres(delta: float) -> void:
 		var label: String = String(surface.get("label", "asphalt"))
 		var loose: bool = label == "grass" or label == "gravel"
 		var sealed: bool = not loose
-		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP
+		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP * handling_grip
 		var wet_grip: float = lerpf(1.0, 0.86, wet)
 		if sealed:
 			# Aquaplaning: standing water costs grip at high speed.

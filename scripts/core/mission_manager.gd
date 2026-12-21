@@ -27,6 +27,17 @@ const STEP_ROB: int = 2
 const STEP_RETURN: int = 3
 const STEP_ISHAAN_MEET: int = 5
 const STEP_ISHAAN_DONE: int = 6
+## Extended jobs after Meet Ishaan: a timed courier run, then a bigger
+## score (rob, lose the cops, hand over the cut at GYG).
+const STEP_PARCEL_PICKUP: int = 7
+const STEP_PARCEL_DELIVER: int = 8
+const STEP_BIG_ROB: int = 9
+const STEP_BIG_RETURN: int = 10
+const STEP_ALL_DONE: int = 11
+const PARCEL_REWARD: int = 400
+const BIG_REWARD: int = 1200
+const PARCEL_TIME: float = 240.0
+const PARCEL_ARRIVE_RANGE: float = 18.0
 
 const REWARD_CASH: int = 600
 const ISHAAN_REWARD: int = 350
@@ -57,6 +68,8 @@ var step: int = STEP_NONE
 var completed: bool = false
 ## True once "Meet Ishaan" has been completed.
 var completed_ishaan: bool = false
+var completed_parcel: bool = false
+var completed_big: bool = false
 var talking: bool = false
 ## Where Ishaan stands near Station Pier (flat XZ).
 var ishaan_pos: Vector2 = Vector2.ZERO
@@ -78,6 +91,7 @@ var _rob_spot: int = -1
 var _rob_target: Vector2 = Vector2.ZERO
 var _rob_name: String = ""
 var _rob_amount: int = 0
+var _parcel_timer: float = 0.0
 var _haul: int = 0
 var _wanted: int = 0
 var _on_foot: bool = false
@@ -86,6 +100,36 @@ var _dialogue_kind: String = ""
 var _talk_anchor: Vector3 = Vector3.ZERO
 var _lines: Array[Dictionary] = []
 var _line_index: int = 0
+
+
+## Restore mission progress from a save file (Game._load_game). Mid-robbery
+## steps restart at the meet point; positional steps persist directly.
+func apply_saved_state(saved_step: int, saved_completed: bool, saved_ishaan: bool, saved_parcel: bool = false, saved_big: bool = false) -> void:
+	completed = saved_completed
+	completed_ishaan = saved_ishaan
+	completed_parcel = saved_parcel
+	completed_big = saved_big
+	match saved_step:
+		STEP_ROB, STEP_RETURN:
+			step = STEP_MEET
+		STEP_MEET, STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_NONE:
+			step = saved_step
+		STEP_PARCEL_PICKUP:
+			step = saved_step
+		STEP_PARCEL_DELIVER:
+			step = STEP_PARCEL_PICKUP
+		STEP_BIG_ROB:
+			step = STEP_BIG_ROB
+			_choose_rob_target()
+			step = STEP_BIG_ROB
+		STEP_BIG_RETURN:
+			_haul = 0
+			step = STEP_BIG_RETURN
+		STEP_ALL_DONE:
+			step = STEP_ALL_DONE
+		_:
+			step = STEP_ISHAAN_DONE if completed_ishaan else STEP_MEET
+	objective_changed.emit()
 
 
 func setup(_used_points: Array[Vector2] = []) -> void:
@@ -369,6 +413,21 @@ func _ishaan_spot_ok(p: Vector2) -> bool:
 func update(_delta: float, on_foot: bool, wanted: int) -> void:
 	_on_foot = on_foot
 	_wanted = wanted
+	if step == STEP_PARCEL_DELIVER:
+		_parcel_timer -= _delta
+		if _parcel_timer <= 0.0:
+			step = STEP_PARCEL_PICKUP
+			objective_changed.emit()
+			notice.emit("Courier failed · parcel too late, pick it up from Ishaan again")
+		elif player != null and is_instance_valid(player):
+			var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+			if pp.distance_to(_gyg_pos) <= PARCEL_ARRIVE_RANGE:
+				completed_parcel = true
+				step = STEP_BIG_ROB
+				_choose_rob_target()
+				reward.emit(PARCEL_REWARD)
+				objective_changed.emit()
+				notice.emit("COURIER DONE · +$%d · NEW JOB: BIG SCORE · rob a store" % PARCEL_REWARD)
 
 
 func hint_at(pos: Vector3, on_foot: bool) -> String:
@@ -388,9 +447,15 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				if _wanted > 0:
 					return "Y  Talk to Finn & Oscar  (lose the cops first)"
 				return "Y  Talk to Finn & Oscar  ·  hand over the cash"
-			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE:
+			STEP_BIG_ROB:
 				return "Y  Talk to Finn & Oscar"
-	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE:
+			STEP_BIG_RETURN:
+				if _wanted > 0:
+					return "Y  Talk to Finn & Oscar  (lose the cops first)"
+				return "Y  Talk to Finn & Oscar  ·  hand over the cut"
+			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_ALL_DONE:
+				return "Y  Talk to Finn & Oscar"
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP:
 		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
 			return "Y  Talk to Ishaan"
 	return ""
@@ -436,6 +501,30 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 					{"s": "Finn", "t": "Keep the phone handy. We will call you for the next job."},
 				])
 			return true
+		STEP_BIG_ROB:
+			_start_dialogue("remind_big", [
+				{"s": "Finn", "t": "Big Score, remember? Till, cops gone, then our cut. In that order."},
+				{"s": "Oscar", "t": "No pressure."},
+			])
+			return true
+		STEP_BIG_RETURN:
+			if _wanted > 0:
+				_start_dialogue("big_wait", [
+					{"s": "Finn", "t": "Heat on you, mate. Lose the cops, then we talk money."},
+					{"s": "Oscar", "t": "Go go go."},
+				])
+			else:
+				_start_dialogue("return_big", [
+					{"s": "Finn", "t": "Clean getaway and a fat till. You are wasted on tacos, Liam."},
+					{"s": "Oscar", "t": "That is the city, ours now. Big Score: done."},
+				])
+			return true
+		STEP_ALL_DONE:
+			_start_dialogue("all_done_flavor", [
+				{"s": "Finn", "t": "Port Melbourne is ours, mate."},
+				{"s": "Oscar", "t": "Tacos on you, hero."},
+			])
+			return true
 		STEP_ISHAAN_MEET:
 			_start_dialogue("flavor", [
 				{"s": "Finn", "t": "Ishaan is down at Station Pier. Go say hello."},
@@ -453,7 +542,7 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 ## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
 func _try_ishaan_interact(flat: Vector2) -> bool:
-	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP:
 		return false
 	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
 		return false
@@ -467,10 +556,16 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 			{"s": "Ishaan", "t": "Not today. Learn the streets and keep your phone close. I will call you."},
 			{"s": "Ishaan", "t": "Take this for your time. We will talk again soon."},
 		])
+	elif step == STEP_PARCEL_PICKUP:
+		_start_dialogue("parcel_pickup", [
+			{"s": "Ishaan", "t": "Parcel again. Four minutes to GYG, Liam. Do not dawdle."},
+			{"s": "Liam", "t": "On it."},
+		])
 	else:
-		_start_dialogue("ishaan_flavor", [
-			{"s": "Ishaan", "t": "The pier is quiet today. Enjoy it while it lasts."},
-			{"s": "Ishaan", "t": "Stay ready, Liam. I will call."},
+		_start_dialogue("ishaan_work", [
+			{"s": "Ishaan", "t": "There you are. I have a parcel for Finn at GYG. Nothing explosive, before you ask."},
+			{"s": "Liam", "t": "How fast does it need to be there?"},
+			{"s": "Ishaan", "t": "Four minutes. Drive like you mean it. Take it."},
 		])
 	return true
 
@@ -503,7 +598,7 @@ func _start_dialogue(kind: String, lines: Array) -> void:
 
 
 static func ishaan_kind(kind: String) -> bool:
-	return kind == "ishaan_meet" or kind == "ishaan_flavor"
+	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup"
 
 
 ## Animate the actor whose line is showing, or every actor to idle when
@@ -596,6 +691,17 @@ func _finish_dialogue() -> void:
 			reward.emit(ISHAAN_REWARD)
 			objective_changed.emit()
 			notice.emit("MISSION PASSED  ·  MEET ISHAAN  ·  +$%d" % ISHAAN_REWARD)
+		"ishaan_work", "parcel_pickup":
+			step = STEP_PARCEL_DELIVER
+			_parcel_timer = PARCEL_TIME
+			objective_changed.emit()
+			notice.emit("COURIER  ·  deliver the parcel to GYG before time runs out")
+		"return_big":
+			completed_big = true
+			step = STEP_ALL_DONE
+			reward.emit(BIG_REWARD)
+			objective_changed.emit()
+			notice.emit("BIG SCORE PASSED · +$%d · Port Melbourne is yours" % BIG_REWARD)
 
 
 # ---------------------------------------------------------------------------
@@ -626,12 +732,18 @@ func _choose_rob_target() -> void:
 	if _rob_spot < 0:
 		# Every till is already empty: go straight to handing over the cash.
 		_haul = 0
-		step = STEP_RETURN
+		step = STEP_BIG_RETURN if step == STEP_BIG_ROB else STEP_RETURN
 		objective_changed.emit()
 
 
 ## Called by game.gd when RobberyManager reports a robbery.
 func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
+	if step == STEP_BIG_ROB:
+		_haul = amount
+		step = STEP_BIG_RETURN
+		objective_changed.emit()
+		notice.emit("Big Score till emptied! Lose the police, then bring Finn & Oscar their cut at GYG")
+		return
 	if step != STEP_ROB:
 		return
 	_haul = amount
@@ -648,7 +760,7 @@ func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func has_objective() -> bool:
-	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN
 
 
 func objective_pos() -> Vector2:
@@ -659,8 +771,12 @@ func objective_pos() -> Vector2:
 			return _rob_target
 		STEP_RETURN:
 			return _gyg_pos
-		STEP_ISHAAN_MEET:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP:
 			return ishaan_pos
+		STEP_PARCEL_DELIVER, STEP_BIG_RETURN:
+			return _gyg_pos
+		STEP_BIG_ROB:
+			return _rob_target
 	return _gyg_pos
 
 
@@ -672,12 +788,22 @@ func objective_label() -> String:
 			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
 		STEP_RETURN:
 			return "Guzman y Gomez (GYG)"
-		STEP_ISHAAN_MEET:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP:
 			return ISHAAN_LABEL
+		STEP_PARCEL_DELIVER:
+			return "GYG · Bay Street"
+		STEP_BIG_ROB:
+			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
+		STEP_BIG_RETURN:
+			return "Finn & Oscar at GYG"
 	return ""
 
 
 func mission_title() -> String:
+	if step >= STEP_BIG_ROB:
+		return "BIG SCORE"
+	if step >= STEP_PARCEL_PICKUP:
+		return "COURIER"
 	if step >= STEP_ISHAAN_MEET:
 		return "MEET ISHAAN"
 	return "FIRST DAY"
@@ -697,6 +823,18 @@ func mission_text() -> String:
 			return "Drive to Station Pier and talk to Ishaan"
 		STEP_ISHAAN_DONE:
 			return "Mission passed. Free roam, or talk to Ishaan at Station Pier"
+		STEP_PARCEL_PICKUP:
+			return "Pick the parcel up from Ishaan at Station Pier"
+		STEP_PARCEL_DELIVER:
+			return "Deliver Ishaan's parcel to GYG on Bay Street"
+		STEP_BIG_ROB:
+			return "Rob a store for the Big Score, then lose the police"
+		STEP_BIG_RETURN:
+			if _wanted > 0:
+				return "Lose the police, then see Finn & Oscar at GYG"
+			return "Bring Finn & Oscar their cut at GYG"
+		STEP_ALL_DONE:
+			return "All jobs done. Free roam Port Melbourne."
 	return ""
 
 

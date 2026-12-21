@@ -651,6 +651,23 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   reloads, shell casings, holster, hits, footsteps on foot, tyre scrub,
   splashes, doors, cash, sirens, and radio squelch bursts. No audio files are
   shipped.
+- **Save game** - Liam's cash, health, Zombiks, weapons and ammo, car,
+  position, time, weather and mission progress autosave every 30 seconds
+  (and on mission rewards, robberies and when the app loses focus), and
+  reload automatically next launch.
+- **Pay'n'Spray respray** - a pink-canopy bay off Bay Street: pull in,
+  stop and press interact to repaint and repair for $250 and clear your
+  wanted level.
+- **More jobs** - after Meet Ishaan, talk to him again for Courier (a timed
+  parcel run to GYG), then the Big Score: rob a store, lose the cops and
+  hand Finn & Oscar their cut for $1,200. Robbed tills refill after ten
+  minutes, police escalate harder at 4-5 stars, and every car body style
+  drives differently (hatchbacks grip, utes pull, police intercepts bite).
+- **Parked cars and music** - a dozen cars sit at the kerbs around Port
+  (all stealable, and ramming one shoves it into traffic), and a laid-back
+  procedural loop plays while you drive. Aim assist snaps shots onto nearby
+  pedestrians, and baked vertex-colour ambient occlusion grounds the hero
+  car with no extra draw calls.
 - **Look and sound polish** - the sky shader has a layered dome with horizon
   haze, a warm sun halo, shaded cumulus, high cirrus, a moon, stars and a faint
   city glow at night. Water gets analytic wave normals, fresnel sky tint,

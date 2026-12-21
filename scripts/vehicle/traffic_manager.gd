@@ -13,6 +13,8 @@ signal crashed(strength: float)
 const LOW_CARS: int = 10
 const HIGH_CARS: int = 16
 const MAX_CARS: int = HIGH_CARS
+## Kerbside parked cars: permanent set dressing that Liam can also steal.
+const PARKED_COUNT: int = 12
 const CULL_DISTANCE: float = 900.0
 ## Cars farther than this from the player are replaced by fresh ones ahead, so
 ## the same cars stay around Liam instead of drifting off across the map.
@@ -74,6 +76,7 @@ var sky: SkyController
 var max_cars: int = MAX_CARS
 
 var _cars: Array[Dictionary] = []
+var _parked_built: bool = false
 var _signalled_car: Car = null
 var _spawn_timer: float = 0.0
 var _debug: bool = false
@@ -131,6 +134,7 @@ func debug_stats() -> Dictionary:
 			oneway_bad += 1
 	return {
 		"cars": _cars.size(),
+		"parked": _cars.size() - _driving_count(),
 		"moving": moving,
 		"near_30m": near_30,
 		"near_120m": near_120,
@@ -333,6 +337,8 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if target == null or not WorldData.loaded:
 		return
+	if not _parked_built:
+		_build_parked()
 	_tick_frame += 1
 	if player_car != _signalled_car:
 		if _signalled_car != null and is_instance_valid(_signalled_car) and _signalled_car.vehicle_contact.is_connected(_on_player_contact):
@@ -364,6 +370,9 @@ func _physics_process(delta: float) -> void:
 		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
+		if bool(entry.get("parked", false)) and not bool(entry.get("free", false)):
+			keep.append(entry)
+			continue
 		if _entry_pos(entry).distance_to(origin) > CULL_DISTANCE:
 			body.queue_free()
 			continue
@@ -381,8 +390,12 @@ func _physics_process(delta: float) -> void:
 		keep.append(entry)
 	_cars = keep
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
-	while _cars.size() > max_cars:
-		var drop: Dictionary = _cars.pop_back() as Dictionary
+	while _driving_count() > max_cars:
+		var drop_idx: int = _last_driving_index()
+		if drop_idx < 0:
+			break
+		var drop: Dictionary = _cars[drop_idx]
+		_cars.remove_at(drop_idx)
 		var drop_body: RigidBody3D = drop["body"] as RigidBody3D
 		if is_instance_valid(drop_body):
 			drop_body.queue_free()
@@ -391,7 +404,7 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = 0.20
-		if _cars.size() < max_cars:
+		if _driving_count() < max_cars:
 			_spawn_car()
 
 
@@ -447,6 +460,91 @@ func _clear_of_cars(p: Vector2) -> bool:
 		if _entry_pos(other).distance_to(p) < SPAWN_CLEARANCE:
 			return false
 	return true
+
+
+
+## Number of cars actually driving (parked cars do not eat the traffic quota).
+func _driving_count() -> int:
+	var n: int = 0
+	for entry: Dictionary in _cars:
+		if not bool(entry.get("parked", false)):
+			n += 1
+	return n
+
+
+func _last_driving_index() -> int:
+	for i in range(_cars.size() - 1, -1, -1):
+		if not bool(_cars[i].get("parked", false)):
+			return i
+	return -1
+
+
+## Place a fixed set of kerbside parked cars around the port's streets.
+## They sit in _cars with "parked": true: skipped by the drive/cull logic,
+## but fully stealable, and a hard ram frees them into the traffic system.
+func _build_parked() -> void:
+	_parked_built = true
+	if not WorldData.loaded:
+		return
+	var candidates: Array[int] = []
+	for i in range(WorldData.roads.size()):
+		var r: RoadData = WorldData.roads[i]
+		if r.is_drivable() and not r.is_bridge and r.length >= 30.0 and r.width >= 5.5 and r.road_class <= 6:
+			candidates.append(i)
+	if candidates.is_empty():
+		return
+	var placed: int = 0
+	var guard: int = 0
+	while placed < PARKED_COUNT and guard < PARKED_COUNT * 6:
+		guard += 1
+		var pick: int = candidates[(placed * 37 + guard * 11) % candidates.size()]
+		var road: RoadData = WorldData.roads[pick]
+		var frac: float = 0.18 + 0.64 * fposmod(float(placed) * 0.6180339887 + float(guard) * 0.13, 1.0)
+		var offset: float = clampf(road.length * frac, 6.0, road.length - 6.0)
+		var lane_mag: float = absf(_lane_for(road))
+		var lat_mag: float = clampf(maxf(lane_mag + 1.55, road.width * 0.5 - 1.15), 1.2, road.width * 0.5 - 0.85)
+		var side_sign: float = 1.0 if placed % 2 == 0 else -1.0
+		var base: Vector2 = road.point_at_offset(offset)
+		var dirv: Vector2 = road.direction_at_offset(offset)
+		var point: Vector2 = base + Vector2(-dirv.y, dirv.x) * (lat_mag * side_sign)
+		if not _clear_of_cars(point):
+			continue
+		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
+		var style: int = placed % 4
+		var body: RigidBody3D = _build_car(paint, style)
+		add_child(body)
+		var direction: float = _pick_spawn_direction(road, offset)
+		var entry: Dictionary = {
+			"body": body,
+			"road": road,
+			"index": pick,
+			"offset": offset,
+			"dir": direction,
+			"speed": 9.0,
+			"cur_speed": 0.0,
+			"yaw": 0.0,
+			"lane": _lane_for(road),
+			"lateral": lat_mag * side_sign,
+			"lateral_target": lat_mag * side_sign,
+			"evade_hold": 0.0,
+			"evading": false,
+			"follow_cap": 9.0,
+			"think_phase": 0,
+			"hit_cd": 0.0,
+			"free": false,
+			"free_time": 0.0,
+			"settle_time": 0.0,
+			"wreck": false,
+			"wreck_time": 0.0,
+			"paint": paint,
+			"style": style,
+			"stuck_time": 0.0,
+			"world_pos": Vector2.ZERO,
+			"parked": true,
+		}
+		_cars.append(entry)
+		_place(entry, 0.016, true)
+		placed += 1
 
 
 func _spawn_car() -> void:
@@ -536,7 +634,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
-	var body: RigidBody3D = _build_car(paint, randi() % 4)
+	var style: int = randi() % 4
+	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
 	speed = clampf(speed, 6.5, 13.8)
@@ -564,6 +663,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"wreck": false,
 		"wreck_time": 0.0,
 		"paint": paint,
+		"style": style,
 		"stuck_time": 0.0,
 		"world_pos": Vector2.ZERO,
 	}
@@ -611,7 +711,7 @@ func steal_car(index: int) -> Dictionary:
 	var paint: Color = entry["paint"] as Color
 	_cars.remove_at(index)
 	body.queue_free()
-	return {"transform": tf, "paint": paint}
+	return {"transform": tf, "paint": paint, "handling_profile": int(entry.get("style", 0))}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their

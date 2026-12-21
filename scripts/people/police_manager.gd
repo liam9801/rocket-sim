@@ -92,6 +92,9 @@ func set_wanted(stars: int) -> void:
 		if not custody and radio != null:
 			radio.callout("stand_down")
 	wanted = clamped
+	if clamped > 0:
+		for entry: Dictionary in _cars:
+			entry["speed"] = chase_speed_for(clamped)
 	if radio == null or clamped == previous:
 		return
 	var place: String = _street_near(_target_pos())
@@ -102,6 +105,24 @@ func set_wanted(stars: int) -> void:
 			radio.callout("backup", place)
 	elif clamped < previous and clamped > 0:
 		radio.callout("star_down", place)
+
+
+## Star-based escalation: more backup cars, faster arrivals, a longer
+## direct-chase leash and quicker cars as the wanted level climbs.
+func desired_cars() -> int:
+	return clampi(wanted + (1 if wanted >= 4 else 0), 0, MAX_CARS + 1)
+
+
+func spawn_interval_for(stars: int) -> float:
+	return SPAWN_INTERVAL * lerpf(1.15, 0.55, clampf(float(maxi(stars - 1, 0)) / 4.0, 0.0, 1.0))
+
+
+func direct_range_for(stars: int) -> float:
+	return DIRECT_RANGE + float(maxi(stars - 1, 0)) * 6.0
+
+
+func chase_speed_for(stars: int) -> float:
+	return CAR_BASE_SPEED + float(maxi(stars, 0)) * 1.05 + float(maxi(stars - 1, 0)) * 0.8
 
 
 func set_dispatch_delay(seconds: float) -> void:
@@ -158,9 +179,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if _dispatch_delay > 0.0:
 		_dispatch_delay = maxf(0.0, _dispatch_delay - delta)
-	if _dispatch_delay <= 0.0 and _cars.size() < wanted and _spawn_cd <= 0.0:
+	if _dispatch_delay <= 0.0 and _cars.size() < desired_cars() and _spawn_cd <= 0.0:
 		if _spawn_car():
-			_spawn_cd = SPAWN_INTERVAL
+			_spawn_cd = spawn_interval_for(wanted)
 			if not _announced_units:
 				_announced_units = true
 				if radio != null:
@@ -329,7 +350,7 @@ func _spawn_car() -> bool:
 		var entry: Dictionary = {
 			"node": node, "road": road, "index": int(info["idx"]), "offset": spawn_off,
 			"dir": dir,
-			"speed": CAR_BASE_SPEED + float(wanted) * 1.05,
+			"speed": chase_speed_for(wanted),
 			"yaw": 0.0, "mode": "road",
 			"last_seen": origin, "lost_time": 0.0, "sees": false, "search_timer": 0.0,
 			"see_t": randf() * SIGHT_INTERVAL,
@@ -425,7 +446,7 @@ func _update_car(entry: Dictionary, delta: float, target_pos: Vector2) -> void:
 		return
 
 	if mode == "road":
-		if dist < DIRECT_RANGE and (sees or lost_time < 1.2):
+		if dist < direct_range_for(wanted) and (sees or lost_time < 1.2):
 			entry["mode"] = "direct"
 		elif not sees and dist < 14.0:
 			entry["mode"] = "search"
@@ -594,7 +615,7 @@ func steal_car(index: int) -> Dictionary:
 	tf.origin.y += 0.10
 	_cars.remove_at(index)
 	node.queue_free()
-	return {"transform": tf, "paint": Color(0.93, 0.94, 0.96)}
+	return {"transform": tf, "paint": Color(0.93, 0.94, 0.96), "handling_profile": 4}
 
 
 func active_count() -> int:

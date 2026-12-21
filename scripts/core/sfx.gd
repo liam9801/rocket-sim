@@ -68,6 +68,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_holster()
 		"splash":
 			return _build_splash()
+		"music":
+			return _build_music()
 	return _build_default()
 
 
@@ -653,3 +655,53 @@ static func _build_default() -> AudioStreamWAV:
 	rng.seed = 0xdefa
 	_add_click(out, 0.0, 0.5, 900.0, 0.012, rng)
 	return _finish(out, 0.5)
+
+
+## Looping in-car music: a laid-back Am7 - Fmaj7 - Cmaj7 - G groove (pad
+## chords, soft bass pulse and dusty hats), generated once and looped by the
+## WAV stream itself. 16 seconds at 22.05 kHz mono keeps it cheap on iPad.
+static func _build_music() -> AudioStreamWAV:
+	var duration: float = 16.0
+	var out: PackedFloat32Array = _make_out(duration)
+	var count: int = out.size()
+	# [bass root, pad tone 1, pad tone 2, pad tone 3] per chord.
+	var chords: Array = [
+		[110.00, 220.00, 261.63, 329.63],
+		[87.31, 174.61, 220.00, 329.63],
+		[130.81, 196.00, 261.63, 493.88],
+		[98.00, 196.00, 246.94, 392.00],
+	]
+	var seg: float = duration / 4.0
+	for i in range(count):
+		var t: float = float(i) / float(RATE)
+		var si: int = int(t / seg) % 4
+		var frac: float = fposmod(t, seg) / seg
+		var w_next: float = clampf((frac - 0.82) / 0.18, 0.0, 1.0)
+		var w_cur: float = 1.0 - w_next
+		var v: float = _chord_pad(chords[si] as Array, t) * w_cur \
+			+ _chord_pad(chords[(si + 1) % 4] as Array, t) * w_next
+		var bass_now: float = float((chords[si] as Array)[0]) * w_cur \
+			+ float((chords[(si + 1) % 4] as Array)[0]) * w_next
+		var beat_ph: float = fposmod(t, 0.5) / 0.5
+		var bass_env: float = 0.55 + 0.45 * exp(-beat_ph * 3.0)
+		v += sin(TAU * bass_now * t) * 0.30 * bass_env
+		# Dusty hats: hashed noise bursts on eighth notes, accents off-beat.
+		var step_ph: float = fposmod(t, 0.25)
+		var step_i: int = int(t / 0.25)
+		var hn: float = fposmod(sin(float(i) * 12.9898) * 43758.5453, 1.0) - 0.5
+		var hat_amp: float = exp(-step_ph * 34.0) * (0.55 if step_i % 2 == 0 else 0.30)
+		v += hn * hat_amp * 0.10
+		out[i] = v
+	return _finish(out, 0.42, true)
+
+
+static func _chord_pad(freqs: Array, t: float) -> float:
+	var sum: float = 0.0
+	var sway: float = 0.85 + 0.15 * sin(TAU * 0.07 * t)
+	for k in range(1, freqs.size()):
+		var f: float = float(freqs[k])
+		var amp: float = 0.26 / (1.0 + float(k) * 0.45)
+		sum += sin(TAU * f * t + float(k) * 1.7) * amp
+		# a whisper of the octave-up shimmer keeps the pad from going flat
+		sum += sin(TAU * f * 2.0 * t + float(k)) * amp * 0.12
+	return sum * sway

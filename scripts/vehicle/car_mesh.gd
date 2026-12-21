@@ -66,6 +66,7 @@ const LIP_IN_PROFILE: Array[Vector2] = [
 
 static func paint_material(paint: Color) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = paint
 	mat.metallic = 0.55
 	mat.roughness = 0.26
@@ -83,6 +84,7 @@ static func paint_material(paint: Color) -> StandardMaterial3D:
 
 static func glass_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.05, 0.07, 0.09)
 	mat.metallic = 0.4
 	mat.roughness = 0.05
@@ -94,6 +96,7 @@ static func glass_material() -> StandardMaterial3D:
 
 static func trim_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.055, 0.055, 0.06)
 	mat.metallic = 0.2
 	mat.roughness = 0.55
@@ -103,6 +106,7 @@ static func trim_material() -> StandardMaterial3D:
 
 static func headlight_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.9, 0.95, 1.0)
 	mat.emission_enabled = true
 	mat.emission = Color(0.85, 0.93, 1.0)
@@ -113,6 +117,7 @@ static func headlight_material() -> StandardMaterial3D:
 
 static func taillight_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.5, 0.03, 0.03)
 	mat.emission_enabled = true
 	mat.emission = Color(1.0, 0.06, 0.04)
@@ -134,6 +139,7 @@ static func lamp_material(albedo: Color, emission: Color) -> StandardMaterial3D:
 
 static func plate_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.86, 0.87, 0.88)
 	mat.roughness = 0.5
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -142,6 +148,7 @@ static func plate_material() -> StandardMaterial3D:
 
 static func chrome_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = Color(0.72, 0.74, 0.78)
 	mat.metallic = 0.95
 	mat.roughness = 0.18
@@ -351,6 +358,7 @@ static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
 		var arrays: Array = tmp.surface_get_arrays(0) as Array
 		if dmg > 0.001:
 			_apply_crumple(arrays, dmg)
+		_apply_ao(arrays)
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 	return mesh
@@ -364,6 +372,34 @@ static func _apply_crumple(arrays: Array, dmg: float) -> void:
 	for i in range(verts.size()):
 		verts[i] = _crumple_point(verts[i], dmg)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+
+
+## Baked ambient occlusion as vertex colours: darker low on the body,
+## under the arches and near the ground, so panels ground into the car
+## with no extra draw calls or texture memory. The body materials use
+## vertex colour as albedo multiply, so the paint still tints through.
+static func _apply_ao(arrays: Array) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var colors: PackedColorArray = PackedColorArray()
+	colors.resize(verts.size())
+	for i in range(verts.size()):
+		var a: float = _ao_for_point(verts[i])
+		colors[i] = Color(a, a, a)
+	arrays[Mesh.ARRAY_COLOR] = colors
+
+
+static func _ao_for_point(v: Vector3) -> float:
+	var ao: float = lerpf(0.72, 1.0, smoothstep(0.05, 0.85, v.y))
+	if v.y < 0.22:
+		ao *= 0.86
+	for wz: float in WHEEL_ARCH_Z:
+		var dz: float = absf(v.z - wz)
+		if dz < 0.62 and absf(v.x) > 0.45:
+			ao *= lerpf(0.80, 1.0, dz / 0.62)
+	var under_cabin: float = clampf(1.0 - absf(v.z - 0.1) / 1.5, 0.0, 1.0)
+	if v.y > 0.80 and v.y < 1.0:
+		ao *= 1.0 - 0.08 * under_cabin
+	return clampf(ao, 0.60, 1.0)
 
 
 static func _crumple_point(v: Vector3, dmg: float) -> Vector3:

@@ -55,6 +55,12 @@ var _low_fps_time: float = 0.0
 var _high_fps_time: float = 0.0
 var surface: WorldSurface
 var weather_effects: WeatherEffects
+## Respray bay centre (world), set by _build_respray.
+var respray_pos: Vector3 = Vector3.ZERO
+var _respray_root: Node3D = null
+var _respray_hint_shown: bool = false
+var _save_timer: float = 24.0
+var _music_player: AudioStreamPlayer = null
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
@@ -64,6 +70,9 @@ var _touch_on: bool = false
 
 ## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
 const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
+const RESPRAY_PRICE: int = 250
+## Respray shop anchor (near Bay Street / GYG); the bay snaps to the road.
+const RESPRAY_ANCHOR: Vector2 = Vector2(1163.3, 32.1)
 
 ## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 55 %
 ## 3D resolution (retina iPads have millions of pixels), High at 78 % on touch
@@ -203,6 +212,7 @@ func _ready() -> void:
 	_build_player()
 	_build_world_life()
 	_build_traffic()
+	_build_respray()
 	_build_ui()
 	_build_look_pass()
 	_build_weather()
@@ -219,6 +229,16 @@ func _ready() -> void:
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
 	if car != null:
 		car.warmup_fx()
+	# Restore the autosave (cash/health/weapons/position/mission/time).
+	_load_game()
+	# Looping procedural music, audible while driving. Generated once at
+	# load (a 16 s loop) and paused on foot / in menus by _process.
+	_music_player = AudioStreamPlayer.new()
+	_music_player.stream = Sfx.stream("music")
+	_music_player.volume_db = -15.0
+	_music_player.stream_paused = true
+	add_child(_music_player)
+	_music_player.play()
 	_sync_mission_ui()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	if not Input.get_connected_joypads().is_empty():
@@ -568,6 +588,12 @@ func _process(delta: float) -> void:
 		var speed_value: float = clampf(car.speed_kmh / 235.0, 0.0, 1.0) if in_vehicle else 0.0
 		post_material.set_shader_parameter("speed", speed_value)
 	_crash_sfx_cd = maxf(0.0, _crash_sfx_cd - delta)
+	_save_timer -= delta
+	if _save_timer <= 0.0:
+		_save_timer = 30.0
+		_save_game()
+	if _music_player != null:
+		_music_player.stream_paused = not in_vehicle or _paused or _map_open
 	_update_talk_state()
 	_update_mission(delta)
 	_update_wanted(delta)
@@ -652,6 +678,8 @@ func _interact_pressed() -> void:
 		return
 	if in_vehicle:
 		if player.wheel_open:
+			return
+		if _in_respray_bay() and _try_respray():
 			return
 		_try_exit_vehicle()
 		return
@@ -982,6 +1010,111 @@ func _toggle_touch_controls() -> void:
 # ---------------------------------------------------------------------------
 # Graphics quality (Low / Balanced / High) and FPS counter
 # ---------------------------------------------------------------------------
+
+## Autosave (cash, health, weapons/ammo, position, time/weather, mission
+## progress) to user://port_melbourne_save.cfg. Saved on a 30 s timer,
+## on mission/robbery rewards, and when the iPad app loses focus.
+## The self-test writes to a separate test file so it never clobbers
+## a real save; _save_game/_load_game take force=true there.
+func _save_path() -> String:
+	return "user://port_melbourne_save_test.cfg" if _selftest else "user://port_melbourne_save.cfg"
+
+
+func _save_game(force: bool = false) -> void:
+	if (_selftest and not force) or player == null or car == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.set_value("save", "version", 1)
+	cfg.set_value("save", "cash", player.cash)
+	cfg.set_value("save", "health", player.health)
+	cfg.set_value("save", "zombiks", player.zombiks)
+	var ids: Array[String] = []
+	var mags: Array[int] = []
+	var reserves: Array[int] = []
+	for w: WeaponDef in player.weapons:
+		ids.append(w.id)
+		mags.append(w.mag)
+		reserves.append(w.reserve)
+	cfg.set_value("save", "weapon_ids", ids)
+	cfg.set_value("save", "weapon_mags", mags)
+	cfg.set_value("save", "weapon_reserves", reserves)
+	cfg.set_value("save", "equipped_id", player.equipped_id)
+	cfg.set_value("save", "player_pos", player.global_position)
+	cfg.set_value("save", "player_yaw", player.look_yaw)
+	cfg.set_value("save", "in_vehicle", in_vehicle)
+	cfg.set_value("save", "car_transform", car.global_transform)
+	if sky_controller != null:
+		cfg.set_value("save", "time_of_day", sky_controller.time_of_day)
+		cfg.set_value("save", "weather", int(sky_controller.weather))
+	if mission != null:
+		cfg.set_value("save", "mission_step", mission.step)
+		cfg.set_value("save", "mission_completed", mission.completed)
+		cfg.set_value("save", "mission_ishaan", mission.completed_ishaan)
+		cfg.set_value("save", "mission_parcel", mission.completed_parcel)
+		cfg.set_value("save", "mission_big", mission.completed_big)
+	cfg.save(_save_path())
+
+
+func _load_game(force: bool = false) -> bool:
+	if (_selftest and not force) or player == null or car == null:
+		return false
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_save_path()) != OK or not cfg.has_section("save"):
+		return false
+	player.cash = int(cfg.get_value("save", "cash", player.cash))
+	player.zombiks = int(cfg.get_value("save", "zombiks", player.zombiks))
+	player.health = clampf(float(cfg.get_value("save", "health", player.health)), 1.0, Player.MAX_HEALTH)
+	var ids: Array = cfg.get_value("save", "weapon_ids", []) as Array
+	var mags: Array = cfg.get_value("save", "weapon_mags", []) as Array
+	var reserves: Array = cfg.get_value("save", "weapon_reserves", []) as Array
+	if not ids.is_empty():
+		player.weapons.clear()
+		for i: int in range(ids.size()):
+			var wid: String = String(ids[i])
+			if player.give_weapon(wid):
+				for w: WeaponDef in player.weapons:
+					if w.id == wid:
+						if i < mags.size():
+							w.mag = clampi(int(mags[i]), 0, w.mag_size)
+						if i < reserves.size():
+							w.reserve = maxi(int(reserves[i]), 0)
+		var equipped: String = String(cfg.get_value("save", "equipped_id", ""))
+		if player.has_weapon(equipped):
+			player.equip_slot(player.slot_for_id(equipped))
+	var was_in_vehicle: bool = bool(cfg.get_value("save", "in_vehicle", true))
+	var car_tf: Transform3D = cfg.get_value("save", "car_transform", car.global_transform) as Transform3D
+	car.global_transform = car_tf
+	car.linear_velocity = Vector3.ZERO
+	car.angular_velocity = Vector3.ZERO
+	car.speed_kmh = 0.0
+	var player_pos: Vector3 = cfg.get_value("save", "player_pos", player.global_position) as Vector3
+	var player_yaw: float = float(cfg.get_value("save", "player_yaw", 0.0))
+	if was_in_vehicle:
+		in_vehicle = true
+		car.set_driver_inside(true)
+	else:
+		in_vehicle = false
+		car.set_driver_inside(false)
+		player.enter_foot(car, player_pos, player_yaw)
+		if camera_rig != null:
+			camera_rig.set_active(false)
+		player.set_foot_camera_current(true)
+		_update_mode_targets()
+		if touch_controls != null:
+			touch_controls.set_mode(false)
+	player.look_yaw = player_yaw
+	if sky_controller != null:
+		sky_controller.set_time(float(cfg.get_value("save", "time_of_day", sky_controller.time_of_day)))
+		sky_controller.set_weather(SkyController.Weather(int(cfg.get_value("save", "weather", int(sky_controller.weather)))))
+	if mission != null:
+		mission.apply_saved_state(int(cfg.get_value("save", "mission_step", mission.step)), bool(cfg.get_value("save", "mission_completed", mission.completed)), bool(cfg.get_value("save", "mission_ishaan", mission.completed_ishaan)), bool(cfg.get_value("save", "mission_parcel", mission.completed_parcel)), bool(cfg.get_value("save", "mission_big", mission.completed_big)))
+	return true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_save_game()
+
 
 func _quality_path() -> String:
 	return "user://port_melbourne.cfg"
@@ -1349,6 +1482,101 @@ func _update_external_hints() -> void:
 		player.external_hint = hint
 	else:
 		player.external_hint = ""
+		if in_vehicle and _in_respray_bay():
+			if not _respray_hint_shown:
+				_respray_hint_shown = true
+				if hud != null:
+					hud.show_toast("Respray bay · stop, then Y/F to spray $%d (clears wanted)" % RESPRAY_PRICE, 3.4)
+		else:
+			_respray_hint_shown = false
+
+
+## Pay'n'Spray-style respray bay snapped to the road near Bay Street:
+## pink canopy, drive in, stop, press interact. Repaints, repairs and
+## clears the wanted level for RESPRAY_PRICE.
+func _build_respray() -> void:
+	var hit: Dictionary = WorldData.nearest_road(RESPRAY_ANCHOR, 80.0)
+	if hit.is_empty():
+		return
+	var road: RoadData = hit["road"] as RoadData
+	var off: float = float(hit["offset"])
+	var point: Vector2 = hit["point"] as Vector2
+	var dir: Vector2 = road.direction_at_offset(off)
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var center2: Vector2 = point + perp * (road.width * 0.5 + 3.0)
+	var gy: float = WorldData.driving_surface_height(center2)
+	respray_pos = Vector3(center2.x, gy, center2.y)
+	_respray_root = Node3D.new()
+	_respray_root.name = "ResprayBay"
+	_respray_root.global_position = respray_pos
+	_respray_root.rotation.y = atan2(-dir.x, -dir.y)
+	add_child(_respray_root)
+	var kit: MeshKit = MeshKit.new()
+	var pink: Color = Color(0.85, 0.20, 0.55)
+	for sx: float in [-1.8, 1.8]:
+		for sz: float in [-2.7, 2.7]:
+			kit.box(Vector3(0.22, 3.1, 0.22), Vector3(sx, 1.55, sz), pink)
+	kit.box(Vector3(4.4, 0.22, 6.4), Vector3(0.0, 3.2, 0.0), Color(0.92, 0.92, 0.94))
+	kit.box(Vector3(4.4, 0.55, 0.18), Vector3(0.0, 2.82, -3.2), pink)
+	kit.commit(_respray_root, 0.3, 0.5, true, "ResprayMesh")
+	var pad: MeshInstance3D = MeshInstance3D.new()
+	var pad_mesh: BoxMesh = BoxMesh.new()
+	pad_mesh.size = Vector3(4.0, 0.08, 5.8)
+	pad.mesh = pad_mesh
+	pad.position = Vector3(0.0, 0.04, 0.0)
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pad_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pad_mat.albedo_color = Color(0.13, 0.13, 0.15)
+	pad_mat.roughness = 0.9
+	pad.material_override = pad_mat
+	_respray_root.add_child(pad)
+	var sign: Label3D = Label3D.new()
+	sign.text = "SPRAY $%d" % RESPRAY_PRICE
+	sign.pixel_size = 0.012
+	sign.modulate = Color(1.0, 0.45, 0.78)
+	sign.outline_size = 8
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.position = Vector3(0.0, 2.82, -3.35)
+	_respray_root.add_child(sign)
+
+
+func _in_respray_bay() -> bool:
+	if respray_pos == Vector3.ZERO or car == null or not is_instance_valid(car) or not in_vehicle:
+		return false
+	var cp: Vector3 = car.global_position
+	return Vector2(cp.x, cp.z).distance_to(Vector2(respray_pos.x, respray_pos.z)) < 3.4
+
+
+## Spray the car in the bay: new paint, damage repaired, wanted cleared.
+func _try_respray() -> bool:
+	if not _in_respray_bay() or _dying_active or player == null or car == null:
+		return false
+	if car.speed_kmh > 4.0:
+		if hud != null:
+			hud.show_toast("Stop in the bay to spray")
+		return true
+	if player.cash < RESPRAY_PRICE:
+		if hud != null:
+			hud.show_toast("Respray costs $%d" % RESPRAY_PRICE, 2.6)
+		return true
+	player.change_cash(-RESPRAY_PRICE, "Respray")
+	var paints: Array[Color] = TrafficManager.PAINTS
+	var next_paint: Color = car.paint_color
+	for attempt: int in range(6):
+		var pick: Color = paints[randi() % paints.size()]
+		if pick != car.paint_color:
+			next_paint = pick
+			break
+	car.set_paint(next_paint)
+	_heat = 0.0
+	if wanted_stars > 0:
+		wanted_stars = 0
+		if police != null:
+			police.set_wanted(0)
+	Sfx.play(self, "cash", -12.0, 1.25)
+	if hud != null:
+		hud.show_toast("Sprayed · clean car, wanted cleared")
+	return true
 
 
 func _open_shop(index: int) -> void:
@@ -1628,6 +1856,7 @@ func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
 	if player == null:
 		return
 	player.change_cash(amount, "robbery")
+	_save_game()
 	if people != null:
 		people.alert_robbery(pos, 38.0)
 	_add_heat(22.0, "Robbery")
@@ -1810,6 +2039,7 @@ func _on_mission_dialogue_ended() -> void:
 func _on_mission_reward(amount: int) -> void:
 	if player != null:
 		player.change_cash(amount, "reward")
+	_save_game()
 
 
 ## Every gain or spend of Liam's cash arrives here as one HUD note ("+$N"
@@ -1913,7 +2143,7 @@ func _steal_traffic_car(index: int) -> void:
 	if info.is_empty():
 		return
 	_end_talk()
-	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color, int(info.get("handling_profile", 0)))
 	_add_heat(10.0, "Stolen car")
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
@@ -1928,7 +2158,7 @@ func _steal_police_car(index: int) -> bool:
 	if info.is_empty():
 		return false
 	_end_talk()
-	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color, int(info.get("handling_profile", 0)))
 	_add_heat(12.0, "Stolen police car")
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
@@ -2338,9 +2568,35 @@ func _selftest_tick(delta: float) -> void:
 				# glow on, cheap sky, and a 30 FPS lock on touch platforms.
 				_apply_quality_tier(QUALITY_BALANCED)
 				var balanced_ok: bool = _quality_tier == QUALITY_BALANCED and not _quality_low and hud.quality_label == "BALANCED" and chunk_manager.build_radius > 500.0 and chunk_manager.build_radius < 700.0 and chunk_manager.shadow_radius == 180.0 and sun.directional_shadow_max_distance == 180.0 and traffic.max_cars == BALANCED_CARS and people.max_civilians == BALANCED_PEDS and world_environment.environment.glow_enabled and not WorldMaterials.low_detail() and not weather_effects.quality_low() and weather_effects._rain.amount == WeatherEffects.BALANCED_RAIN_AMOUNT and Engine.max_fps == (30 if _fps_locked_30 else 60)
+				# Respray bay: paint changes, cash pays, wanted clears.
+				var paint_before: Color = car.paint_color
+				var car_tf_before: Transform3D = car.global_transform
+				player.change_cash(1000)
+				var cash_before_respray: int = player.cash
+				_heat = 40.0
+				wanted_stars = 2
+				if police != null:
+					police.set_wanted(2)
+				car.global_position = respray_pos + Vector3(0.0, 0.6, 0.0)
+				car.linear_velocity = Vector3.ZERO
+				car.angular_velocity = Vector3.ZERO
+				car.speed_kmh = 0.0
+				var respray_ok: bool = _try_respray() and car.paint_color != paint_before and player.cash == cash_before_respray - RESPRAY_PRICE and wanted_stars == 0
+				car.global_transform = car_tf_before
+				car.linear_velocity = Vector3.ZERO
+				car.set_paint(paint_before)
+				# Save/load round-trip into the test save file.
+				player.health = 50.0
+				_save_game(true)
+				player.health = 99.0
+				player.change_cash(-500)
+				var save_load_ok: bool = _load_game(true) and is_equal_approx(player.health, 50.0) and player.cash == cash_before_respray - RESPRAY_PRICE
+				car.global_transform = car_tf_before
+				car.linear_velocity = Vector3.ZERO
+				car.set_paint(paint_before)
 				_apply_quality(false)
 				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and people.max_civilians == PedestrianManager.MAX_CIVILIANS and chunk_manager.build_radius > 700.0 and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not WorldMaterials.low_detail() and not hud.fps_text().is_empty()
-				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok
+				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok and respray_ok and save_load_ok
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
 				# Parks: raised kerb at the edge, grass inside and solid tree trunks.
@@ -2509,17 +2765,41 @@ func _selftest_tick(delta: float) -> void:
 				print("SELFTEST cash_path gain=%s spend=%s balance_restored=%s" % [
 					str(gain_ok), str(spend_ok), str(player.cash == cash_restore)
 				])
+				# Extended jobs: Courier (Ishaan -> GYG) then Big Score (rob + return).
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var courier_ok: bool = mission.step == MissionManager.STEP_PARCEL_DELIVER
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				mission.update(0.05, true, 0)
+				courier_ok = courier_ok and mission.step == MissionManager.STEP_BIG_ROB and mission.completed_parcel
+				mission.notify_robbed(500, "store", Vector3.ZERO)
+				courier_ok = courier_ok and mission.step == MissionManager.STEP_BIG_RETURN
+				mission.update(0.05, true, 0)
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var extended_ok: bool = courier_ok and mission.completed_big and mission.step == MissionManager.STEP_ALL_DONE
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
-					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
+				var music_ok: bool = _music_player != null and _music_player.stream != null
+				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
+				var ao_ok: bool = CarMesh.paint_material().vertex_color_use_as_albedo
+				print("SELFTEST stage2 music=%s parked=%d ao=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok)])
 				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
 				var final_extra: bool = _selftest_extra_ok and _selftest_spawn_home_ok and _selftest_home_enter_ok \
 					and _selftest_home_inside_ok and _selftest_home_life_ok and _selftest_home_leave_ok and _selftest_phone_ok and _selftest_touch_ok \
-					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok
+					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok and music_ok and parked_ok and ao_ok
 				print("SELFTEST final spawn_home=%s home_enter=%s home_inside=%s home_life=%s home_leave=%s phone_b=%s touch=%s mission_setup=%s mission_flow=%s traffic_cars=%d traffic_moving=%d traffic_on_road=%d back_in_car=%s final_ok=%s" % [
 					str(_selftest_spawn_home_ok), str(_selftest_home_enter_ok), str(_selftest_home_inside_ok), str(_selftest_home_life_ok), str(_selftest_home_leave_ok),
 					str(_selftest_phone_ok), str(_selftest_touch_ok), str(_selftest_mission_setup_ok), str(_selftest_mission_flow_ok),

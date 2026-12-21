@@ -593,6 +593,30 @@ func apply_melee(index: int, from_pos: Vector3, damage: float) -> void:
 		crime.emit(2 if is_cop else 1, "Assault")
 
 
+## Best ped centre near a shot direction within `radius_m` of the line,
+## returned as a 3D aim point (or empty). Used for aim assist.
+func snap_target(from: Vector3, dir: Vector3, max_dist: float, radius_m: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_t: float = max_dist
+	var best_err: float = radius_m
+	for i in range(_peds.size()):
+		var p: Dictionary = _peds[i]
+		if String(p["state"]) == "down":
+			continue
+		var pos: Vector2 = p["pos"] as Vector2
+		var center: Vector3 = Vector3(pos.x, WorldData.driving_surface_height(pos) + 1.1, pos.y)
+		var oc: Vector3 = center - from
+		var t: float = oc.dot(dir)
+		if t < 0.0 or t > max_dist:
+			continue
+		var err: float = (from + dir * t).distance_to(center)
+		if err <= best_err and t < best_t:
+			best_err = err
+			best_t = t
+			best = {"index": i, "center": center, "distance": t}
+	return best
+
+
 func raycast_hit(from: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
 	var best: Dictionary = {}
 	var best_t: float = max_dist
