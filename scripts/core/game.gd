@@ -3232,6 +3232,7 @@ func _selftest_prepare_crash() -> void:
 	_crash_hit_speed = 0.0
 	if traffic == null or car == null:
 		return
+	car.apply_handling_profile(0)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var pick: int = -1
 	# First pass wants a straight run well clear of junctions; later passes
@@ -3244,7 +3245,7 @@ func _selftest_prepare_crash() -> void:
 		var min_dot: float = min_dots[pass_i]
 		for i: int in range(traffic._cars.size()):
 			var e: Dictionary = traffic._cars[i]
-			if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)):
+			if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)) or bool(e.get("parked", false)):
 				continue
 			var b: RigidBody3D = e["body"] as RigidBody3D
 			if not is_instance_valid(b):
@@ -3334,6 +3335,7 @@ func _selftest_prepare_side_crash() -> void:
 	_side_hit_speed = 0.0
 	if car == null:
 		return
+	car.apply_handling_profile(0)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var car2: Vector2 = Vector2(car.global_position.x, car.global_position.z)
 	for ri: int in range(WorldData.roads.size()):
