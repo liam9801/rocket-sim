@@ -74,6 +74,7 @@ var _photo_dist: float = 14.0
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
+var mod_shop_ui: ModShopUI
 var death_overlay: DeathOverlay
 var mission: MissionManager
 var _touch_on: bool = false
@@ -133,6 +134,7 @@ var in_vehicle: bool = true
 var _paused: bool = false
 var _map_open: bool = false
 var _shop_open: bool = false
+var _mod_shop_open: bool = false
 var wanted_stars: int = 0
 var _heat: float = 0.0
 var _evade_timer: float = 0.0
@@ -555,6 +557,7 @@ func _build_ui() -> void:
 		hud.set_speedo_mph(_load_speedo_pref())
 		pause_menu.set_speedo_text(hud.speedo_mph())
 	pause_menu.reset_car_requested.connect(_pause_reset)
+	pause_menu.mod_shop_requested.connect(_pause_mod_shop)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
 
@@ -589,6 +592,13 @@ func _build_ui() -> void:
 	add_child(shop_ui)
 	shop_ui.close_requested.connect(_close_shop)
 	shop_ui.purchased.connect(_on_shop_purchased)
+
+	# Bay St Spray mod shop (layer 8, works while the game is paused)
+	mod_shop_ui = ModShopUI.new()
+	mod_shop_ui.name = "ModShopUI"
+	add_child(mod_shop_ui)
+	mod_shop_ui.close_requested.connect(_close_mod_shop)
+	mod_shop_ui.purchased.connect(_on_shop_purchased)
 
 	# WASTED overlay (above the weapon wheel)
 	var death_layer: CanvasLayer = CanvasLayer.new()
@@ -733,7 +743,7 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _interact_pressed() -> void:
-	if _paused or _map_open or _shop_open or _dying_active or player == null:
+	if _paused or _map_open or _shop_open or _mod_shop_open or _dying_active or player == null:
 		return
 	# Y while the phone is out just puts it away.
 	if phone_ui != null and phone_ui.visible:
@@ -979,7 +989,7 @@ func _on_player_notice(text: String) -> void:
 
 
 func _open_pause() -> void:
-	if _paused or _map_open or _shop_open or _dying_active:
+	if _paused or _map_open or _shop_open or _mod_shop_open or _dying_active:
 		return
 	_end_talk()
 	if mission != null:
@@ -993,6 +1003,7 @@ func _open_pause() -> void:
 	player.close_wheel(false)
 	_close_phone()
 	pause_menu.open(in_vehicle, in_vehicle or (car != null and car.needs_tow()))
+	pause_menu.set_mod_shop_enabled(mod_shop_available())
 	_set_mouse_visible()
 	get_tree().paused = true
 
@@ -1381,10 +1392,12 @@ func _save_game(force: bool = false) -> void:
 	cfg.set_value("save", "weapon_mags", mags)
 	cfg.set_value("save", "weapon_reserves", reserves)
 	cfg.set_value("save", "equipped_id", player.equipped_id)
+	cfg.set_value("save", "has_bat", player.has_bat)
 	cfg.set_value("save", "player_pos", player.global_position)
 	cfg.set_value("save", "player_yaw", player.look_yaw)
 	cfg.set_value("save", "in_vehicle", in_vehicle)
 	cfg.set_value("save", "car_transform", car.global_transform)
+	cfg.set_value("save", "car_mods", [car.mod_engine, car.mod_grip, car.mod_armor])
 	if sky_controller != null:
 		cfg.set_value("save", "time_of_day", sky_controller.time_of_day)
 		cfg.set_value("save", "weather", int(sky_controller.weather))
@@ -1420,8 +1433,12 @@ func _load_game(force: bool = false) -> bool:
 							w.mag = clampi(int(mags[i]), 0, w.mag_size)
 						if i < reserves.size():
 							w.reserve = maxi(int(reserves[i]), 0)
+		player.has_bat = bool(cfg.get_value("save", "has_bat", false))
 		var equipped: String = String(cfg.get_value("save", "equipped_id", ""))
-		if player.has_weapon(equipped):
+		if equipped == "melee":
+			if player.has_bat:
+				player.equip_slot(player.slot_for_id("melee"))
+		elif player.has_weapon(equipped):
 			player.equip_slot(player.slot_for_id(equipped))
 	var was_in_vehicle: bool = bool(cfg.get_value("save", "in_vehicle", true))
 	var car_tf: Transform3D = cfg.get_value("save", "car_transform", car.global_transform) as Transform3D
@@ -1429,6 +1446,9 @@ func _load_game(force: bool = false) -> bool:
 	car.linear_velocity = Vector3.ZERO
 	car.angular_velocity = Vector3.ZERO
 	car.speed_kmh = 0.0
+	var car_mods: Array = cfg.get_value("save", "car_mods", [0, 0, 0]) as Array
+	if car_mods.size() >= 3:
+		car.set_mods(int(car_mods[0]), int(car_mods[1]), int(car_mods[2]))
 	var player_pos: Vector3 = cfg.get_value("save", "player_pos", player.global_position) as Vector3
 	var player_yaw: float = float(cfg.get_value("save", "player_yaw", 0.0))
 	if was_in_vehicle:
@@ -1841,7 +1861,7 @@ func _update_external_hints() -> void:
 			if not _respray_hint_shown:
 				_respray_hint_shown = true
 				if hud != null:
-					hud.show_toast("Respray bay · stop, then Y/F to spray $%d (clears wanted)" % RESPRAY_PRICE, 3.4)
+					hud.show_toast("Respray bay · stop, Y/F sprays $%d · pause menu: MOD SHOP for upgrades" % RESPRAY_PRICE, 3.4)
 		else:
 			_respray_hint_shown = false
 
@@ -1947,7 +1967,7 @@ func _try_respray() -> bool:
 
 
 func _open_shop(index: int) -> void:
-	if _paused or _map_open or _shop_open or _dying_active or player == null or shop_ui == null:
+	if _paused or _map_open or _shop_open or _mod_shop_open or _dying_active or player == null or shop_ui == null:
 		return
 	if index < 0 or shops == null or index >= shops.shop_count():
 		return
@@ -1974,6 +1994,103 @@ func _close_shop() -> void:
 	if player != null:
 		player.external_hint = ""
 	_set_mouse_captured(not in_vehicle)
+
+
+## Mod shop is reachable from the pause menu with the car stopped in the
+## Bay St spray bay.
+func mod_shop_available() -> bool:
+	return in_vehicle and _in_respray_bay() and car != null and car.speed_kmh <= 4.0
+
+
+func _mod_display_name(kind: String) -> String:
+	match kind:
+		"engine":
+			return "Engine Upgrade"
+		"grip":
+			return "Grip & Brakes Upgrade"
+		"armor":
+			return "Armour Upgrade"
+	return kind.to_upper()
+
+
+## Rows for the ModShopUI: respray first, then the three upgrade lines.
+func mod_rows() -> Array:
+	var rows: Array = []
+	if car == null or not is_instance_valid(car):
+		return rows
+	rows.append({"id": "respray", "name": "Respray", "desc": "New paint, repairs, clears wanted", "price": RESPRAY_PRICE, "state": ""})
+	var kinds: Array[String] = ["engine", "grip", "armor"]
+	var descs: Dictionary = {"engine": "More power and a longer top end", "grip": "Stickier tyres, later braking", "armor": "Reinforced panels, less crash damage"}
+	for kind: String in kinds:
+		var price: int = car.mod_price(kind)
+		rows.append({
+			"id": kind,
+			"name": _mod_display_name(kind),
+			"desc": String(descs[kind]),
+			"price": price,
+			"state": ("LV %d/3" % car.mod_level(kind)) if price >= 0 else "MAXED",
+		})
+	return rows
+
+
+## Buy one mod-shop row for the car Liam is sitting in. Cash moves only on
+## success; returns {ok, message} for the shop UI status line.
+func buy_car_mod(kind: String) -> Dictionary:
+	if car == null or not is_instance_valid(car) or not in_vehicle or player == null:
+		return {"ok": false, "message": "Mods fit to the car you're sitting in"}
+	if kind == "respray":
+		var sprayed: bool = _try_respray()
+		return {"ok": sprayed, "message": "Sprayed · clean car, wanted cleared" if sprayed else "Respray needs a stop in the bay"}
+	var price: int = car.mod_price(kind)
+	if price < 0:
+		return {"ok": false, "message": "%s already maxed out" % _mod_display_name(kind)}
+	if player.cash < price:
+		return {"ok": false, "message": "Not enough cash for %s ($%d)" % [_mod_display_name(kind), price]}
+	player.change_cash(-price, "Mod shop")
+	if not car.apply_mod(kind):
+		return {"ok": false, "message": "Could not fit %s" % _mod_display_name(kind)}
+	Sfx.play(self, "cash", -12.0, 1.25)
+	return {"ok": true, "message": "%s fitted · level %d/3" % [_mod_display_name(kind), car.mod_level(kind)]}
+
+
+func _open_mod_shop() -> void:
+	if _mod_shop_open or _dying_active or player == null or mod_shop_ui == null:
+		return
+	if not mod_shop_available():
+		if hud != null:
+			hud.show_toast("Stop in the spray bay for the mod shop")
+		return
+	_end_talk()
+	_mod_shop_open = true
+	_paused = false
+	Engine.time_scale = 1.0
+	player.focus_active = false
+	player.external_hint = ""
+	touch_controls.reset_inputs()
+	player.close_wheel(false)
+	_close_phone()
+	if pause_menu != null:
+		pause_menu.close()
+	mod_shop_ui.open_mod_shop(self, player)
+	_set_mouse_visible()
+	get_tree().paused = true
+
+
+func _close_mod_shop() -> void:
+	if not _mod_shop_open:
+		return
+	_mod_shop_open = false
+	get_tree().paused = false
+	if mod_shop_ui != null:
+		mod_shop_ui.close()
+	if player != null:
+		player.external_hint = ""
+	_set_mouse_captured(not in_vehicle)
+
+
+func _pause_mod_shop() -> void:
+	_resume_game()
+	_open_mod_shop()
 
 
 func _on_shop_purchased(message: String, ok: bool) -> void:
@@ -3339,8 +3456,35 @@ func _selftest_tick(delta: float) -> void:
 					bat_ok = bat_ok and bat_swing_ok
 				if player.has_bat:
 					player.equip_slot(player.slot_for_id("pistol"))
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok
+				var mod_ok: bool = false
+				if car != null and respray_pos != Vector3.ZERO:
+					var mod_cash0: int = player.cash
+					player.change_cash(60000, "test")
+					car.set_spawn(Transform3D(Basis(Vector3.UP, _respray_root.rotation.y), respray_pos))
+					car.linear_velocity = Vector3.ZERO
+					car.angular_velocity = Vector3.ZERO
+					car.speed_kmh = 0.0
+					player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
+					_interact_pressed()
+					if in_vehicle and mod_shop_ui != null:
+						var r1: Dictionary = buy_car_mod("engine")
+						var r2: Dictionary = buy_car_mod("engine")
+						var r3: Dictionary = buy_car_mod("engine")
+						var r4: Dictionary = buy_car_mod("engine")
+						var r5: Dictionary = buy_car_mod("grip")
+						var r6: Dictionary = buy_car_mod("armor")
+						mod_ok = bool(r1.get("ok", false)) and bool(r2.get("ok", false)) and bool(r3.get("ok", false)) \
+							and not bool(r4.get("ok", false)) and bool(r5.get("ok", false)) and bool(r6.get("ok", false)) \
+							and car.mod_engine == 3 and car.mod_grip == 1 and car.mod_armor == 1 \
+							and car.mod_factor("engine") > 1.39 and car.mod_factor("grip") > 1.09 and car.mod_factor("armor") < 0.86 \
+							and mod_rows().size() == 4 and mod_shop_available()
+						player.change_cash(-player.cash, "test")
+						var r7: Dictionary = buy_car_mod("grip")
+						mod_ok = mod_ok and not bool(r7.get("ok", false)) and car.mod_grip == 1
+						car.set_mods(0, 0, 0)
+						player.change_cash(mod_cash0 - player.cash, "test")
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
