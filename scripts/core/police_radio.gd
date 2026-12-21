@@ -29,7 +29,7 @@ const SCENE_COOLDOWN_MS: Dictionary = {
 	"sight_vehicle": 5000, "pursuit": 6000, "pursuit_foot": 6000, "search": 6000,
 	"custody": 2000, "shots": 6000, "stand_down": 2500, "star_down": 5000,
 	"dispatch_shots": 6000, "dispatch_robbery": 5000, "dispatch_theft": 5000,
-	"dispatch_assault": 5000,
+	"dispatch_assault": 5000, "roadblock": 30000,
 }
 
 ## GTA-style dispatch and officer lines in plain English (no radio codes).
@@ -66,6 +66,10 @@ const LINES: Dictionary = {
 	"pursuit_foot": [
 		"Suspect is on foot. Officers in pursuit.",
 		"Suspect is running. All units, help us box him in.",
+	],
+	"roadblock": [
+		"All units, set up a roadblock ahead of the suspect near %s.",
+		"Control, roadblock is in place near %s. Suspect approaching.",
 	],
 	"search": [
 		"Suspect lost. Units, search the area.",

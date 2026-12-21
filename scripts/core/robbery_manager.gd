@@ -10,8 +10,8 @@ extends Node3D
 ##    cashier panics, raises their hands and hands over the cash.
 ##  - Shoot the cashier: the cashier goes down and the register unlocks. Press
 ##    Y in front of the register to open it and take the cash.
-## Either way the spot is marked robbed once, emits `robbed` once, and the shop
-## cannot be robbed again.
+## Either way the spot is marked robbed, emits `robbed` once, and the till
+## refills after REFILL_SECONDS so the shop can be robbed again later.
 
 signal robbed(amount: int, spot_name: String, pos: Vector3)
 signal notice(text: String)
@@ -24,6 +24,8 @@ const INSIDE_DOOR_RANGE: float = 1.0
 const HOLDUP_TIME: float = 1.1
 const HOLDUP_RANGE: float = 7.5
 const HOLDUP_ANGLE: float = 0.30
+## Seconds until an emptied till refills (and the cashier is back).
+const REFILL_SECONDS: float = 600.0
 const CASHIER_HIT_RADIUS: float = 0.38
 const CASHIER_FEET_Y: float = 0.20
 const CASHIER_HEAD_Y: float = 1.80
@@ -160,6 +162,7 @@ func _create_spot(index: int, site: Dictionary) -> void:
 		"register": interior.register_root,
 		"register_pos": interior.register_pos,
 		"robbed": false,
+		"robbed_at": 0.0,
 		"register_open": false,
 		"cashier_alive": true,
 		"cashier_panic": false,
@@ -346,6 +349,7 @@ func try_interact(pos: Vector3) -> int:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_refill_tills()
 	if at_spot < 0 or at_spot >= _spots.size():
 		return
 	var spot: Dictionary = _spots[at_spot]
@@ -589,10 +593,43 @@ func active_register_pos() -> Vector3:
 	return _spots[at_spot]["register_pos"] as Vector3
 
 
+## Tills refill over time: a robbed spot becomes robbable again after
+## REFILL_SECONDS, with the cashier back behind the counter.
+func _refill_tills() -> void:
+	var now: float = Time.get_ticks_msec() / 1000.0
+	for spot_v: Variant in _spots:
+		var spot: Dictionary = spot_v
+		if not bool(spot["robbed"]):
+			continue
+		if now - float(spot.get("robbed_at", 0.0)) < REFILL_SECONDS:
+			continue
+		spot["robbed"] = false
+		spot["register_open"] = false
+		spot["cashier_alive"] = true
+		spot["cashier_panic"] = false
+		spot["panic_timer"] = 0.0
+		spot["hold_up"] = 0.0
+		var label: Label3D = spot["label"] as Label3D
+		if is_instance_valid(label):
+			label.text = "ROB  $%d" % int(spot["amount"])
+			label.modulate = Color(1.0, 1.0, 1.0)
+		var sign: Label3D = spot["sign"] as Label3D
+		if is_instance_valid(sign):
+			sign.modulate = Color(1.0, 1.0, 1.0)
+		var ring: MeshInstance3D = spot["ring"] as MeshInstance3D
+		if is_instance_valid(ring):
+			ring.visible = true
+		var interior: ShopInterior = spot["interior"] as ShopInterior
+		if interior != null:
+			interior.set_title(String(spot["name"]))
+			interior.set_register_state("closed")
+
+
 func _rob(spot: Dictionary) -> void:
 	if bool(spot["robbed"]):
 		return
 	spot["robbed"] = true
+	spot["robbed_at"] = Time.get_ticks_msec() / 1000.0
 	spot["register_open"] = false
 	spot["hold_up"] = 0.0
 	var label: Label3D = spot["label"] as Label3D

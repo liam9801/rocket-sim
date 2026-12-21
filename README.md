@@ -66,7 +66,8 @@ the graphics pass (the runtime noise texture tiles without a seam and feeds
 the road, grass and building shaders, the street lamps and their night glow
 layer are built into the chunks, the car has its contact shadow, skid-marks
 mesh and soft smoke quads, and the glow trim is on),
-the controller bindings, the traffic (cars moving, on the road),
+the controller bindings, the traffic (cars moving, on the road, incl. vans, motorcycles,
+buses and taxis),
 the radio subtitle (and that text-to-speech is switched on), and two real
 crashes: a rear-end at about 80 km/h into a moving traffic car, and a door hit
 at about 86 km/h into a parked test car. In both, Liam's car must stay
@@ -103,11 +104,14 @@ not at random traffic. After new `class_name` scripts are added, run
 | Reset to nearest road | R | Pause menu: RESET TO ROAD |
 | Time of day (dawn, noon, golden hour, night) | T | D-pad up |
 | Headlights | L | D-pad down |
+| Horn | G | - |
 | Weather (rain, clear, overcast, drizzle) | Y | Pause menu (or RAIN on touch) |
 | Map (move, set a waypoint) | N | View / Back |
 | In the map: pan / pin / zoom | Drag, click, wheel | Sticks pan, LT / RT zoom, A pin at reticle (locks to POIs), X clear, Y centre |
 | Close map | N or Backspace | B |
 | Graphics quality Low / Balanced / High | Pause menu: QUALITY | Pause menu: QUALITY (or GFX on touch) |
+| Photo mode (orbit camera, save a PNG) | Pause menu: PHOTO MODE | Pause menu: PHOTO MODE |
+| FOV / look sensitivity / invert look / speedo units | Pause menu: FOV, LOOK SENS, INVERT LOOK, SPEEDO | Pause menu (same) |
 | Focus mode (slow motion, hold) | - | Hold L3 + R3 together |
 | Quick help card | H | Pause menu: HELP |
 | Pause menu | Esc or P | Menu / Start |
@@ -263,7 +267,10 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   lens and a soft pool of light on the road. The poles are solid to cars, and
   the poles, heads and glow merge into the chunk mesh, so lamps add no
   per-lamp draw calls and no real lights; a chunk with lamps draws one extra
-  additive surface.
+  additive surface. Kerbside props are scattered the same way: dark-green litter
+  bins and red fire hydrants every ~40 m along local-street footpaths, slatted
+  park benches on larger green areas, and reflective-topped bollards along pier
+  edges, all merged into the chunk mesh with no extra draw calls or colliders.
 - **Fences, walls and hedges** - 1,366 OSM `barrier` ways are baked into the
   world: 860 timber fences, 204 masonry walls, 87 hedges, 13 guard rails and
   metal fences / gates, each with its own height and colour variation. Timber
@@ -357,10 +364,13 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   contacts: hitting a wall, fence, pole or another car adds damage, crumples
   the nose, tail, sides and corners of the body mesh, and plays a crunch,
   sparks, dust or smoke and camera shake. Damage rebuilds the body mesh only
-  every 12 damage points. Above 30 damage the car pulls to one side, above 35
+  every 12 damage points, deferred and coalesced to just after the hits
+  so a crash does not hitch rebuilding the mesh mid-impact. Above 30 damage the car pulls to one side, above 35
   the lights dim, above 55 the engine smokes and loses power, and at 65 one
   headlight breaks. Tyre smoke, crash sparks and engine smoke use a capped
-  pool of 44 simple meshes (no particle systems). Smoke and dust are soft
+  pool of 44 simple meshes (no particle systems), pooled and reused
+  instead of allocating a node per spark, with shaders warmed up at spawn
+  so the first crash does not hitch on compilation. Smoke and dust are soft
   camera-facing quads with a round alpha mask (two triangles each, instead of
   small spheres), and the car paints draw a fresnel rim light so the body
   catches light on its curves. A dark contact shadow sits under the car on the
@@ -387,7 +397,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   a traffic car at speed feels like shunting a car, not hitting a wall: the
   traffic car is freed on the same frame it is hit, the hit uses the real
   closing speed to shove it ahead, and Liam keeps about 62 % of his speed
-  (where before his car stopped almost dead in one frame).
+  (where before his car stopped almost dead in one frame). The exhaust puffs
+  soft grey clouds from the tailpipe under load, with a little pop on each gear
+  change, and **G** sounds the horn.
 - **Liam (on foot)** - press Y to get out of Liam's car and walk Port Melbourne
   in third person. Walk, toggle sprint (L3), jump (A) and take cover (R3). A
   pistol, SMG, shotgun and rifle can be aimed (LT), fired (RT), reloaded,
@@ -502,7 +514,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   backpack, a hi-vis work shirt with reflective bands, a baseball cap, or
   (police) a peaked cap. Peds show idle, walking, talking, hands-up surrender
   and knocked-down poses. Finn and Oscar are named actors from the same
-  system.
+  system. About one walker in ten is a jogger in bright running kit, loping along
+  the bay paths at more than twice walking pace. At night the footpaths empty
+  out, GTA-style, thinning to a few night owls.
 - **Cops and wanted stars (1-5)** - crimes add heat points (10 per old star:
   shooting, hitting people, gunfire in public; a robbery adds 22), and stars
   appear only when heat passes 12 / 32 / 56 / 80 / 104, shown top right.
@@ -513,7 +527,11 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   last place they saw him and search. Hide out of sight for 4 s and you start
   losing a star every 3.5 s until the heat is gone. On foot, officers get out
   and shoot; in a car, stay still next to them for about 2.6 s and you are
-  busted (fine, back to the road, stars cleared).
+  busted (fine, back to the road, stars cleared). At four stars a police
+  helicopter joins the hunt, orbiting overhead with a searchlight after dark;
+  from the air it only picks out a moving target, so parking up out of sight
+  breaks the search. The wanted stars flash grey while the police are searching
+  and burn steady gold while you are seen.
 - **Police radio voices** - dispatchers and officers talk on a GTA-style police
   scanner as the scene plays out, in plain English with no radio codes: a
   wanted call with the street name, backup requests, "unit is on scene",
@@ -552,8 +570,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   traffic around him. High quality keeps up to 16 ambient cars on the road at
   once (10 in Low). Dead-end turns were fixed so cars no longer get stuck
   pointing the wrong way or stopped forever, and a false crash alarm between
-  cars was removed. Cars come in four body styles (sedan, hatchback, SUV /
-  wagon with roof rails, and ute with a tray) and 12 paint colours, with
+  cars was removed. Cars come in eight body styles (sedan, hatchback, SUV /
+  wagon with roof rails, ute with a tray, panel van, motorcycle, bus, taxi and
+  rigid truck) and 12 paint colours, with
   bumpers, grille, plates, mirrors, hub caps and lights. Every car has a visible
   driver (right-hand drive) and often a passenger. Traffic brakes and swerves
   to the side of the road to dodge Liam's car. Traffic cars are real rigid
@@ -565,13 +584,25 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   sound, shake the camera, add damage to
   Liam's car and cut its engine power until it is reset. Building, fence and
   wall hits use the same contact crash logic. Any of these cars can be stolen
-  on foot.
+  on foot. The fleet also includes checker-striped taxis with lit roof signs,
+  rigid trucks (separate cab, box trailer, tandem axles and a vertical exhaust
+  stack, wide roads only) and the odd convertible sedan running with its top
+  down. About half the cars wear a contrast black roof. Tail lights glow
+  brighter when a car brakes, indicators blink on the turning side at junctions,
+  motorbikes lean into corners, the whole street slows a touch in the rain, and
+  traffic thins slightly at night.
 - **Boats** - nine boats (speedboats, yachts, sailboats, a ferry, a cargo ship
   and a tug) cruise and bob on the bay south of Port Melbourne, turn away from
   the shore and piers, stay on water and leave a wake.
+- **Trams and gulls** - two trams run the real rail lines (the longest
+  corridors, one in each direction): green-and-cream cars with a pantograph
+  that glide end to end and dwell at the termini, dinging their bell (a
+  synthesised double strike) when Liam strays onto the reservation ahead of
+  them. A squadron of six seagulls wheels over the foreshore wherever Liam
+  goes, flapping in bursts between glides.
 - **Map, reticle and GPS route** - full-screen map with water, parks, piers,
   the real street network with road names, shops, police, Liam's marker and
-  pins. A small white **circle in the middle** of the map is the pin reticle:
+  pins (police cars show as flashing red/blue blips on the corner minimap). A small white **circle in the middle** of the map is the pin reticle:
   pan the map under it and press A to drop a pin, or click / tap to put one
   there. The reticle locks onto points of interest (home, shops, robbery shops,
   landmarks and the real named places from OpenStreetMap: pubs, cafes,
@@ -603,13 +634,13 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   24). Pause menu > QUALITY or the GFX touch button cycles **Low** (shadows
   off, glow off, 55 % 3D render scale, 470 m view, lighter rain, 10 traffic
   cars, simpler shaders, speed post pass off), **Balanced** (locked 30 FPS
-  on touch devices, shadows out to 180 m, glow, 620 m view, 70 % render
+  on touch devices, shadows out to 180 m, glow, 620 m view, 66 % render
   scale, 520 rain drops, 13 cars, detailed world shaders with a cheap sky)
   and **High** (near shadows out to 230 m, glow, 800 m view, 78 % render
   scale on touch / 100 % on desktop, 16 cars). On touch devices the sun
   shadow atlas is 2048 (desktop 4096) and glow blurs two levels instead of
   three, to save fill on the tablet chip. Touch devices cap the engine at
-  30 FPS so a powerful iPad does not hold 60 FPS at full render scale| 70 % render resolution| 16 cars| 620 m view| 180 m sun shadows and a cheaper sky. So a fresh start on the Air is already close to the old High look, but far steadier; and on the desktop monitor it starts on High, full resolution.
+  30 FPS so a powerful iPad does not hold 60 FPS at full render scale| 66 % render resolution| 16 cars| 620 m view| 180 m sun shadows and a cheaper sky. So a fresh start on the Air is already close to the old High look, but far steadier; and on the desktop monitor it starts on High, full resolution.
 - **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
   clear, sunny morning (dry roads); press Y or use RAIN to cycle to overcast,
   drizzle or rain. Rain adds camera-following
@@ -648,6 +679,25 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   reloads, shell casings, holster, hits, footsteps on foot, tyre scrub,
   splashes, doors, cash, sirens, and radio squelch bursts. No audio files are
   shipped.
+- **Save game** - Liam's cash, health, Zombiks, weapons and ammo, car,
+  position, time, weather and mission progress autosave every 30 seconds
+  (and on mission rewards, robberies and when the app loses focus), and
+  reload automatically next launch.
+- **Pay'n'Spray respray** - a pink-canopy bay off Bay Street: pull in,
+  stop and press interact to repaint and repair for $250 and clear your
+  wanted level.
+- **More jobs** - after Meet Ishaan, talk to him again for Courier (a timed
+  parcel run to GYG), then the Big Score: rob a store, lose the cops and
+  hand Finn & Oscar their cut for $1,200. Robbed tills refill after ten
+  minutes, police escalate harder at 4-5 stars, and every car body style
+  drives differently (hatchbacks grip, utes pull, police intercepts bite).
+- **Parked cars and music** - a dozen cars sit at the kerbs around Port
+  (all stealable, and ramming one shoves it into traffic), and a laid-back
+  procedural loop plays while you drive (toggle it in the pause menu; the
+  choice is remembered). After the story jobs, Ishaan's courier runs
+  repeat for the same fee. Aim assist snaps shots onto nearby
+  pedestrians, and baked vertex-colour ambient occlusion grounds the hero
+  car with no extra draw calls.
 - **Look and sound polish** - the sky shader has a layered dome with horizon
   haze, a warm sun halo, shaded cumulus, high cirrus, a moon, stars and a faint
   city glow at night. Water gets analytic wave normals, fresnel sky tint,
@@ -773,8 +823,10 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   quad each; skid marks stop at 240 strips and rebuild only while sliding.
 - **30 FPS governor.** `_update_performance` in `scripts/core/game.gd` counts
   real frames over 0.5 s windows (wall clock, so slow-motion moments do not
-  fool it) and ignores the first second after a quality change while chunks
-  stream in. Below the low threshold (29 FPS unlocked, 26.5 FPS on
+  fool it) and stays hands-off for 8 s after a quality change or first
+  load (up to 25 s while stationary chunk streaming drains, and 6 s after
+  teleports/respawns), so transient build hitches do not slash the render
+  scale and then take a minute of slow steps to recover. Below the low threshold (29 FPS unlocked, 26.5 FPS on
   locked-30 touch devices, where window counts jitter around the cap) it
   lowers the 3D render scale at once (drop is `(30 - fps) * 0.012`, clamped
   to 0.05-0.16, floor 35 %). At the floor, Low and Balanced step through 3
@@ -786,11 +838,11 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   Low) and says so. Between the low and relax thresholds it holds the
   current settings, so the frame rate stays steady. It climbs back only
   after 4 s above 42 FPS unlocked (8 s above 50 FPS to give back view
-  distance), or after 6-8 s of steadily holding the 30 FPS cap on locked
-  touch devices. Traffic evade/follow decisions and police sight raycasts
+  distance), or after 4-5 s of steadily holding the 30 FPS cap on locked
+  touch devices (scale returns in +0.04 steps every 4 s there). Traffic evade/follow decisions and police sight raycasts
   run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
   pedestrians re-check their footpath side at about 5 Hz, which frees CPU
-  for the frame budget. Base 3D render scale is 55 % on Low, 70 % on touch
+  for the frame budget. Base 3D render scale is 55 % on Low, 66 % on touch
   Balanced and 78 % on touch High (100 % on desktop High); MSAA stays off.
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a

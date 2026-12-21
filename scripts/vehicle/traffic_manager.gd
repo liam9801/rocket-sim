@@ -13,6 +13,8 @@ signal crashed(strength: float)
 const LOW_CARS: int = 10
 const HIGH_CARS: int = 16
 const MAX_CARS: int = HIGH_CARS
+## Kerbside parked cars: permanent set dressing that Liam can also steal.
+const PARKED_COUNT: int = 12
 const CULL_DISTANCE: float = 900.0
 ## Cars farther than this from the player are replaced by fresh ones ahead, so
 ## the same cars stay around Liam instead of drifting off across the map.
@@ -69,9 +71,12 @@ const PAINTS: Array[Color] = [
 
 var target: Node3D
 var player_car: Car
+## Set by Game; drives lamp-glow brightness at night.
+var sky: SkyController
 var max_cars: int = MAX_CARS
 
 var _cars: Array[Dictionary] = []
+var _parked_built: bool = false
 var _signalled_car: Car = null
 var _spawn_timer: float = 0.0
 var _debug: bool = false
@@ -82,6 +87,13 @@ var _recycled: int = 0
 var _junction_turns: int = 0
 var _u_turns: int = 0
 var _tick_frame: int = 0
+## Shared lamp-glow materials for every traffic car (one draw call each).
+var _lamp_head_mat: StandardMaterial3D = null
+var _lamp_tail_mat: StandardMaterial3D = null
+var _lamp_pool_mat: StandardMaterial3D = null
+var _lamp_ind_mat: StandardMaterial3D = null
+var _lamp_t: float = 0.0
+var _horn_cd_global: float = 0.0
 
 
 func _ready() -> void:
@@ -124,6 +136,7 @@ func debug_stats() -> Dictionary:
 			oneway_bad += 1
 	return {
 		"cars": _cars.size(),
+		"parked": _cars.size() - _driving_count(),
 		"moving": moving,
 		"near_30m": near_30,
 		"near_120m": near_120,
@@ -230,6 +243,9 @@ func _release_hit(entry: Dictionary) -> void:
 	if push.length() > 24.0:
 		push = push.normalized() * 24.0
 	var spin: float = hit_spin_rate(body.global_transform, pend.get("point", Vector3.ZERO) as Vector3, rel, away, closing)
+	# Separate the bodies before freeing: releasing while deeply overlapped
+	# makes the solver kill both velocities (a dead stop instead of a shove).
+	body.global_position += Vector3(away.x, 0.0, away.y) * 0.55
 	body.freeze = false
 	body.linear_velocity = Vector3(push.x, 0.0, push.y)
 	body.angular_velocity = Vector3(0.0, spin, 0.0)
@@ -312,9 +328,51 @@ func _drive_free(entry: Dictionary, delta: float) -> void:
 	body.angular_velocity = Vector3.ZERO
 
 
+func _process(delta: float) -> void:
+	_lamp_t -= delta
+	if _lamp_t > 0.0 or _lamp_head_mat == null:
+		return
+	_lamp_t = 0.25
+	var night: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+	_lamp_head_mat.albedo_color.a = lerpf(0.10, 0.85, night)
+	_lamp_tail_mat.albedo_color.a = lerpf(0.08, 0.70, night)
+	_lamp_pool_mat.albedo_color.a = lerpf(0.0, 0.36, night)
+	for entry: Dictionary in _cars:
+		var car_body: RigidBody3D = entry.get("body", null) as RigidBody3D
+		if car_body != null and is_instance_valid(car_body) and car_body.has_meta("tail_mat"):
+			var tmat: StandardMaterial3D = car_body.get_meta("tail_mat") as StandardMaterial3D
+			if tmat != null:
+				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
+			var ind_on: float = 0.0
+			if bool(entry.get("turning", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
+				ind_on = 0.95
+			var tsign: float = float(entry.get("turn_sign", 0.0))
+			if car_body.has_meta("ind_l_mat"):
+				var lmat: StandardMaterial3D = car_body.get_meta("ind_l_mat") as StandardMaterial3D
+				if lmat != null:
+					lmat.albedo_color.a = ind_on if tsign > 0.0 else 0.0
+			if car_body.has_meta("ind_r_mat"):
+				var rmat: StandardMaterial3D = car_body.get_meta("ind_r_mat") as StandardMaterial3D
+				if rmat != null:
+					rmat.albedo_color.a = ind_on if tsign < 0.0 else 0.0
+
+
+## Occasional, distance-attenuated honk when a car is held up. Globally
+## rate-limited so a jam does not become a chorus.
+func _try_honk(body: RigidBody3D, dist: float) -> void:
+	if _horn_cd_global > 0.0 or randf() > 0.45:
+		return
+	_horn_cd_global = randf_range(2.5, 5.0)
+	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0)
+	Sfx.play(body, "horn", vol, randf_range(0.94, 1.06))
+
+
 func _physics_process(delta: float) -> void:
+	_horn_cd_global = maxf(0.0, _horn_cd_global - delta)
 	if target == null or not WorldData.loaded:
 		return
+	if not _parked_built:
+		_build_parked()
 	_tick_frame += 1
 	if player_car != _signalled_car:
 		if _signalled_car != null and is_instance_valid(_signalled_car) and _signalled_car.vehicle_contact.is_connected(_on_player_contact):
@@ -346,6 +404,9 @@ func _physics_process(delta: float) -> void:
 		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
+		if bool(entry.get("parked", false)) and not bool(entry.get("free", false)):
+			keep.append(entry)
+			continue
 		if _entry_pos(entry).distance_to(origin) > CULL_DISTANCE:
 			body.queue_free()
 			continue
@@ -363,8 +424,15 @@ func _physics_process(delta: float) -> void:
 		keep.append(entry)
 	_cars = keep
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
-	while _cars.size() > max_cars:
-		var drop: Dictionary = _cars.pop_back() as Dictionary
+	# At night the streets quieten a little, GTA-style (never fully empty).
+	var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now))))
+	while _driving_count() > cap_now:
+		var drop_idx: int = _last_driving_index()
+		if drop_idx < 0:
+			break
+		var drop: Dictionary = _cars[drop_idx]
+		_cars.remove_at(drop_idx)
 		var drop_body: RigidBody3D = drop["body"] as RigidBody3D
 		if is_instance_valid(drop_body):
 			drop_body.queue_free()
@@ -373,7 +441,7 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = 0.20
-		if _cars.size() < max_cars:
+		if _driving_count() < cap_now:
 			_spawn_car()
 
 
@@ -429,6 +497,91 @@ func _clear_of_cars(p: Vector2) -> bool:
 		if _entry_pos(other).distance_to(p) < SPAWN_CLEARANCE:
 			return false
 	return true
+
+
+
+## Number of cars actually driving (parked cars do not eat the traffic quota).
+func _driving_count() -> int:
+	var n: int = 0
+	for entry: Dictionary in _cars:
+		if not bool(entry.get("parked", false)):
+			n += 1
+	return n
+
+
+func _last_driving_index() -> int:
+	for i in range(_cars.size() - 1, -1, -1):
+		if not bool(_cars[i].get("parked", false)):
+			return i
+	return -1
+
+
+## Place a fixed set of kerbside parked cars around the port's streets.
+## They sit in _cars with "parked": true: skipped by the drive/cull logic,
+## but fully stealable, and a hard ram frees them into the traffic system.
+func _build_parked() -> void:
+	_parked_built = true
+	if not WorldData.loaded:
+		return
+	var candidates: Array[int] = []
+	for i in range(WorldData.roads.size()):
+		var r: RoadData = WorldData.roads[i]
+		if r.is_drivable() and not r.is_bridge and r.length >= 30.0 and r.width >= 5.5 and r.road_class <= 6:
+			candidates.append(i)
+	if candidates.is_empty():
+		return
+	var placed: int = 0
+	var guard: int = 0
+	while placed < PARKED_COUNT and guard < PARKED_COUNT * 6:
+		guard += 1
+		var pick: int = candidates[(placed * 37 + guard * 11) % candidates.size()]
+		var road: RoadData = WorldData.roads[pick]
+		var frac: float = 0.18 + 0.64 * fposmod(float(placed) * 0.6180339887 + float(guard) * 0.13, 1.0)
+		var offset: float = clampf(road.length * frac, 6.0, road.length - 6.0)
+		var lane_mag: float = absf(_lane_for(road))
+		var lat_mag: float = clampf(maxf(lane_mag + 1.55, road.width * 0.5 - 1.15), 1.2, road.width * 0.5 - 0.85)
+		var side_sign: float = 1.0 if placed % 2 == 0 else -1.0
+		var base: Vector2 = road.point_at_offset(offset)
+		var dirv: Vector2 = road.direction_at_offset(offset)
+		var point: Vector2 = base + Vector2(-dirv.y, dirv.x) * (lat_mag * side_sign)
+		if not _clear_of_cars(point):
+			continue
+		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
+		var style: int = [0, 1, 2, 3, 4, 7][(placed * 7) % 6]
+		var body: RigidBody3D = _build_car(paint, style)
+		add_child(body)
+		var direction: float = _pick_spawn_direction(road, offset)
+		var entry: Dictionary = {
+			"body": body,
+			"road": road,
+			"index": pick,
+			"offset": offset,
+			"dir": direction,
+			"speed": 9.0,
+			"cur_speed": 0.0,
+			"yaw": 0.0,
+			"lane": _lane_for(road),
+			"lateral": lat_mag * side_sign,
+			"lateral_target": lat_mag * side_sign,
+			"evade_hold": 0.0,
+			"evading": false,
+			"follow_cap": 9.0,
+			"think_phase": 0,
+			"hit_cd": 0.0,
+			"free": false,
+			"free_time": 0.0,
+			"settle_time": 0.0,
+			"wreck": false,
+			"wreck_time": 0.0,
+			"paint": paint,
+			"style": style,
+			"stuck_time": 0.0,
+			"world_pos": Vector2.ZERO,
+			"parked": true,
+		}
+		_cars.append(entry)
+		_place(entry, 0.016, true)
+		placed += 1
 
 
 func _spawn_car() -> void:
@@ -518,10 +671,23 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
-	var body: RigidBody3D = _build_car(paint, randi() % 4)
+	var style_roll: int = randi() % 100
+	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else (7 if style_roll < 32 else randi() % 4))
+	if style_roll >= 88 and best_road.width >= 6.5:
+		style = 6
+	if style_roll >= 93 and best_road.width >= 6.5:
+		style = 8  # rigid truck: cab + box trailer
+	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
 	speed = clampf(speed, 6.5, 13.8)
+	if style == 6:
+		speed *= 0.8  # buses amble
+	elif style == 7:
+		speed *= 0.92  # taxis cruise a touch slower
+	elif style == 8:
+		speed *= 0.85  # trucks take it steady
+	speed *= _weather_speed_factor()
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -546,6 +712,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"wreck": false,
 		"wreck_time": 0.0,
 		"paint": paint,
+		"style": style,
 		"stuck_time": 0.0,
 		"world_pos": Vector2.ZERO,
 	}
@@ -564,6 +731,8 @@ func steal_candidate(pos: Vector3) -> int:
 		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
+		if int(entry.get("style", 0)) == 5:
+			continue  # motorcycles cannot be stolen (no driving seat to adopt)
 		var local: Vector3 = body.global_transform.affine_inverse() * pos
 		if absf(local.x) <= 1.85 and absf(local.z) <= 3.5:
 			var score: float = Vector2(maxf(absf(local.x) - 0.95, 0.0), maxf(absf(local.z) - 2.1, 0.0)).length()
@@ -593,7 +762,8 @@ func steal_car(index: int) -> Dictionary:
 	var paint: Color = entry["paint"] as Color
 	_cars.remove_at(index)
 	body.queue_free()
-	return {"transform": tf, "paint": paint}
+	var sty: int = int(entry.get("style", 0))
+	return {"transform": tf, "paint": paint, "handling_profile": 0 if sty == 7 else (2 if sty == 4 or sty == 6 or sty == 8 else sty)}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their
@@ -707,6 +877,8 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			var ahead: float = (pcar - my_pos).dot(dir_now)
 			var side: float = absf((pcar - my_pos).dot(right_now))
 			if ahead > 2.0 and ahead < 16.0 and side < 2.1:
+				if p_speed < 1.5:
+					_try_honk(entry["body"] as RigidBody3D, ahead)
 				speed = minf(speed, maxf(2.0, float(entry["speed"]) * 0.25))
 				evade_active = true
 				entry["evade_hold"] = maxf(float(entry["evade_hold"]), 0.7)
@@ -725,6 +897,7 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 
 	# keep a gap behind the car in front in the same lane and direction
 	var follow_cap: float = speed if think_now else float(entry.get("follow_cap", speed))
+	var held_up_dist: float = -1.0
 	for other: Dictionary in _cars:
 		if not think_now:
 			break
@@ -732,21 +905,26 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			continue
 		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
 			continue
-		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)):
+		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)) or bool(other.get("parked", false)):
 			continue
 		var gap: float = (float(other["offset"]) - offset) * direction
 		if gap > 0.0 and gap < FOLLOW_GAP and absf(float(other["lateral"]) - lateral) < FOLLOW_LANE_WIDTH:
 			var lead_speed: float = float(other.get("cur_speed", 0.0))
 			var cap: float = lead_speed + maxf(0.0, gap - 6.0) * 1.6
 			follow_cap = minf(follow_cap, cap)
+			if lead_speed < 2.0 and gap < 6.5 and float(entry.get("cur_speed", 0.0)) > 2.5:
+				held_up_dist = gap
 	entry["follow_cap"] = follow_cap
+	if held_up_dist > 0.0:
+		_try_honk(entry["body"] as RigidBody3D, held_up_dist)
 	speed = maxf(0.0, minf(speed, follow_cap))
 
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)
 	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else 2.6) * delta)
 	entry["lateral"] = lateral
-	var cur_speed: float = float(entry.get("cur_speed", speed))
-	cur_speed = move_toward(cur_speed, speed, (3.2 if speed > cur_speed else 9.0) * delta)
+	var prev_speed: float = float(entry.get("cur_speed", speed))
+	var cur_speed: float = move_toward(prev_speed, speed, (3.2 if speed > prev_speed else 9.0) * delta)
+	entry["braking"] = speed < prev_speed - 0.05 and prev_speed > 0.5
 	offset += direction * cur_speed * delta
 
 	if offset > road.length + 0.5 or offset < -0.5:
@@ -821,19 +999,101 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 	var target_yaw: float = atan2(-dir.x, -dir.y)
 	var body: RigidBody3D = entry["body"] as RigidBody3D
 	var yaw: float = float(entry["yaw"])
+	var delta_yaw: float = wrapf(target_yaw - yaw, -PI, PI)
 	if snap_yaw:
 		entry["yaw"] = target_yaw
 	else:
-		var delta_yaw: float = wrapf(target_yaw - yaw, -PI, PI)
 		# Frame-rate independent smoothing so turns look the same at any FPS.
 		var blend: float = clampf(1.0 - exp(-16.0 * delta), 0.0, 1.0)
 		entry["yaw"] = wrapf(yaw + delta_yaw * blend, -PI, PI)
 	entry["world_pos"] = point
+	# Body roll into turns: motorbikes lean hard, cars barely stir.
+	var lean: float = float(entry.get("lean", 0.0))
+	var lean_target: float = 0.0
+	if int(entry.get("style", 0)) == 5:
+		lean_target = clampf(delta_yaw * 2.6, -0.45, 0.45)
+	else:
+		lean_target = clampf(delta_yaw * 0.35, -0.07, 0.07)
+	lean = lerpf(lean, lean_target, clampf(1.0 - exp(-8.0 * delta), 0.0, 1.0))
+	entry["lean"] = lean
+	entry["turning"] = absf(delta_yaw) > 0.30
+	entry["turn_sign"] = signf(delta_yaw)
 	var basis: Basis = Basis(Vector3.UP, float(entry["yaw"]))
+	if absf(lean) > 0.001:
+		basis = basis * Basis(Vector3.BACK, lean)
 	body.global_transform = Transform3D(basis, Vector3(point.x, y, point.y))
 
 
-func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
+
+## Motorcycle traffic (style 5): slim frame, two wheels and a boxy rider,
+## all in the same single vertex-coloured mesh as the cars.
+## Rigid truck: separate cab over a long box trailer, tandem rear axles
+## and a vertical exhaust stack — the heavy end of Port Melbourne traffic.
+func _build_truck(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Color, hub: Color, head_c: Color, tail_c: Color, plate_c: Color, glass: Color) -> RigidBody3D:
+	var trailer_col: Color = Color(0.80, 0.81, 0.82)
+	# chassis and tanks
+	kit.box(Vector3(2.20, 0.50, 9.40), Vector3(0.0, 0.78, 0.0), dark)
+	kit.cylinder(0.30, 1.50, Vector3(-1.02, 0.82, -2.55), hub, 10, Vector3(PI * 0.5, 0.0, 0.0))
+	# cab: lower block, upper block, glass
+	kit.box(Vector3(2.30, 0.98, 2.50), Vector3(0.0, 1.47, -3.55), paint)
+	kit.box(Vector3(2.26, 0.86, 2.30), Vector3(0.0, 2.33, -3.50), paint)
+	kit.box(Vector3(2.02, 0.64, 0.06), Vector3(0.0, 2.36, -4.67), glass)
+	for sx: float in [-1.15, 1.15]:
+		kit.box(Vector3(0.05, 0.56, 1.70), Vector3(sx, 2.36, -3.52), glass)
+		kit.box(Vector3(0.08, 0.32, 0.20), Vector3(sx + signf(sx) * 0.14, 2.42, -4.42), dark)
+	# grille, bumper, headlights, exhaust stack
+	kit.box(Vector3(1.80, 0.52, 0.08), Vector3(0.0, 1.38, -4.83), dark)
+	kit.box(Vector3(2.34, 0.30, 0.12), Vector3(0.0, 0.88, -4.86), dark)
+	for sx: float in [-0.85, 0.85]:
+		kit.box(Vector3(0.44, 0.24, 0.05), Vector3(sx, 1.48, -4.84), head_c)
+	kit.cylinder(0.07, 2.30, Vector3(1.08, 2.25, -2.18), dark, 8)
+	kit.cylinder(0.09, 0.30, Vector3(1.08, 3.45, -2.18), hub, 8)
+	# box trailer with a paint-coloured stripe and rear door seam
+	kit.box(Vector3(2.42, 2.30, 6.60), Vector3(0.0, 2.02, 1.45), trailer_col)
+	kit.box(Vector3(2.46, 0.34, 6.60), Vector3(0.0, 1.52, 1.45), paint)
+	kit.box(Vector3(2.42, 0.18, 6.62), Vector3(0.0, 3.22, 1.45), trailer_col.darkened(0.18))
+	kit.box(Vector3(2.24, 2.05, 0.04), Vector3(0.0, 2.02, 4.77), trailer_col.darkened(0.10))
+	kit.box(Vector3(0.05, 2.05, 0.05), Vector3(0.0, 2.02, 4.80), dark)
+	# rear under-run bar, tail lights and plate
+	kit.box(Vector3(2.30, 0.26, 0.10), Vector3(0.0, 0.72, 4.83), dark)
+	for sx: float in [-0.95, 0.95]:
+		kit.box(Vector3(0.38, 0.20, 0.05), Vector3(sx, 1.18, 4.80), tail_c)
+	kit.box(Vector3(0.52, 0.13, 0.03), Vector3(0.0, 0.98, 4.86), plate_c)
+	# wheels: steer axle + tandem drive axles
+	for sx: float in [-0.98, 0.98]:
+		for sz: float in [-3.70, 2.70, 4.05]:
+			kit.cylinder(0.48, 0.34, Vector3(sx, 0.48, sz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+			kit.cylinder(0.24, 0.04, Vector3(sx + signf(sx) * 0.19, 0.48, sz), hub, 10, Vector3(0.0, 0.0, PI * 0.5))
+	kit.commit(body, 0.42, 0.18, true, "TruckMesh")
+	_add_lamp_glow(body, 4.80, 1.62, 0.85)
+	return body
+
+
+func _build_motorcycle(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Color, hub: Color, head_c: Color, tail_c: Color) -> RigidBody3D:
+	for wz: float in [-0.88, 0.88]:
+		kit.cylinder(0.33, 0.13, Vector3(0.0, 0.33, wz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+		kit.cylinder(0.15, 0.15, Vector3(0.0, 0.33, wz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
+	kit.box(Vector3(0.26, 0.34, 1.75), Vector3(0.0, 0.52, 0.0), paint)
+	kit.box(Vector3(0.34, 0.26, 0.72), Vector3(0.0, 0.74, -0.28), paint)
+	kit.box(Vector3(0.30, 0.12, 0.80), Vector3(0.0, 0.76, 0.42), dark)
+	kit.box(Vector3(0.09, 0.85, 0.09), Vector3(0.0, 0.55, -0.82), hub, Vector3(0.35, 0.0, 0.0))
+	kit.box(Vector3(0.52, 0.07, 0.07), Vector3(0.0, 0.98, -0.62), dark)
+	kit.box(Vector3(0.20, 0.16, 0.06), Vector3(0.0, 0.78, -1.0), head_c)
+	kit.box(Vector3(0.18, 0.12, 0.05), Vector3(0.0, 0.72, 0.98), tail_c)
+	kit.box(Vector3(0.22, 0.16, 0.03), Vector3(0.0, 0.55, 1.04), Color(0.88, 0.89, 0.90))
+	var jacket: Color = SHIRTS[randi() % SHIRTS.size()]
+	var skin: Color = SKIN_TONES[randi() % SKIN_TONES.size()]
+	kit.box(Vector3(0.44, 0.62, 0.26), Vector3(0.0, 1.22, 0.18), jacket, Vector3(-0.18, 0.0, 0.0))
+	kit.box(Vector3(0.25, 0.27, 0.25), Vector3(0.0, 1.66, 0.10), skin)
+	kit.box(Vector3(0.31, 0.16, 0.31), Vector3(0.0, 1.79, 0.10), paint)
+	for sx: float in [-0.27, 0.27]:
+		kit.box(Vector3(0.13, 0.55, 0.13), Vector3(sx, 1.12, -0.18), jacket, Vector3(0.5, 0.0, 0.0))
+		kit.box(Vector3(0.15, 0.55, 0.17), Vector3(sx * 0.74, 0.66, 0.30), dark, Vector3(-0.3, 0.0, 0.0))
+	kit.commit(body, 0.42, 0.18, true, "Motorcycle")
+	return body
+
+
+func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> RigidBody3D:
 	# Frozen rigid body while it drives. A hit makes it dynamic, but only in
 	# the ground plane: it slides and spins, it never tips over or flies.
 	var body: RigidBody3D = RigidBody3D.new()
@@ -870,8 +1130,18 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var head_c: Color = Color(0.96, 0.95, 0.86)
 	var tail_c: Color = Color(0.80, 0.08, 0.06)
 	var plate_c: Color = Color(0.88, 0.89, 0.90)
+	if style == 5:
+		shape.size = Vector3(0.55, 1.15, 2.15)
+		collision.position = Vector3(0.0, 0.80, 0.0)
+		return _build_motorcycle(body, kit, paint, dark, hub, head_c, tail_c)
+	if style == 8:
+		shape.size = Vector3(2.42, 2.50, 9.70)
+		collision.position = Vector3(0.0, 1.55, 0.0)
+		return _build_truck(body, kit, paint, dark, hub, head_c, tail_c, plate_c, glass)
+	if style == 7:
+		paint = Color(0.93, 0.72, 0.14)  # taxi yellow over any rolled paint
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -880,6 +1150,7 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var cabin_y: float = 1.20
 	var cabin_z: float = 0.20
 	var wheel_r: float = 0.33
+	var wheel_base: float = 1.35
 	match style:
 		1:
 			length = 4.05
@@ -908,20 +1179,58 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 			cabin_y = 1.26
 			cabin_z = -0.60
 			wheel_r = 0.34
+		4:
+			length = 4.90
+			body_h = 0.95
+			body_y = 0.85
+			cabin_len = 3.90
+			cabin_h = 0.95
+			cabin_y = 1.55
+			cabin_z = 0.15
+			wheel_r = 0.36
+		6:
+			length = 9.20
+			body_h = 1.55
+			body_y = 1.15
+			cabin_len = 8.20
+			cabin_h = 1.10
+			cabin_y = 1.95
+			cabin_z = -1.20
+			wheel_r = 0.46
+			wheel_base = 3.40
+	# Collision follows the body length/height (vans are longer and taller).
+	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
 	var half_len: float = length * 0.5
 	var top_y: float = body_y + body_h * 0.5
 	var roof_top: float = cabin_y + cabin_h * 0.5
 
+	# Some sedans run as convertibles: open cockpit instead of a cabin.
+	var convertible: bool = style == 0 and (force_open or randf() < 0.16)
 	# lower body and roof shell
 	kit.box(Vector3(1.78, body_h, length), Vector3(0.0, body_y, 0.0), paint)
-	kit.box(Vector3(1.58, cabin_h, cabin_len), Vector3(0.0, cabin_y, cabin_z), paint)
-	# side glass band, windscreen and rear screen sit just proud of the shell
-	kit.box(Vector3(1.615, cabin_h * 0.66, cabin_len - 0.62), Vector3(0.0, cabin_y + 0.01, cabin_z), glass)
-	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z - cabin_len * 0.5 + 0.02), glass)
-	kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z + cabin_len * 0.5 - 0.02), glass)
-	kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), paint)
-	# B pillar
-	kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z + 0.12), paint)
+	if convertible:
+		# open cockpit: dark tub, raked windscreen, seats, folded roof stack
+		kit.box(Vector3(1.60, 0.26, cabin_len - 0.30), Vector3(0.0, top_y - 0.02, cabin_z), Color(0.10, 0.10, 0.11))
+		kit.box(Vector3(1.52, 0.44, 0.05), Vector3(0.0, top_y + 0.30, cabin_z - cabin_len * 0.5 + 0.16), glass, Vector3(-0.30, 0.0, 0.0))
+		var seat_c: Color = Color(0.30, 0.10, 0.10)
+		for sx: float in [-0.38, 0.38]:
+			kit.box(Vector3(0.56, 0.13, 0.52), Vector3(sx, top_y + 0.06, cabin_z + 0.22), seat_c)
+			kit.box(Vector3(0.56, 0.58, 0.14), Vector3(sx, top_y + 0.32, cabin_z + 0.38), seat_c)
+		kit.box(Vector3(1.52, 0.14, 0.46), Vector3(0.0, top_y + 0.05, cabin_z + cabin_len * 0.5 - 0.42), seat_c)
+		kit.box(Vector3(1.52, 0.52, 0.14), Vector3(0.0, top_y + 0.28, cabin_z + cabin_len * 0.5 - 0.18), seat_c)
+		kit.box(Vector3(1.56, 0.15, 0.52), Vector3(0.0, top_y + 0.10, cabin_z + cabin_len * 0.5 + 0.02), Color(0.09, 0.09, 0.10))
+	else:
+		kit.box(Vector3(1.58, cabin_h, cabin_len), Vector3(0.0, cabin_y, cabin_z), paint)
+		# side glass band, windscreen and rear screen sit just proud of the shell
+		kit.box(Vector3(1.615, cabin_h * 0.66, cabin_len - 0.62), Vector3(0.0, cabin_y + 0.01, cabin_z), glass)
+		kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z - cabin_len * 0.5 + 0.02), glass)
+		kit.box(Vector3(1.44, cabin_h * 0.64, 0.08), Vector3(0.0, cabin_y + 0.01, cabin_z + cabin_len * 0.5 - 0.02), glass)
+		var roof_col: Color = paint
+		if (style == 0 or style == 1 or style == 2 or style == 3 or style == 7) and randf() < 0.55:
+			roof_col = Color(0.07, 0.07, 0.08)  # contrast black roof
+		kit.box(Vector3(1.50, 0.07, cabin_len - 0.36), Vector3(0.0, roof_top + 0.02, cabin_z), roof_col)
+		# B pillar
+		kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z + 0.12), paint)
 	if style == 2:
 		kit.box(Vector3(1.63, cabin_h * 0.68, 0.07), Vector3(0.0, cabin_y + 0.01, cabin_z - 0.62), paint)
 		# roof rails
@@ -937,6 +1246,12 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		kit.box(Vector3(1.72, 0.34, 0.06), Vector3(0.0, top_y + 0.17, 0.30), paint)
 		kit.box(Vector3(1.72, 0.34, 0.06), Vector3(0.0, top_y + 0.17, 1.92), paint)
 		kit.box(Vector3(1.66, 0.03, 1.58), Vector3(0.0, top_y + 0.02, 1.11), dark)
+	elif style == 7:
+		# taxi: dark checker stripe along both flanks and a lit roof sign
+		for sx: float in [-0.895, 0.895]:
+			kit.box(Vector3(0.03, 0.13, length - 1.1), Vector3(sx, body_y + 0.08, 0.0), dark)
+		kit.box(Vector3(0.34, 0.05, 0.30), Vector3(0.0, roof_top + 0.07, cabin_z), dark)
+		kit.box(Vector3(0.30, 0.13, 0.26), Vector3(0.0, roof_top + 0.16, cabin_z), Color(1.0, 0.84, 0.25))
 
 	# bumpers, grille and plates
 	for sz: float in [-1.0, 1.0]:
@@ -952,16 +1267,121 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	for sx: float in [-0.94, 0.94]:
 		kit.box(Vector3(0.15, 0.07, 0.10), Vector3(sx, cabin_y - cabin_h * 0.10, mirror_z), dark)
 	# driver (right-hand drive) and an occasional passenger
-	_add_occupant_kit(kit, 0.36, true, cabin_z, roof_top)
+	var occ_top: float = top_y + 0.40 if convertible else roof_top
+	var occ_z: float = cabin_z + 0.15 if convertible else cabin_z
+	_add_occupant_kit(kit, 0.36, true, occ_z, occ_top)
 	if randf() < 0.55:
-		_add_occupant_kit(kit, -0.36, false, cabin_z + 0.08, roof_top)
+		_add_occupant_kit(kit, -0.36, false, occ_z + 0.08, occ_top)
 	# wheels with hub caps
 	for sx: float in [-0.82, 0.82]:
-		for sz: float in [-1.35, 1.35]:
+		for sz: float in [-wheel_base, wheel_base]:
 			kit.cylinder(wheel_r, 0.22, Vector3(sx, wheel_r, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
+	_add_lamp_glow(body, half_len, top_y)
 	return body
+
+
+## Additive lamp glows + headlight pool for one traffic car. The vertex
+## -coloured body mesh above has no emission, so at night traffic was
+## nearly invisible; these shared-material quads fix that for 1 draw call.
+func _add_lamp_glow(body: RigidBody3D, half_len: float, top_y: float, lamp_x: float = 0.58) -> void:
+	if _lamp_head_mat == null:
+		_make_lamp_materials()
+	var mesh: ArrayMesh = ArrayMesh.new()
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx: float in [-lamp_x, lamp_x]:
+		_add_glow_quad(st, Vector3(sx, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.34, 0.19, Vector3(0.0, 0.0, -1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx: float in [-lamp_x, lamp_x]:
+		_add_glow_quad(st, Vector3(sx, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.32, 0.17, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(0.0, 0.04, -half_len - 3.6), Vector3.RIGHT, Vector3(0.0, 0.0, 1.0), 1.15, 3.6, Vector3.UP)
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(-lamp_x, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, -1.0))
+	_add_glow_quad(st, Vector3(-lamp_x, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_glow_quad(st, Vector3(lamp_x, top_y - 0.17, -half_len - 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, -1.0))
+	_add_glow_quad(st, Vector3(lamp_x, top_y - 0.17, half_len + 0.10), Vector3.RIGHT, Vector3.UP, 0.20, 0.12, Vector3(0.0, 0.0, 1.0))
+	st.commit(mesh)
+	mesh.surface_set_material(0, _lamp_head_mat)
+	var tail_mat: StandardMaterial3D = _lamp_tail_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(1, tail_mat)
+	mesh.surface_set_material(2, _lamp_pool_mat)
+	body.set_meta("tail_mat", tail_mat)
+	var ind_l_mat: StandardMaterial3D = _lamp_ind_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(3, ind_l_mat)
+	body.set_meta("ind_l_mat", ind_l_mat)
+	var ind_r_mat: StandardMaterial3D = _lamp_ind_mat.duplicate() as StandardMaterial3D
+	mesh.surface_set_material(4, ind_r_mat)
+	body.set_meta("ind_r_mat", ind_r_mat)
+	var glow: MeshInstance3D = MeshInstance3D.new()
+	glow.name = "LampGlow"
+	glow.mesh = mesh
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(glow)
+
+
+func _add_glow_quad(st: SurfaceTool, center: Vector3, axis_u: Vector3, axis_v: Vector3, hu: float, hv: float, normal: Vector3) -> void:
+	var c00: Vector3 = center - axis_u * hu - axis_v * hv
+	var c10: Vector3 = center + axis_u * hu - axis_v * hv
+	var c11: Vector3 = center + axis_u * hu + axis_v * hv
+	var c01: Vector3 = center - axis_u * hu + axis_v * hv
+	st.set_normal(normal)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(c00)
+	st.set_uv(Vector2(1.0, 0.0))
+	st.add_vertex(c10)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c11)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(c00)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c11)
+	st.set_uv(Vector2(0.0, 1.0))
+	st.add_vertex(c01)
+
+
+## Tail-light glow strength: dim running lights, bright when braking.
+func _tail_alpha(night: float, braking: bool) -> float:
+	var base: float = lerpf(0.08, 0.62, night)
+	return clampf(base * (3.0 if braking else 1.0), 0.0, 1.0)
+
+
+## Traffic eases off in the wet: drizzle a touch, rain more so.
+func _weather_speed_factor() -> float:
+	if sky == null or not is_instance_valid(sky):
+		return 1.0
+	match sky.weather:
+		SkyController.Weather.RAIN:
+			return 0.86
+		SkyController.Weather.DRIZZLE:
+			return 0.94
+	return 1.0
+
+
+func _make_lamp_materials() -> void:
+	_lamp_head_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.93, 0.78, 0.10))
+	_lamp_tail_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.16, 0.10, 0.08))
+	_lamp_pool_mat = _make_glow_material(CarMesh.beam_texture(), Color(1.0, 0.86, 0.62, 0.0))
+	_lamp_ind_mat = _make_glow_material(CarMesh.glow_texture(), Color(1.0, 0.55, 0.08, 0.0))
+
+
+func _make_glow_material(tex: Texture2D, col: Color) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = tex
+	mat.albedo_color = col
+	return mat
 
 
 func _add_occupant_kit(kit: MeshKit, x: float, is_driver: bool, cab_z: float, roof_top: float) -> void:

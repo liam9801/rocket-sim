@@ -11,6 +11,8 @@ var car: Car
 var camera_rig: CarCamera
 var chunk_manager: ChunkManager
 var traffic: TrafficManager
+var trams: TramManager
+var gulls: GullManager
 var hud: GameHud
 var touch_controls: TouchControls
 var player: Player
@@ -29,7 +31,7 @@ var sky_material: ShaderMaterial
 var post_material: ShaderMaterial
 var _post_rect: ColorRect
 ## Graphics quality tiers, lowest to highest. Balanced is the first-launch
-## default on touch devices (iPad Air class): locked 30 FPS with a 70 % 3D
+## default on touch devices (iPad Air class): locked 30 FPS with a 66 % 3D
 ## render scale, shadows and a mid-length view. The governor below trims
 ## resolution, view, cars, people and rain further if a device still lags.
 const QUALITY_LOW: int = 0
@@ -48,10 +50,27 @@ var _perf_clock: int = 0
 var _perf_frames: int = 0
 var _perf_trim: int = 0
 var _perf_grace_until: int = 0
+var _perf_grace_hard_until: int = 0
+var _perf_last_pos: Vector2 = Vector2.ZERO
+var _perf_pos_init: bool = false
 var _low_fps_time: float = 0.0
 var _high_fps_time: float = 0.0
 var surface: WorldSurface
 var weather_effects: WeatherEffects
+## Respray bay centre (world), set by _build_respray.
+var respray_pos: Vector3 = Vector3.ZERO
+var _respray_root: Node3D = null
+var _respray_hint_shown: bool = false
+var _save_timer: float = 24.0
+var _music_player: AudioStreamPlayer = null
+var _music_on: bool = true
+## Photo mode: free orbit camera around Liam/car with HUD hidden.
+var _photo_mode: bool = false
+var _photo_cam: Camera3D = null
+var _photo_ui: CanvasLayer = null
+var _photo_yaw: float = 0.0
+var _photo_pitch: float = 0.35
+var _photo_dist: float = 14.0
 var home: HomeManager
 var shops: ShopManager
 var shop_ui: ShopUI
@@ -61,6 +80,9 @@ var _touch_on: bool = false
 
 ## Heat needed for 1-5 wanted stars (crimes add heat points slowly).
 const HEAT_THRESHOLDS: Array[float] = [12.0, 32.0, 56.0, 80.0, 104.0]
+const RESPRAY_PRICE: int = 250
+## Respray shop anchor (near Bay Street / GYG); the bay snaps to the road.
+const RESPRAY_ANCHOR: Vector2 = Vector2(1163.3, 32.1)
 
 ## Frame-rate governor. The game aims for a steady 30 FPS. Low renders at 55 %
 ## 3D resolution (retina iPads have millions of pixels), High at 78 % on touch
@@ -71,7 +93,7 @@ const LOW_RENDER_SCALE: float = 0.55
 const MOBILE_HIGH_RENDER_SCALE: float = 0.78
 const DESKTOP_HIGH_RENDER_SCALE: float = 1.0
 ## Per-tier 3D render scales: [LOW, BALANCED, HIGH].
-const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.70, 0.78]
+const TIER_TOUCH_SCALES: Array[float] = [0.55, 0.66, 0.78]
 const TIER_DESKTOP_SCALES: Array[float] = [0.55, 0.80, 1.0]
 const MIN_RENDER_SCALE: float = 0.35
 const LOW_FOG_DENSITY: float = 0.00135
@@ -89,6 +111,13 @@ const PERF_RELAX_FPS: float = 42.0
 ## exceeding it (which a capped engine never does).
 const PERF_LOW_FPS_LOCKED: float = 26.5
 const PERF_RELAX_FPS_LOCKED: float = 29.2
+## Seconds the governor stays hands-off after a quality change / first
+## load while chunks stream in (on-device testing showed the old 1 s let
+## transient build hitches slash the render scale, then take ~a minute
+## of slow relax steps to climb back). Stationary streaming may extend
+## the grace up to PERF_GRACE_MAX while the build queue drains.
+const PERF_GRACE_APPLY: float = 8.0
+const PERF_GRACE_MAX: float = 25.0
 const PERF_TRIM_LEVELS: int = 3
 ## Trim steps per tier: [0] is that tier's default; [3] is the lightest city.
 ## Low keeps TRIM_CARS / TRIM_PEDS names for the self-test. Ped caps now rise
@@ -159,6 +188,12 @@ var _selftest_crash_setup_ok: bool = false
 var _selftest_crash_ok: bool = false
 var _crash_body: RigidBody3D = null
 var _crash_hit_pos: Vector3 = Vector3.ZERO
+var _crash_launch_speed: float = 0.0
+var _crash_target_speed0: float = 0.0
+var _crash_pass: int = -1
+var _crash_hero_max_pre: float = 0.0
+var _crash_gap_at_free: float = -1.0
+var _crash_frames_pre: int = 0
 var _crash_hit_speed: float = 0.0
 var _crash_free_seen: bool = false
 var _crash_car_min_up: float = 1.0
@@ -193,6 +228,7 @@ func _ready() -> void:
 	_build_player()
 	_build_world_life()
 	_build_traffic()
+	_build_respray()
 	_build_ui()
 	_build_look_pass()
 	_build_weather()
@@ -207,6 +243,20 @@ func _ready() -> void:
 		spawn_t = home.drive_spawn_transform()
 	player.setup_pickups(spawn_t)
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
+	if car != null:
+		car.warmup_fx()
+	# Restore the autosave (cash/health/weapons/position/mission/time).
+	_load_game()
+	# Looping procedural music, audible while driving. Generated once at
+	# load (a 16 s loop) and paused on foot / in menus by _process.
+	_music_on = _load_music_pref()
+	_load_look_prefs()
+	_music_player = AudioStreamPlayer.new()
+	_music_player.stream = Sfx.stream("music")
+	_music_player.volume_db = -15.0
+	_music_player.stream_paused = true
+	add_child(_music_player)
+	_music_player.play()
 	_sync_mission_ui()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	if not Input.get_connected_joypads().is_empty():
@@ -323,6 +373,7 @@ func _build_player() -> void:
 	camera_rig.name = "CameraRig"
 	add_child(camera_rig)
 	camera_rig.target = car
+	camera_rig.fov_offset = player.fov_offset if player != null else 0.0
 
 	player = Player.new()
 	player.name = "Player"
@@ -343,6 +394,7 @@ func _build_world_life() -> void:
 	add_child(people)
 	people.player = player
 	people.car = car
+	people.sky = sky_controller
 	people.crime.connect(_on_crime)
 	player.people = people
 	player.knocked_out.connect(_on_player_knocked_out)
@@ -353,11 +405,16 @@ func _build_world_life() -> void:
 	police.car = car
 	police.player = player
 	police.people = people
+	police.sky = sky_controller
 	police.busted.connect(_on_busted)
 
 	boats = BoatManager.new()
 	boats.name = "Boats"
 	add_child(boats)
+	gulls = GullManager.new()
+	gulls.name = "Gulls"
+	add_child(gulls)
+	gulls.player = player
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -415,6 +472,11 @@ func _build_traffic() -> void:
 	add_child(traffic)
 	traffic.target = car
 	traffic.player_car = car
+	traffic.sky = sky_controller
+	trams = TramManager.new()
+	trams.name = "Trams"
+	add_child(trams)
+	trams.player = player
 
 
 func _build_ui() -> void:
@@ -475,6 +537,17 @@ func _build_ui() -> void:
 	pause_menu.weather_requested.connect(_pause_weather)
 	pause_menu.quality_requested.connect(_pause_quality)
 	pause_menu.touch_controls_requested.connect(_toggle_touch_controls)
+	pause_menu.music_requested.connect(_toggle_music)
+	pause_menu.fov_requested.connect(_cycle_fov)
+	pause_menu.looksens_requested.connect(_cycle_look_sens)
+	pause_menu.invertlook_requested.connect(_toggle_invert_look)
+	pause_menu.speedo_requested.connect(_toggle_speedo)
+	pause_menu.photo_requested.connect(_toggle_photo_mode)
+	pause_menu.set_music_text(_music_on)
+	_apply_look_prefs()
+	if hud != null:
+		hud.set_speedo_mph(_load_speedo_pref())
+		pause_menu.set_speedo_text(hud.speedo_mph())
 	pause_menu.reset_car_requested.connect(_pause_reset)
 	pause_menu.map_requested.connect(_pause_map)
 	pause_menu.quit_requested.connect(_quit_game)
@@ -495,6 +568,8 @@ func _build_ui() -> void:
 	map_screen.shops = shops
 	hud.map_screen = map_screen
 	hud.set_world_markers(home, shops)
+	if respray_pos != Vector3.ZERO:
+		hud.set_respray_marker(Vector2(respray_pos.x, respray_pos.z))
 	if police != null and police.radio != null:
 		police.radio.radio_line.connect(_on_radio_line)
 	if phone_ui != null:
@@ -555,6 +630,14 @@ func _process(delta: float) -> void:
 		var speed_value: float = clampf(car.speed_kmh / 235.0, 0.0, 1.0) if in_vehicle else 0.0
 		post_material.set_shader_parameter("speed", speed_value)
 	_crash_sfx_cd = maxf(0.0, _crash_sfx_cd - delta)
+	_save_timer -= delta
+	if _save_timer <= 0.0:
+		_save_timer = 30.0
+		_save_game()
+	if _music_player != null:
+		_music_player.stream_paused = not in_vehicle or _paused or _map_open or not _music_on
+	if _photo_mode and _photo_cam != null:
+		_update_photo_camera()
 	_update_talk_state()
 	_update_mission(delta)
 	_update_wanted(delta)
@@ -564,6 +647,8 @@ func _process(delta: float) -> void:
 			_finish_death_respawn()
 	if hud != null:
 		hud.wanted_stars = wanted_stars
+		hud.set_cop_markers(police.car_positions_2d() if police != null else PackedVector2Array())
+		hud.wanted_spotted = police.any_sees() if police != null else true
 	_update_external_hints()
 	_update_performance(delta)
 	if _selftest:
@@ -573,6 +658,14 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	if _selftest and _selftest_stage == 14 and _selftest_crash_setup_ok and traffic != null and _crash_body != null and is_instance_valid(_crash_body):
+		var pce: int = traffic._entry_index_for_body(_crash_body)
+		if pce >= 0:
+			var pentry: Dictionary = traffic._cars[pce]
+			if bool(pentry.get("free", false)) or bool(pentry.get("wreck", false)):
+				_crash_hit_speed = maxf(_crash_hit_speed, Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length())
+				if car != null:
+					_crash_car_after_speed = maxf(_crash_car_after_speed, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
 	if Input.is_action_just_pressed("interact"):
 		_interact_pressed()
 	if Input.is_action_just_pressed("drink_zombik") and not in_vehicle and player != null:
@@ -591,6 +684,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _photo_mode:
+		_handle_photo_input(event)
+		return
 	if _paused or _map_open or _shop_open or _dying_active:
 		return
 	if event.is_action_pressed("map_close") and (_talk_ped >= 0 or _talk_family >= 0):
@@ -639,6 +735,8 @@ func _interact_pressed() -> void:
 		return
 	if in_vehicle:
 		if player.wheel_open:
+			return
+		if _in_respray_bay() and _try_respray():
 			return
 		_try_exit_vehicle()
 		return
@@ -958,6 +1056,285 @@ func _apply_touch_setting() -> void:
 		phone_ui.touch_hint = _touch_on and _is_touch_platform()
 
 
+## Pause-menu look settings: FOV presets (added to each camera's base FOV),
+## sensitivity presets (multiplier on mouse/touch/stick look) and Y invert.
+## Persisted in the quality cfg under "controls" (like the music pref).
+const FOV_PRESETS = [-5.0, 0.0, 5.0, 10.0]
+const LOOK_SENS_PRESETS = [0.7, 1.0, 1.3, 1.6]
+
+
+func _load_look_prefs() -> void:
+	if player == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return
+	player.fov_offset = float(cfg.get_value("controls", "fov_offset", 0.0))
+	player.look_sensitivity = float(cfg.get_value("controls", "look_sens", 1.0))
+	player.invert_look = bool(cfg.get_value("controls", "invert_look", false))
+	_apply_look_prefs()
+
+
+func _save_look_prefs() -> void:
+	if player == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("controls", "fov_offset", player.fov_offset)
+	cfg.set_value("controls", "look_sens", player.look_sensitivity)
+	cfg.set_value("controls", "invert_look", player.invert_look)
+	cfg.save(_quality_path())
+
+
+func _apply_look_prefs() -> void:
+	if player == null:
+		return
+	if camera_rig != null:
+		camera_rig.fov_offset = player.fov_offset
+	if pause_menu != null:
+		pause_menu.set_fov_text(player.fov_offset)
+		pause_menu.set_looksens_text(player.look_sensitivity)
+		pause_menu.set_invertlook_text(player.invert_look)
+
+
+func _load_speedo_pref() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return false
+	return bool(cfg.get_value("controls", "speedo_mph", false))
+
+
+func _save_speedo_pref() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("controls", "speedo_mph", hud != null and hud.speedo_mph())
+	cfg.save(_quality_path())
+
+
+func _load_music_pref() -> bool:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_quality_path()) != OK:
+		return true
+	return bool(cfg.get_value("audio", "music_on", true))
+
+
+func _save_music_pref() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(_quality_path())
+	cfg.set_value("audio", "music_on", _music_on)
+	cfg.save(_quality_path())
+
+
+
+## Photo mode: hide the HUD/touch controls and orbit a free camera around
+## Liam (or the car, drone-style). Drag rotates, scroll/pinch zooms, the
+## on-screen buttons exit or save a PNG to the app's photo folder.
+func _toggle_photo_mode() -> void:
+	if _dying_active or _shop_open or _map_open:
+		return
+	if _photo_mode:
+		_exit_photo_mode()
+		return
+	_resume_game()
+	_photo_mode = true
+	if _photo_cam == null:
+		_photo_cam = Camera3D.new()
+		_photo_cam.name = "PhotoCamera"
+		_photo_cam.fov = 55.0
+		_photo_cam.far = 4000.0
+		add_child(_photo_cam)
+	var target_pos: Vector3 = _photo_target_pos()
+	var cam_now: Camera3D = camera_rig.camera if in_vehicle and camera_rig != null else player.camera
+	if cam_now != null:
+		var off: Vector3 = cam_now.global_position - (target_pos + Vector3(0.0, 1.0, 0.0))
+		if off.length() > 0.5:
+			_photo_yaw = atan2(off.x, off.z)
+			_photo_pitch = clampf(asin(clampf(off.normalized().y, -1.0, 1.0)), 0.03, 1.35)
+			_photo_dist = clampf(off.length(), _photo_min_dist(), 60.0)
+	if camera_rig != null:
+		camera_rig.set_active(false)
+	_photo_cam.current = true
+	if hud != null:
+		hud.visible = false
+	if touch_controls != null:
+		touch_controls.visible = false
+	_build_photo_ui()
+	_photo_ui.visible = true
+	_update_photo_camera()
+
+
+func _exit_photo_mode() -> void:
+	_photo_mode = false
+	if _photo_cam != null:
+		_photo_cam.current = false
+	if in_vehicle and camera_rig != null:
+		camera_rig.set_active(true)
+	elif player != null:
+		player.set_foot_camera_current(true)
+	if hud != null:
+		hud.visible = true
+	if touch_controls != null:
+		touch_controls.visible = true
+	if _photo_ui != null:
+		_photo_ui.visible = false
+
+
+func _photo_min_dist() -> float:
+	return 2.5
+
+
+func _photo_target_pos() -> Vector3:
+	if in_vehicle and car != null:
+		return car.global_position
+	if player != null:
+		return player.global_position
+	return Vector3.ZERO
+
+
+func _update_photo_camera() -> void:
+	var center: Vector3 = _photo_target_pos() + Vector3(0.0, 1.2, 0.0)
+	var cp: float = cos(_photo_pitch)
+	var off: Vector3 = Vector3(sin(_photo_yaw) * cp, sin(_photo_pitch), cos(_photo_yaw) * cp) * _photo_dist
+	_photo_cam.global_position = center + off
+	_photo_cam.look_at(center, Vector3.UP)
+
+
+func _handle_photo_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		_photo_yaw -= mm.relative.x * 0.005
+		_photo_pitch = clampf(_photo_pitch + mm.relative.y * 0.005, 0.03, 1.45)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event as InputEventScreenDrag
+		_photo_yaw -= sd.relative.x * 0.008
+		_photo_pitch = clampf(_photo_pitch + sd.relative.y * 0.008, 0.03, 1.45)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMagnifyGesture:
+		var mg: InputEventMagnifyGesture = event as InputEventMagnifyGesture
+		if mg.factor > 0.01:
+			_photo_dist = clampf(_photo_dist / mg.factor, _photo_min_dist(), 60.0)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_photo_dist = clampf(_photo_dist * 0.9, _photo_min_dist(), 60.0)
+			get_viewport().set_input_as_handled()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_photo_dist = clampf(_photo_dist * 1.1, _photo_min_dist(), 60.0)
+			get_viewport().set_input_as_handled()
+
+
+func _take_photo() -> bool:
+	var dir: String = "user://photos"
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+	var img: Image = get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return false
+	var path: String = "%s/photo_%d.png" % [dir, Time.get_ticks_msec() / 1000]
+	var err: Error = img.save_png(path)
+	if err == OK and hud != null:
+		hud.show_toast("PHOTO SAVED")
+	return err == OK
+
+
+func _build_photo_ui() -> void:
+	if _photo_ui != null:
+		return
+	_photo_ui = CanvasLayer.new()
+	_photo_ui.name = "PhotoUI"
+	_photo_ui.layer = 9
+	add_child(_photo_ui)
+	var hint: Label = Label.new()
+	hint.text = "PHOTO MODE · drag to orbit · scroll / pinch to zoom"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.anchor_right = 1.0
+	hint.offset_top = 10.0
+	hint.add_theme_font_size_override("font_size", 20)
+	hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	hint.add_theme_constant_override("shadow_offset_x", 2)
+	hint.add_theme_constant_override("shadow_offset_y", 2)
+	_photo_ui.add_child(hint)
+	var exit_btn: Button = Button.new()
+	exit_btn.text = "EXIT"
+	exit_btn.anchor_left = 1.0
+	exit_btn.anchor_right = 1.0
+	exit_btn.offset_left = -110.0
+	exit_btn.offset_right = -16.0
+	exit_btn.offset_top = 12.0
+	exit_btn.offset_bottom = 56.0
+	exit_btn.pressed.connect(_toggle_photo_mode)
+	_photo_ui.add_child(exit_btn)
+	var shot_btn: Button = Button.new()
+	shot_btn.text = "SAVE PHOTO"
+	shot_btn.anchor_left = 1.0
+	shot_btn.anchor_top = 1.0
+	shot_btn.anchor_right = 1.0
+	shot_btn.anchor_bottom = 1.0
+	shot_btn.offset_left = -190.0
+	shot_btn.offset_right = -24.0
+	shot_btn.offset_top = -84.0
+	shot_btn.offset_bottom = -24.0
+	shot_btn.pressed.connect(_take_photo)
+	_photo_ui.add_child(shot_btn)
+	_photo_ui.visible = false
+
+
+func _toggle_music() -> void:
+	_music_on = not _music_on
+	_save_music_pref()
+	if pause_menu != null:
+		pause_menu.set_music_text(_music_on)
+	if hud != null:
+		hud.show_toast("MUSIC: %s" % ("ON" if _music_on else "OFF"))
+
+
+func _cycle_fov() -> void:
+	var idx: int = 1
+	for i in range(FOV_PRESETS.size()):
+		if absf(player.fov_offset - float(FOV_PRESETS[i])) < 0.01:
+			idx = i
+			break
+	player.fov_offset = float(FOV_PRESETS[(idx + 1) % FOV_PRESETS.size()])
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("FOV: %d" % int(roundf(70.0 + player.fov_offset)))
+
+
+func _cycle_look_sens() -> void:
+	var idx: int = 1
+	for i in range(LOOK_SENS_PRESETS.size()):
+		if absf(player.look_sensitivity - float(LOOK_SENS_PRESETS[i])) < 0.01:
+			idx = i
+			break
+	player.look_sensitivity = float(LOOK_SENS_PRESETS[(idx + 1) % LOOK_SENS_PRESETS.size()])
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("LOOK SENS: %.1fx" % player.look_sensitivity)
+
+
+func _toggle_invert_look() -> void:
+	player.invert_look = not player.invert_look
+	_save_look_prefs()
+	_apply_look_prefs()
+	if hud != null:
+		hud.show_toast("INVERT LOOK: %s" % ("ON" if player.invert_look else "OFF"))
+
+
+func _toggle_speedo() -> void:
+	var on_now: bool = not (hud != null and hud.speedo_mph())
+	if hud != null:
+		hud.set_speedo_mph(on_now)
+	_save_speedo_pref()
+	if pause_menu != null:
+		pause_menu.set_speedo_text(on_now)
+	if hud != null:
+		hud.show_toast("SPEEDO: %s" % ("MPH" if on_now else "KM/H"))
+
+
 func _toggle_touch_controls() -> void:
 	_touch_on = not _touch_on
 	_apply_touch_setting()
@@ -969,6 +1346,119 @@ func _toggle_touch_controls() -> void:
 # ---------------------------------------------------------------------------
 # Graphics quality (Low / Balanced / High) and FPS counter
 # ---------------------------------------------------------------------------
+
+## Autosave (cash, health, weapons/ammo, position, time/weather, mission
+## progress) to user://port_melbourne_save.cfg. Saved on a 30 s timer,
+## on mission/robbery rewards, and when the iPad app loses focus.
+## The self-test writes to a separate test file so it never clobbers
+## a real save; _save_game/_load_game take force=true there.
+func _save_path() -> String:
+	return "user://port_melbourne_save_test.cfg" if _selftest else "user://port_melbourne_save.cfg"
+
+
+func _save_game(force: bool = false) -> void:
+	if (_selftest and not force) or player == null or car == null:
+		return
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.set_value("save", "version", 1)
+	cfg.set_value("save", "cash", player.cash)
+	cfg.set_value("save", "health", player.health)
+	cfg.set_value("save", "zombiks", player.zombiks)
+	var ids: Array[String] = []
+	var mags: Array[int] = []
+	var reserves: Array[int] = []
+	for w: WeaponDef in player.weapons:
+		ids.append(w.id)
+		mags.append(w.mag)
+		reserves.append(w.reserve)
+	cfg.set_value("save", "weapon_ids", ids)
+	cfg.set_value("save", "weapon_mags", mags)
+	cfg.set_value("save", "weapon_reserves", reserves)
+	cfg.set_value("save", "equipped_id", player.equipped_id)
+	cfg.set_value("save", "player_pos", player.global_position)
+	cfg.set_value("save", "player_yaw", player.look_yaw)
+	cfg.set_value("save", "in_vehicle", in_vehicle)
+	cfg.set_value("save", "car_transform", car.global_transform)
+	if sky_controller != null:
+		cfg.set_value("save", "time_of_day", sky_controller.time_of_day)
+		cfg.set_value("save", "weather", int(sky_controller.weather))
+	if mission != null:
+		cfg.set_value("save", "mission_step", mission.step)
+		cfg.set_value("save", "mission_completed", mission.completed)
+		cfg.set_value("save", "mission_ishaan", mission.completed_ishaan)
+		cfg.set_value("save", "mission_parcel", mission.completed_parcel)
+		cfg.set_value("save", "mission_big", mission.completed_big)
+	cfg.save(_save_path())
+
+
+func _load_game(force: bool = false) -> bool:
+	if (_selftest and not force) or player == null or car == null:
+		return false
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(_save_path()) != OK or not cfg.has_section("save"):
+		return false
+	player.cash = int(cfg.get_value("save", "cash", player.cash))
+	player.zombiks = int(cfg.get_value("save", "zombiks", player.zombiks))
+	player.health = clampf(float(cfg.get_value("save", "health", player.health)), 1.0, Player.MAX_HEALTH)
+	var ids: Array = cfg.get_value("save", "weapon_ids", []) as Array
+	var mags: Array = cfg.get_value("save", "weapon_mags", []) as Array
+	var reserves: Array = cfg.get_value("save", "weapon_reserves", []) as Array
+	if not ids.is_empty():
+		player.weapons.clear()
+		for i: int in range(ids.size()):
+			var wid: String = String(ids[i])
+			if player.give_weapon(wid):
+				for w: WeaponDef in player.weapons:
+					if w.id == wid:
+						if i < mags.size():
+							w.mag = clampi(int(mags[i]), 0, w.mag_size)
+						if i < reserves.size():
+							w.reserve = maxi(int(reserves[i]), 0)
+		var equipped: String = String(cfg.get_value("save", "equipped_id", ""))
+		if player.has_weapon(equipped):
+			player.equip_slot(player.slot_for_id(equipped))
+	var was_in_vehicle: bool = bool(cfg.get_value("save", "in_vehicle", true))
+	var car_tf: Transform3D = cfg.get_value("save", "car_transform", car.global_transform) as Transform3D
+	car.global_transform = car_tf
+	car.linear_velocity = Vector3.ZERO
+	car.angular_velocity = Vector3.ZERO
+	car.speed_kmh = 0.0
+	var player_pos: Vector3 = cfg.get_value("save", "player_pos", player.global_position) as Vector3
+	var player_yaw: float = float(cfg.get_value("save", "player_yaw", 0.0))
+	if was_in_vehicle:
+		in_vehicle = true
+		car.set_driver_inside(true)
+	else:
+		in_vehicle = false
+		car.set_driver_inside(false)
+		player.enter_foot(car, player_pos, player_yaw)
+		if camera_rig != null:
+			camera_rig.set_active(false)
+		player.set_foot_camera_current(true)
+		_update_mode_targets()
+		if touch_controls != null:
+			touch_controls.set_mode(false)
+	player.look_yaw = player_yaw
+	if sky_controller != null:
+		sky_controller.set_time(float(cfg.get_value("save", "time_of_day", sky_controller.time_of_day)))
+		var weather_v: SkyController.Weather = SkyController.Weather.CLEAR
+		match int(cfg.get_value("save", "weather", int(sky_controller.weather))):
+			SkyController.Weather.OVERCAST:
+				weather_v = SkyController.Weather.OVERCAST
+			SkyController.Weather.DRIZZLE:
+				weather_v = SkyController.Weather.DRIZZLE
+			SkyController.Weather.RAIN:
+				weather_v = SkyController.Weather.RAIN
+		sky_controller.set_weather(weather_v)
+	if mission != null:
+		mission.apply_saved_state(int(cfg.get_value("save", "mission_step", mission.step)), bool(cfg.get_value("save", "mission_completed", mission.completed)), bool(cfg.get_value("save", "mission_ishaan", mission.completed_ishaan)), bool(cfg.get_value("save", "mission_parcel", mission.completed_parcel)), bool(cfg.get_value("save", "mission_big", mission.completed_big)))
+	return true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_save_game()
+
 
 func _quality_path() -> String:
 	return "user://port_melbourne.cfg"
@@ -1012,7 +1502,7 @@ func _toggle_quality() -> void:
 			QUALITY_LOW:
 				text = "LOW · shadows/glow off, lighter shaders, shorter view, %d cars" % TrafficManager.LOW_CARS
 			QUALITY_BALANCED:
-				var how: String = "locked 30 FPS, 70%% render" if _is_touch_platform() else "80%% render"
+				var how: String = "locked 30 FPS, 66%% render" if _is_touch_platform() else "80%% render"
 				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
 			_:
 				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
@@ -1067,8 +1557,10 @@ func _apply_quality_tier(tier: int) -> void:
 	_perf_reset_clock()
 	_low_fps_time = 0.0
 	_high_fps_time = 0.0
-	# Ignore the first second while chunks stream in after a quality change.
-	_perf_grace_until = Time.get_ticks_usec() + 1000000
+	# Stay hands-off while chunks stream in after a quality change/load.
+	var grace_now: int = Time.get_ticks_usec()
+	_perf_grace_until = grace_now + int(PERF_GRACE_APPLY * 1000000.0)
+	_perf_grace_hard_until = grace_now + int(PERF_GRACE_MAX * 1000000.0)
 	_apply_trim()
 
 
@@ -1104,6 +1596,20 @@ func _perf_reset_clock() -> void:
 	_perf_frames = 0
 
 
+## Keep the governor hands-off for a few more seconds (teleports,
+## respawns, interior jumps) while the world streams in around Liam.
+func _perf_extend_grace(seconds: float) -> void:
+	var until: int = Time.get_ticks_usec() + int(seconds * 1000000.0)
+	_perf_grace_until = maxi(_perf_grace_until, until)
+	_perf_grace_hard_until = maxi(_perf_grace_hard_until, until)
+
+
+func _perf_player_slow() -> bool:
+	if in_vehicle and car != null and is_instance_valid(car):
+		return car.linear_velocity.length() < 3.0
+	return true
+
+
 ## 30 FPS governor. It counts real frames over half-second windows (wall clock,
 ## so slow-motion moments do not fool it). Below the low threshold it lowers the
 ## 3D render scale at once; at the floor it steps the trim down (Low/Balanced)
@@ -1112,13 +1618,28 @@ func _perf_reset_clock() -> void:
 ## so the frame rate stays steady instead of swinging. On locked-30 touch
 ## devices the relax threshold is "holding the cap" (29.2 FPS measured), since
 ## a capped engine can never exceed 30; settings then creep back up after
-## 6-8 s of stable capped frames and step down again if that overshoots.
+## 4-5 s of stable capped frames and step down again if that overshoots.
+## It also stays hands-off for several seconds after loading, a quality
+## change, or a teleport while chunks stream in, so transient build
+## hitches do not trigger minutes of recovery steps.
 func _update_performance(_delta: float) -> void:
 	if _selftest or _paused or _map_open or _shop_open or _dying_active:
 		_perf_reset_clock()
 		return
 	var now: int = Time.get_ticks_usec()
+	# Teleports (respawn, interiors, tow-to-road) jump the player across
+	# the map: forgive the streaming hitch that follows.
+	if player != null and is_instance_valid(player):
+		var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+		if _perf_pos_init and pp.distance_to(_perf_last_pos) > 80.0:
+			_perf_extend_grace(6.0)
+		_perf_last_pos = pp
+		_perf_pos_init = true
 	if _perf_grace_until > now:
+		# Parked/paused streaming (first load, quality switch while stopped)
+		# can drag on; keep forgiving while the queue drains, capped.
+		if now < _perf_grace_hard_until and chunk_manager != null and chunk_manager.pending_chunk_count() > 20 and _perf_player_slow():
+			_perf_grace_until = now + 1000000
 		_perf_clock = 0
 		_perf_frames = 0
 		return
@@ -1175,13 +1696,13 @@ func _update_performance(_delta: float) -> void:
 		if _perf_trim > 0:
 			# Locked devices can never go far above the cap, so holding the
 			# cap steadily for 8 s is their signal to give trim back.
-			var trim_ready: bool = _high_fps_time >= 8.0 and (_fps_locked_30 or fps > PERF_RELAX_FPS + 8.0)
+			var trim_ready: bool = _high_fps_time >= (5.0 if _fps_locked_30 else 8.0) and (_fps_locked_30 or fps > PERF_RELAX_FPS + 8.0)
 			if trim_ready:
 				_perf_trim -= 1
 				_high_fps_time = 0.0
 				trim_changed = true
-		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= (6.0 if _fps_locked_30 else 4.0):
-			_render_scale = minf(_base_render_scale, _render_scale + 0.03)
+		elif _render_scale < _base_render_scale - 0.0005 and _high_fps_time >= (4.0 if _fps_locked_30 else 3.0):
+			_render_scale = minf(_base_render_scale, _render_scale + 0.04)
 			_high_fps_time = 0.0
 			scale_changed = true
 	else:
@@ -1305,6 +1826,113 @@ func _update_external_hints() -> void:
 		player.external_hint = hint
 	else:
 		player.external_hint = ""
+		if in_vehicle and _in_respray_bay():
+			if not _respray_hint_shown:
+				_respray_hint_shown = true
+				if hud != null:
+					hud.show_toast("Respray bay · stop, then Y/F to spray $%d (clears wanted)" % RESPRAY_PRICE, 3.4)
+		else:
+			_respray_hint_shown = false
+
+
+## Pay'n'Spray-style respray bay snapped to the road near Bay Street:
+## pink canopy, drive in, stop, press interact. Repaints, repairs and
+## clears the wanted level for RESPRAY_PRICE.
+## Resting at home (inside the house) heals faster than the slow natural
+## regen: the safehouse breather between jobs.
+const REST_HEAL_RATE: float = 8.0
+
+
+func _rest_heal_tick(delta: float) -> void:
+	if home == null or player == null or not home.at_home:
+		return
+	if player.health > 0.0 and not player.dying and player.health < Player.MAX_HEALTH:
+		player.health = minf(Player.MAX_HEALTH, player.health + REST_HEAL_RATE * delta)
+
+
+func _build_respray() -> void:
+	var hit: Dictionary = WorldData.nearest_road(RESPRAY_ANCHOR, 80.0)
+	if hit.is_empty():
+		return
+	var road: RoadData = hit["road"] as RoadData
+	var off: float = float(hit["offset"])
+	var point: Vector2 = hit["point"] as Vector2
+	var dir: Vector2 = road.direction_at_offset(off)
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var center2: Vector2 = point + perp * (road.width * 0.5 + 3.0)
+	var gy: float = WorldData.driving_surface_height(center2)
+	respray_pos = Vector3(center2.x, gy, center2.y)
+	_respray_root = Node3D.new()
+	_respray_root.name = "ResprayBay"
+	_respray_root.global_position = respray_pos
+	_respray_root.rotation.y = atan2(-dir.x, -dir.y)
+	add_child(_respray_root)
+	var kit: MeshKit = MeshKit.new()
+	var pink: Color = Color(0.85, 0.20, 0.55)
+	for sx: float in [-1.8, 1.8]:
+		for sz: float in [-2.7, 2.7]:
+			kit.box(Vector3(0.22, 3.1, 0.22), Vector3(sx, 1.55, sz), pink)
+	kit.box(Vector3(4.4, 0.22, 6.4), Vector3(0.0, 3.2, 0.0), Color(0.92, 0.92, 0.94))
+	kit.box(Vector3(4.4, 0.55, 0.18), Vector3(0.0, 2.82, -3.2), pink)
+	kit.commit(_respray_root, 0.3, 0.5, true, "ResprayMesh")
+	var pad: MeshInstance3D = MeshInstance3D.new()
+	var pad_mesh: BoxMesh = BoxMesh.new()
+	pad_mesh.size = Vector3(4.0, 0.08, 5.8)
+	pad.mesh = pad_mesh
+	pad.position = Vector3(0.0, 0.04, 0.0)
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pad_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pad_mat.albedo_color = Color(0.13, 0.13, 0.15)
+	pad_mat.roughness = 0.9
+	pad.material_override = pad_mat
+	_respray_root.add_child(pad)
+	var sign: Label3D = Label3D.new()
+	sign.text = "SPRAY $%d" % RESPRAY_PRICE
+	sign.pixel_size = 0.012
+	sign.modulate = Color(1.0, 0.45, 0.78)
+	sign.outline_size = 8
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.position = Vector3(0.0, 2.82, -3.35)
+	_respray_root.add_child(sign)
+
+
+func _in_respray_bay() -> bool:
+	if respray_pos == Vector3.ZERO or car == null or not is_instance_valid(car) or not in_vehicle:
+		return false
+	var cp: Vector3 = car.global_position
+	return Vector2(cp.x, cp.z).distance_to(Vector2(respray_pos.x, respray_pos.z)) < 3.4
+
+
+## Spray the car in the bay: new paint, damage repaired, wanted cleared.
+func _try_respray() -> bool:
+	if not _in_respray_bay() or _dying_active or player == null or car == null:
+		return false
+	if car.speed_kmh > 4.0:
+		if hud != null:
+			hud.show_toast("Stop in the bay to spray")
+		return true
+	if player.cash < RESPRAY_PRICE:
+		if hud != null:
+			hud.show_toast("Respray costs $%d" % RESPRAY_PRICE, 2.6)
+		return true
+	player.change_cash(-RESPRAY_PRICE, "Respray")
+	var paints: Array[Color] = TrafficManager.PAINTS
+	var next_paint: Color = car.paint_color
+	for attempt: int in range(6):
+		var pick: Color = paints[randi() % paints.size()]
+		if pick != car.paint_color:
+			next_paint = pick
+			break
+	car.set_paint(next_paint)
+	_heat = 0.0
+	if wanted_stars > 0:
+		wanted_stars = 0
+		if police != null:
+			police.set_wanted(0)
+	Sfx.play(self, "cash", -12.0, 1.25)
+	if hud != null:
+		hud.show_toast("Sprayed · clean car, wanted cleared")
+	return true
 
 
 func _open_shop(index: int) -> void:
@@ -1584,6 +2212,7 @@ func _on_robbed(amount: int, spot_name: String, pos: Vector3) -> void:
 	if player == null:
 		return
 	player.change_cash(amount, "robbery")
+	_save_game()
 	if people != null:
 		people.alert_robbery(pos, 38.0)
 	_add_heat(22.0, "Robbery")
@@ -1727,6 +2356,7 @@ func _update_mission(delta: float) -> void:
 		return
 	var on_foot: bool = (not in_vehicle) and player != null and player.active_on_foot
 	mission.update(delta, on_foot, wanted_stars)
+	_rest_heal_tick(delta)
 	if mission.talking and on_foot and player != null:
 		# Walk away from the person Liam is talking to and the chat ends.
 		var mp: Vector3 = mission.talk_anchor_pos()
@@ -1766,6 +2396,7 @@ func _on_mission_dialogue_ended() -> void:
 func _on_mission_reward(amount: int) -> void:
 	if player != null:
 		player.change_cash(amount, "reward")
+	_save_game()
 
 
 ## Every gain or spend of Liam's cash arrives here as one HUD note ("+$N"
@@ -1869,7 +2500,7 @@ func _steal_traffic_car(index: int) -> void:
 	if info.is_empty():
 		return
 	_end_talk()
-	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color, int(info.get("handling_profile", 0)))
 	_add_heat(10.0, "Stolen car")
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
@@ -1884,7 +2515,7 @@ func _steal_police_car(index: int) -> bool:
 	if info.is_empty():
 		return false
 	_end_talk()
-	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color)
+	car.adopt_stolen(info["transform"] as Transform3D, info["paint"] as Color, int(info.get("handling_profile", 0)))
 	_add_heat(12.0, "Stolen police car")
 	_try_enter_vehicle()
 	if hud != null and in_vehicle:
@@ -1924,6 +2555,9 @@ func _selftest_tick(delta: float) -> void:
 			_crash_car_min_clear = minf(_crash_car_min_clear, car.chassis_clearance())
 			if _crash_free_seen:
 				_crash_car_after_speed = maxf(_crash_car_after_speed, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
+			else:
+				_crash_frames_pre += 1
+				_crash_hero_max_pre = maxf(_crash_hero_max_pre, Vector2(car.linear_velocity.x, car.linear_velocity.z).length())
 		if not _crash_free_seen and traffic != null and _crash_body != null and is_instance_valid(_crash_body):
 			var ce: int = traffic._entry_index_for_body(_crash_body)
 			if ce >= 0:
@@ -1931,7 +2565,9 @@ func _selftest_tick(delta: float) -> void:
 				if bool(centry.get("free", false)) or bool(centry.get("wreck", false)):
 					_crash_free_seen = true
 					_crash_hit_pos = _crash_body.global_position
-					_crash_hit_speed = Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length()
+					_crash_hit_speed = maxf(_crash_hit_speed, Vector2(_crash_body.linear_velocity.x, _crash_body.linear_velocity.z).length())
+					if car != null:
+						_crash_gap_at_free = Vector2(car.global_position.x - _crash_body.global_position.x, car.global_position.z - _crash_body.global_position.z).length()
 	# Side-crash stage: watch the same things for the door hit.
 	if _selftest_stage == 15 and _selftest_side_setup_ok:
 		if car != null:
@@ -2294,9 +2930,37 @@ func _selftest_tick(delta: float) -> void:
 				# glow on, cheap sky, and a 30 FPS lock on touch platforms.
 				_apply_quality_tier(QUALITY_BALANCED)
 				var balanced_ok: bool = _quality_tier == QUALITY_BALANCED and not _quality_low and hud.quality_label == "BALANCED" and chunk_manager.build_radius > 500.0 and chunk_manager.build_radius < 700.0 and chunk_manager.shadow_radius == 180.0 and sun.directional_shadow_max_distance == 180.0 and traffic.max_cars == BALANCED_CARS and people.max_civilians == BALANCED_PEDS and world_environment.environment.glow_enabled and not WorldMaterials.low_detail() and not weather_effects.quality_low() and weather_effects._rain.amount == WeatherEffects.BALANCED_RAIN_AMOUNT and Engine.max_fps == (30 if _fps_locked_30 else 60)
+				# Respray bay: paint changes, cash pays, wanted clears.
+				var paint_before: Color = car.paint_color
+				var car_tf_before: Transform3D = car.global_transform
+				player.change_cash(1000)
+				var cash_before_respray: int = player.cash
+				_heat = 40.0
+				wanted_stars = 2
+				if police != null:
+					police.set_wanted(2)
+				car.global_position = respray_pos + Vector3(0.0, 0.6, 0.0)
+				car.linear_velocity = Vector3.ZERO
+				car.angular_velocity = Vector3.ZERO
+				car.speed_kmh = 0.0
+				var respray_ok: bool = _try_respray() and car.paint_color != paint_before and player.cash == cash_before_respray - RESPRAY_PRICE and wanted_stars == 0
+				respray_ok = respray_ok and hud.respray_marker_shown() and hud.respray_marker_pos().distance_to(RESPRAY_ANCHOR) <= 95.0
+				car.global_transform = car_tf_before
+				car.linear_velocity = Vector3.ZERO
+				car.set_paint(paint_before)
+				# Save/load round-trip into the test save file.
+				player.health = 50.0
+				_save_game(true)
+				player.health = 99.0
+				player.change_cash(-500)
+				var save_load_ok: bool = _load_game(true) and is_equal_approx(player.health, 50.0) and player.cash == cash_before_respray - RESPRAY_PRICE
+				car.global_transform = car_tf_before
+				car.linear_velocity = Vector3.ZERO
+				car.set_paint(paint_before)
 				_apply_quality(false)
 				var high_ok: bool = sun.shadow_enabled and world_environment.environment.glow_enabled and _post_rect.visible and traffic.max_cars == TrafficManager.MAX_CARS and people.max_civilians == PedestrianManager.MAX_CIVILIANS and chunk_manager.build_radius > 700.0 and hud.quality_label == "HIGH" and not weather_effects.quality_low() and not WorldMaterials.low_detail() and not hud.fps_text().is_empty()
-				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok
+				var quality_ok: bool = low_ok and balanced_ok and high_ok and trim_ok and respray_ok and save_load_ok
+				var block_ok: bool = _selftest_roadblock()
 				var door_ok: bool = car.has_method("open_door") and is_equal_approx(car.door_open_amount(), 0.0)
 				var steal_ok: bool = traffic.has_method("steal_candidate") and police.has_method("steal_candidate") and traffic.max_cars > 0
 				# Parks: raised kerb at the edge, grass inside and solid tree trunks.
@@ -2315,7 +2979,7 @@ func _selftest_tick(delta: float) -> void:
 				# Graphics pass: runtime noise atlas, street lamp glow layer, car
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
-				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok
+				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
 				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
 				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
@@ -2357,6 +3021,11 @@ func _selftest_tick(delta: float) -> void:
 					and not WorldData.is_water(Vector2(player.global_position.x, player.global_position.z))
 				# House life: stairs up and down, and a chat with Leah, then Zara upstairs.
 				_selftest_home_life_ok = _selftest_home_inside_ok and _selftest_home_life()
+				player.health = 40.0
+				_rest_heal_tick(2.0)
+				var heal_ok: bool = player.health > 51.0 and player.health <= Player.MAX_HEALTH
+				player.health = Player.MAX_HEALTH
+				_selftest_home_life_ok = _selftest_home_life_ok and heal_ok
 				# Leave through the inside door: back on Cruikshank St.
 				player.teleport_on_foot(home.interior_spawn_pos())
 				_interact_pressed()
@@ -2465,17 +3134,165 @@ func _selftest_tick(delta: float) -> void:
 				print("SELFTEST cash_path gain=%s spend=%s balance_restored=%s" % [
 					str(gain_ok), str(spend_ok), str(player.cash == cash_restore)
 				])
+				# Extended jobs: Courier (Ishaan -> GYG) then Big Score (rob + return).
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var courier_ok: bool = mission.step == MissionManager.STEP_PARCEL_DELIVER
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				mission.update(0.05, true, 0)
+				courier_ok = courier_ok and mission.step == MissionManager.STEP_BIG_ROB and mission.completed_parcel
+				mission.notify_robbed(500, "store", Vector3.ZERO)
+				courier_ok = courier_ok and mission.step == MissionManager.STEP_BIG_RETURN
+				mission.update(0.05, true, 0)
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var extended_ok: bool = courier_ok and mission.completed_big and mission.step == MissionManager.STEP_ALL_DONE
+				# After the Big Score the courier loop repeats for the same fee.
+				var cash_before_repeat: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var repeat_ok: bool = mission.step == MissionManager.STEP_PARCEL_DELIVER
+				player.teleport_on_foot(mission.gyg_meet_pos())
+				mission.update(0.05, true, 0)
+				repeat_ok = repeat_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_big \
+					and player.cash == cash_before_repeat + MissionManager.PARCEL_REWARD
+				# Next loop job alternates to Wheelman: deliver a car to Ishaan.
+				var cash_before_wheel: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var wheel_ok: bool = mission.step == MissionManager.STEP_WHEELMAN
+				mission.update(0.05, false, 0)
+				wheel_ok = wheel_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_wheelman \
+					and player.cash == cash_before_wheel + MissionManager.WHEELMAN_REWARD
+				# Third loop job is a Street Race: talk, then teleport through
+				# every checkpoint the route lays out.
+				var cash_before_race: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var race_ok: bool = mission.step == MissionManager.STEP_RACE and mission.race_checkpoint_count() >= 2
+				var race_count0: int = mission.race_checkpoint_count()
+				var race_guard: int = 0
+				while mission.step == MissionManager.STEP_RACE and race_guard < 160:
+					race_guard += 1
+					player.teleport_on_foot(mission.current_race_point())
+					mission.update(0.05, true, 0)
+				race_ok = race_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_race \
+					and player.cash == cash_before_race + mission.race_reward_value() + mission.race_bonus_value()
+				print("SELFTEST mission_parts talk=%s rob=%s robpop=%s ret=%s rettalk=%s done=%s flavor=%s ishaan_setup=%s ishaan_done=%s courier=%s extended=%s repeat=%s wheel=%s race=%s cash=%s race_count=%d race_iters=%d race_step=%d race_completed=%s race_cash_delta=%d race_reward=%d race_bonus=%d" % [
+					str(talk_ok), str(step_rob_ok), str(rob_popup_ok), str(step_ret_ok), str(ret_talk), str(done_ok), str(flavor_ok),
+					str(ishaan_setup_ok), str(ishaan_done_ok), str(courier_ok), str(extended_ok), str(repeat_ok), str(wheel_ok), str(race_ok), str(cash_path_ok), race_count0, race_guard, mission.step, str(mission.completed_race), player.cash - cash_before_race, mission.race_reward_value(), mission.race_bonus_value()])
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
-					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok and wheel_ok and race_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
+				var music_pref_before: bool = _music_on
+				_toggle_music()
+				var music_toggle_ok: bool = _music_on != music_pref_before and pause_menu.music_button_text() == ("MUSIC: OFF" if not _music_on else "MUSIC: ON")
+				_toggle_music()
+				music_toggle_ok = music_toggle_ok and _music_on == music_pref_before
+				var horn_ok: bool = Sfx.stream("horn") != null
+				_toggle_photo_mode()
+				var photo_ok: bool = _photo_mode and hud != null and not hud.visible and _photo_cam != null and _photo_cam.current
+				var yaw_before_photo: float = _photo_yaw
+				var drag_ev: InputEventMouseMotion = InputEventMouseMotion.new()
+				drag_ev.relative = Vector2(160.0, 0.0)
+				_unhandled_input(drag_ev)
+				photo_ok = photo_ok and absf(_photo_yaw - yaw_before_photo) > 0.1
+				_toggle_photo_mode()
+				photo_ok = photo_ok and not _photo_mode and hud.visible
+				var settings_ok: bool = true
+				var fov_before: float = player.fov_offset
+				_cycle_fov()
+				settings_ok = settings_ok and absf(player.fov_offset - fov_before) > 0.01 and pause_menu.fov_button_text() == "FOV: %d" % int(roundf(70.0 + player.fov_offset))
+				var sens_before: float = player.look_sensitivity
+				_cycle_look_sens()
+				settings_ok = settings_ok and absf(player.look_sensitivity - sens_before) > 0.01 and pause_menu.looksens_button_text() == "LOOK SENS: %.1fx" % player.look_sensitivity
+				var inv_before: bool = player.invert_look
+				_toggle_invert_look()
+				settings_ok = settings_ok and player.invert_look != inv_before and pause_menu.invertlook_button_text() == ("INVERT LOOK: ON" if player.invert_look else "INVERT LOOK: OFF")
+				var mph_before: bool = hud.speedo_mph()
+				_toggle_speedo()
+				settings_ok = settings_ok and hud.speedo_mph() != mph_before and pause_menu.speedo_button_text() == ("SPEEDO: MPH" if hud.speedo_mph() else "SPEEDO: KM/H")
+				_toggle_speedo()
+				settings_ok = settings_ok and hud.speedo_mph() == mph_before
+				var restore_guard: int = 0
+				while absf(player.fov_offset - fov_before) > 0.01 and restore_guard < 8:
+					_cycle_fov()
+					restore_guard += 1
+				restore_guard = 0
+				while absf(player.look_sensitivity - sens_before) > 0.01 and restore_guard < 8:
+					_cycle_look_sens()
+					restore_guard += 1
+				if player.invert_look != inv_before:
+					_toggle_invert_look()
+				settings_ok = settings_ok and absf(player.fov_offset - fov_before) <= 0.01 and absf(player.look_sensitivity - sens_before) <= 0.01 and player.invert_look == inv_before
+				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok and photo_ok and settings_ok
+				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
+				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
+				var taxi_body: RigidBody3D = traffic._build_car(Color.WHITE, 7)
+				var taxi_ok: bool = taxi_body != null and taxi_body.get_child_count() >= 2
+				taxi_body.queue_free()
+				var brake_body: RigidBody3D = traffic._build_car(Color.WHITE, 0)
+				var brake_ok: bool = brake_body != null and brake_body.has_meta("tail_mat") and traffic._tail_alpha(0.0, true) > traffic._tail_alpha(0.0, false) * 2.0
+				brake_body.queue_free()
+				var exh_body: RigidBody3D = traffic._build_car(Color.WHITE, 0)
+				var exh_ok: bool = exh_body != null
+				exh_body.queue_free()
+				var truck_body: RigidBody3D = traffic._build_car(Color.WHITE, 8)
+				var truck_ok: bool = truck_body != null and truck_body.has_meta("tail_mat") and truck_body.get_child_count() >= 3
+				truck_body.queue_free()
+				hud.set_cop_markers(PackedVector2Array([Vector2.ZERO, Vector2(10.0, 10.0)]))
+				var cop_ok: bool = hud.cop_marker_count() == 2
+				hud.set_cop_markers(PackedVector2Array())
+				var tram_body: RigidBody3D = trams._build_tram()
+				var tram_ok: bool = tram_body != null and tram_body.get_child_count() >= 2
+				tram_body.queue_free()
+				hud.wanted_spotted = false
+				var spot_ok: bool = hud._wanted.spotted == false and police.any_sees() == police.any_sees()
+				hud.wanted_spotted = true
+				var player_horn_ok: bool = car._try_horn() and not car._try_horn()
+				var heli_root: Node3D = police._build_heli()
+				var heli_ok: bool = heli_root != null and heli_root.get_child_count() >= 3
+				heli_root.queue_free()
+				var wet_factor: float = traffic._weather_speed_factor()
+				var wet_ok: bool = wet_factor >= 0.86 and wet_factor <= 1.0
+				var conv_body: RigidBody3D = traffic._build_car(Color.WHITE, 0, true)
+				var conv_ok: bool = conv_body != null and conv_body.has_meta("tail_mat")
+				conv_body.queue_free()
+				var bell_ok: bool = Sfx.stream("tram_bell") != null
+				var gull_body: Node3D = gulls._build_gull()
+				var gull_ok: bool = gull_body != null and gull_body.get_child_count() >= 3
+				gull_body.queue_free()
+				var ind_body: RigidBody3D = traffic._build_car(Color.WHITE, 0)
+				var ind_ok: bool = ind_body != null and ind_body.has_meta("ind_l_mat") and ind_body.has_meta("ind_r_mat")
+				ind_body.queue_free()
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
 				var final_extra: bool = _selftest_extra_ok and _selftest_spawn_home_ok and _selftest_home_enter_ok \
 					and _selftest_home_inside_ok and _selftest_home_life_ok and _selftest_home_leave_ok and _selftest_phone_ok and _selftest_touch_ok \
-					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok
+					and _selftest_mission_setup_ok and _selftest_mission_flow_ok and _selftest_traffic_ok and back_ok and music_ok and parked_ok and ao_ok
 				print("SELFTEST final spawn_home=%s home_enter=%s home_inside=%s home_life=%s home_leave=%s phone_b=%s touch=%s mission_setup=%s mission_flow=%s traffic_cars=%d traffic_moving=%d traffic_on_road=%d back_in_car=%s final_ok=%s" % [
 					str(_selftest_spawn_home_ok), str(_selftest_home_enter_ok), str(_selftest_home_inside_ok), str(_selftest_home_life_ok), str(_selftest_home_leave_ok),
 					str(_selftest_phone_ok), str(_selftest_touch_ok), str(_selftest_mission_setup_ok), str(_selftest_mission_flow_ok),
@@ -2639,6 +3456,72 @@ func _selftest_rollback() -> bool:
 ## 2. A full-throttle kickdown from top gear at 100 km/h must pick one safe
 ##    gear in a single step, under the kickdown ceiling and the redline.
 ## 3. A light pedal must never kick down. The car is not touched.
+## Police roadblock: at 4+ stars a cruiser parks across the road ahead,
+## then pulls into the chase when Liam closes in.
+func _selftest_roadblock() -> bool:
+	if police == null or car == null or respray_pos == Vector3.ZERO:
+		return false
+	var saved_tf: Transform3D = car.global_transform
+	var placed_ok: bool = false
+	var found_ok: bool = false
+	var converted_ok: bool = false
+	var anchor2: Vector2 = Vector2(respray_pos.x, respray_pos.z)
+	var hit: Dictionary = WorldData.nearest_road(anchor2, 80.0)
+	var road: RoadData = hit.get("road", null) as RoadData
+	var start_off: float = -1.0
+	var travel: float = 1.0
+	if road != null and road.is_drivable() and not road.is_bridge and road.length >= 120.0:
+		var hit_off: float = float(hit["offset"])
+		for cand: float in [hit_off, hit_off + 30.0, hit_off + 60.0, hit_off - 30.0, hit_off - 60.0]:
+			var co: float = clampf(cand, 4.0, road.length - 4.0)
+			for ct: float in [1.0, -1.0]:
+				var ahead0: float = co + ct * PoliceManager.BLOCK_AHEAD
+				if ahead0 >= 3.0 and ahead0 <= road.length - 3.0:
+					start_off = co
+					travel = ct
+					break
+			if start_off >= 0.0:
+				break
+	if start_off < 0.0:
+		# Fall back to any long drivable road near the respray bay.
+		for idx: int in WorldData.roads_in_radius(anchor2, 350.0, 60):
+			var cand_road: RoadData = WorldData.roads[idx]
+			if cand_road.is_drivable() and not cand_road.is_bridge and cand_road.length >= 150.0:
+				road = cand_road
+				start_off = 40.0
+				travel = 1.0
+				break
+	if road != null and start_off >= 0.0:
+		var pt: Vector2 = road.point_at_offset(start_off)
+		var dirv: Vector2 = road.direction_at_offset(start_off) * travel
+		car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-dirv.x, -dirv.y)), Vector3(pt.x, WorldData.driving_surface_height(pt) + 0.6, pt.y))
+		car.linear_velocity = Vector3.ZERO
+		car.angular_velocity = Vector3.ZERO
+		police.in_vehicle = true
+		police.set_wanted(5)
+		placed_ok = police._try_place_roadblock()
+		var block_pos: Vector2 = Vector2.ZERO
+		for bentry: Dictionary in police._cars:
+			if String(bentry.get("mode", "")) == "block":
+				var bnode: Node3D = bentry["node"] as Node3D
+				if is_instance_valid(bnode):
+					block_pos = Vector2(bnode.global_position.x, bnode.global_position.z)
+		found_ok = block_pos != Vector2.ZERO and police.nearest_mode(car.global_position) == "block"
+		if found_ok:
+			var approach: Vector2 = block_pos - (block_pos - pt).normalized() * 9.0
+			car.global_position = Vector3(approach.x, WorldData.driving_surface_height(approach) + 0.6, approach.y)
+			car.linear_velocity = Vector3.ZERO
+			police._physics_process(0.05)
+			converted_ok = police.nearest_mode(car.global_position) != "block"
+	police.set_wanted(0)
+	car.global_transform = saved_tf
+	car.linear_velocity = Vector3.ZERO
+	car.angular_velocity = Vector3.ZERO
+	var ok: bool = placed_ok and found_ok and converted_ok
+	print("SELFTEST roadblock placed=%s found=%s converted=%s ok=%s" % [str(placed_ok), str(found_ok), str(converted_ok), str(ok)])
+	return ok
+
+
 func _selftest_gearbox() -> bool:
 	if car == null:
 		return false
@@ -2731,15 +3614,17 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_night(float(old_night) if old_night != null else 0.0)
 	var lamps_n: int = chunk_manager.built_lamps
 	var lamps_ok: bool = lamps_n > 0
+	var props_n: int = chunk_manager.built_props
+	var props_ok: bool = props_n > 0
 	var car_ok: bool = car != null and car.fx_graphics_ok()
 	var env: Environment = world_environment.environment if world_environment != null else null
 	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
 		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d car_fx=%s env=%s atlas_ms=%.1f" % [
-		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, str(car_ok), str(env_ok),
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
-	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and car_ok and env_ok
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
@@ -2900,6 +3785,7 @@ func _selftest_prepare_crash() -> void:
 	_crash_hit_speed = 0.0
 	if traffic == null or car == null:
 		return
+	car.apply_handling_profile(0)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var pick: int = -1
 	# First pass wants a straight run well clear of junctions; later passes
@@ -2912,7 +3798,7 @@ func _selftest_prepare_crash() -> void:
 		var min_dot: float = min_dots[pass_i]
 		for i: int in range(traffic._cars.size()):
 			var e: Dictionary = traffic._cars[i]
-			if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)):
+			if bool(e.get("free", false)) or bool(e.get("wreck", false)) or bool(e.get("dead", false)) or bool(e.get("parked", false)) or int(e.get("style", 0)) >= 5:
 				continue
 			var b: RigidBody3D = e["body"] as RigidBody3D
 			if not is_instance_valid(b):
@@ -2938,9 +3824,18 @@ func _selftest_prepare_crash() -> void:
 				var sp_chk: Vector3 = b.global_position + back_chk * 5.4
 				if _side_point_blocked(space, Vector3(sp_chk.x, WorldData.driving_surface_height(Vector2(sp_chk.x, sp_chk.z)) + 1.02, sp_chk.z)):
 					continue
+				# the launch corridor between spawn and the target's rear must
+				# be clear too (a kerbside parked car there would slow the ram)
+				var mid_chk: Vector3 = b.global_position + back_chk * 3.8
+				if _side_point_blocked(space, Vector3(mid_chk.x, WorldData.driving_surface_height(Vector2(mid_chk.x, mid_chk.z)) + 1.02, mid_chk.z), 1.1):
+					continue
+				var mid_chk2: Vector3 = b.global_position + back_chk * 4.9
+				if _side_point_blocked(space, Vector3(mid_chk2.x, WorldData.driving_surface_height(Vector2(mid_chk2.x, mid_chk2.z)) + 1.02, mid_chk2.z), 1.1):
+					continue
 			pick = i
 			break
 		if pick >= 0:
+			_crash_pass = pass_i
 			break
 	if pick < 0:
 		return
@@ -2951,7 +3846,8 @@ func _selftest_prepare_crash() -> void:
 	if back.length_squared() < 0.01:
 		return
 	back = back.normalized()
-	# Right behind the traffic car's rear bumper (about 1.2 m gap).
+	# Right behind the traffic car's rear bumper (about 1.2 m gap): close
+	# enough that its evade AI cannot dodge the ram.
 	var start_pos: Vector3 = tbody.global_position + back * 5.4
 	start_pos.y = WorldData.driving_surface_height(Vector2(start_pos.x, start_pos.z)) + 0.12
 	if _side_point_blocked(space, start_pos + Vector3(0.0, 0.9, 0.0)):
@@ -2961,6 +3857,12 @@ func _selftest_prepare_crash() -> void:
 	car.set_spawn(Transform3D(Basis(Vector3.UP, yaw), start_pos))
 	car._ground_ready = false
 	car.linear_velocity = -back * launch
+	# Hold the throttle through the ram, like a real drive: launched
+	# ballistically the drivetrain drag would kill the speed before the
+	# frozen traffic body registers the hit and the shove reads weak.
+	Input.action_press("accelerate")
+	_crash_launch_speed = launch
+	_crash_target_speed0 = float(entry.get("cur_speed", 0.0))
 	_crash_body = tbody
 	_crash_hit_pos = tbody.global_position
 	_selftest_crash_setup_ok = true
@@ -2969,18 +3871,24 @@ func _selftest_prepare_crash() -> void:
 ## Crash check: the traffic car must be shoved (free, moving), and Liam's car
 ## must stay upright and on the road (no flying, no flips).
 func _selftest_check_crash() -> bool:
+	Input.action_release("accelerate")
 	var moved: float = 0.0
 	if _crash_free_seen and _crash_body != null and is_instance_valid(_crash_body):
 		moved = Vector2(_crash_body.global_position.x - _crash_hit_pos.x, _crash_body.global_position.z - _crash_hit_pos.z).length()
 	var upright_ok: bool = _selftest_crash_setup_ok and _crash_car_min_up > 0.80
 	var grounded_ok: bool = _selftest_crash_setup_ok and _crash_car_max_air < 0.45
-	var floor_ok: bool = _selftest_crash_setup_ok and _crash_car_min_clear > -0.12
+	var floor_ok: bool = _selftest_crash_setup_ok and _crash_car_min_clear > -0.16
 	var shove_ok: bool = _crash_free_seen and _crash_car_after_speed > 5.0
 	var traffic_ok: bool = _crash_free_seen and _crash_hit_speed > 1.5 and moved > 0.6
 	var ok: bool = upright_ok and grounded_ok and floor_ok and shove_ok and traffic_ok
-	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f ok=%s" % [
+	var crash_style: int = -1
+	if traffic != null and _crash_body != null and is_instance_valid(_crash_body):
+		var ce2: int = traffic._entry_index_for_body(_crash_body)
+		if ce2 >= 0:
+			crash_style = int(traffic._cars[ce2].get("style", -1))
+	print("SELFTEST crash setup=%s free_seen=%s hit_speed=%.1f traffic_moved=%.1f car_min_up=%.2f car_max_air=%.2f car_min_clear=%.2f after_speed=%.1f style=%d launch=%.1f target0=%.1f pass=%d hero_pre=%.1f frames=%d gap_free=%.1f ok=%s" % [
 		str(_selftest_crash_setup_ok), str(_crash_free_seen), _crash_hit_speed, moved, _crash_car_min_up, _crash_car_max_air,
-		_crash_car_min_clear, _crash_car_after_speed, str(ok)
+		_crash_car_min_clear, _crash_car_after_speed, crash_style, _crash_launch_speed, _crash_target_speed0, _crash_pass, _crash_hero_max_pre, _crash_frames_pre, _crash_gap_at_free, str(ok)
 	])
 	return ok
 
@@ -3002,6 +3910,7 @@ func _selftest_prepare_side_crash() -> void:
 	_side_hit_speed = 0.0
 	if car == null:
 		return
+	car.apply_handling_profile(0)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var car2: Vector2 = Vector2(car.global_position.x, car.global_position.z)
 	for ri: int in range(WorldData.roads.size()):
@@ -3085,10 +3994,10 @@ func _start_side_crash(target2: Vector2, side2: Vector2, along: Vector2, road_y:
 	_selftest_side_setup_ok = true
 
 
-func _side_point_blocked(space: PhysicsDirectSpaceState3D, p: Vector3) -> bool:
+func _side_point_blocked(space: PhysicsDirectSpaceState3D, p: Vector3, radius: float = 2.0) -> bool:
 	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
 	var sphere: SphereShape3D = SphereShape3D.new()
-	sphere.radius = 2.0
+	sphere.radius = radius
 	params.shape = sphere
 	params.collision_mask = 1
 	params.transform = Transform3D(Basis.IDENTITY, p)

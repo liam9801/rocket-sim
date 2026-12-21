@@ -27,10 +27,13 @@ jobs:
       - name: Run the in-game self-test
         run: |
           code=0
-          ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest > selftest.log 2>&1 || code=$?
+          timeout -s KILL 240 ./Godot_v4.7-stable_linux.x86_64 --headless --path . -- --selftest > selftest.log 2>&1 || code=$?
+          if [ $code -eq 124 ] || [ $code -eq 137 ]; then echo "SELFTEST KILLED by 240s timeout - last log lines:"; tail -n 40 selftest.log; fi
           cat selftest.log
           # Surface the results as check annotations (visible via the API).
           # Priority lines first: only the first 10 annotations are kept.
+          grep -E "mission_parts|SELFTEST crash " selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
+          grep -E "SELFTEST.*=false|SELFTEST FAIL" selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep -E "SELFTEST (upgrade|final|world|PASS|FAIL)" selftest.log | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep "SELFTEST" selftest.log | grep -vE "SELFTEST (upgrade|final|world|PASS|FAIL)" | while IFS= read -r line; do echo "::notice title=Self-test::$line"; done || true
           grep -E "SCRIPT ERROR|Parse Error|Failed to load" selftest.log | while IFS= read -r line; do echo "::error title=Runtime error::$line"; done || true

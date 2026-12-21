@@ -27,6 +27,31 @@ const STEP_ROB: int = 2
 const STEP_RETURN: int = 3
 const STEP_ISHAAN_MEET: int = 5
 const STEP_ISHAAN_DONE: int = 6
+## Extended jobs after Meet Ishaan: a timed courier run, then a bigger
+## score (rob, lose the cops, hand over the cut at GYG).
+const STEP_PARCEL_PICKUP: int = 7
+const STEP_PARCEL_DELIVER: int = 8
+const STEP_BIG_ROB: int = 9
+const STEP_BIG_RETURN: int = 10
+const STEP_ALL_DONE: int = 11
+## Repeatable endgame job alternating with Courier: deliver any car to Ishaan.
+const STEP_WHEELMAN: int = 12
+const WHEELMAN_REWARD: int = 900
+const WHEELMAN_ARRIVE_RANGE: float = 18.0
+## Repeatable endgame job #3 in the rotation: a timed checkpoint race
+## along the real street graph to a far named place.
+const STEP_RACE: int = 13
+const RACE_ARRIVE_RANGE: float = 16.0
+const RACE_CHECKPOINT_SPACING: float = 130.0
+const RACE_BASE_REWARD: int = 300
+const RACE_PER_CHECKPOINT: int = 150
+const RACE_TIME_BONUS_MAX: int = 300
+const RACE_DEST_MIN: float = 850.0
+const RACE_DEST_MAX: float = 1700.0
+const PARCEL_REWARD: int = 400
+const BIG_REWARD: int = 1200
+const PARCEL_TIME: float = 240.0
+const PARCEL_ARRIVE_RANGE: float = 18.0
 
 const REWARD_CASH: int = 600
 const ISHAAN_REWARD: int = 350
@@ -57,6 +82,19 @@ var step: int = STEP_NONE
 var completed: bool = false
 ## True once "Meet Ishaan" has been completed.
 var completed_ishaan: bool = false
+var completed_parcel: bool = false
+var completed_big: bool = false
+var completed_wheelman: bool = false
+var completed_race: bool = false
+var _jobs_done: int = 0
+var _race_points: Array[Vector2] = []
+var _race_index: int = 0
+var _race_timer: float = 0.0
+var _race_reward: int = 0
+var _race_time_total: float = 0.0
+var _race_bonus: int = 0
+var _race_dest_name: String = ""
+var _race_marker_root: Node3D = null
 var talking: bool = false
 ## Where Ishaan stands near Station Pier (flat XZ).
 var ishaan_pos: Vector2 = Vector2.ZERO
@@ -78,6 +116,7 @@ var _rob_spot: int = -1
 var _rob_target: Vector2 = Vector2.ZERO
 var _rob_name: String = ""
 var _rob_amount: int = 0
+var _parcel_timer: float = 0.0
 var _haul: int = 0
 var _wanted: int = 0
 var _on_foot: bool = false
@@ -86,6 +125,41 @@ var _dialogue_kind: String = ""
 var _talk_anchor: Vector3 = Vector3.ZERO
 var _lines: Array[Dictionary] = []
 var _line_index: int = 0
+
+
+## Restore mission progress from a save file (Game._load_game). Mid-robbery
+## steps restart at the meet point; positional steps persist directly.
+func apply_saved_state(saved_step: int, saved_completed: bool, saved_ishaan: bool, saved_parcel: bool = false, saved_big: bool = false) -> void:
+	completed = saved_completed
+	completed_ishaan = saved_ishaan
+	completed_parcel = saved_parcel
+	completed_big = saved_big
+	match saved_step:
+		STEP_ROB, STEP_RETURN:
+			step = STEP_MEET
+		STEP_MEET, STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_NONE:
+			step = saved_step
+		STEP_PARCEL_PICKUP:
+			step = saved_step
+		STEP_PARCEL_DELIVER:
+			step = STEP_PARCEL_PICKUP
+		STEP_BIG_ROB:
+			step = STEP_BIG_ROB
+			_choose_rob_target()
+			step = STEP_BIG_ROB
+		STEP_BIG_RETURN:
+			_haul = 0
+			step = STEP_BIG_RETURN
+		STEP_ALL_DONE:
+			step = STEP_ALL_DONE
+		STEP_WHEELMAN:
+			step = STEP_ALL_DONE if completed_big else STEP_ISHAAN_DONE
+		STEP_RACE:
+			_hide_race_marker()
+			step = STEP_ALL_DONE if completed_big else STEP_ISHAAN_DONE
+		_:
+			step = STEP_ISHAAN_DONE if completed_ishaan else STEP_MEET
+	objective_changed.emit()
 
 
 func setup(_used_points: Array[Vector2] = []) -> void:
@@ -369,6 +443,62 @@ func _ishaan_spot_ok(p: Vector2) -> bool:
 func update(_delta: float, on_foot: bool, wanted: int) -> void:
 	_on_foot = on_foot
 	_wanted = wanted
+	if step == STEP_RACE:
+		_race_timer -= _delta
+		if _race_timer <= 0.0:
+			step = STEP_ALL_DONE
+			_hide_race_marker()
+			objective_changed.emit()
+			notice.emit("Race failed · time ran out. Talk to Ishaan to run it again")
+		elif player != null and is_instance_valid(player) and _race_index < _race_points.size():
+			var rp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+			if rp.distance_to(_race_points[_race_index]) <= RACE_ARRIVE_RANGE:
+				_race_index += 1
+				if _race_index >= _race_points.size():
+					completed_race = true
+					_jobs_done += 1
+					step = STEP_ALL_DONE
+					_hide_race_marker()
+					_race_bonus = int(roundf(float(RACE_TIME_BONUS_MAX) * clampf(_race_timer / maxf(_race_time_total, 1.0), 0.0, 1.0)))
+					reward.emit(_race_reward + _race_bonus)
+					objective_changed.emit()
+					notice.emit("RACE WON · +$%d%s · Ishaan has more work whenever you're ready" % [_race_reward + _race_bonus, " (time bonus +$%d)" % _race_bonus if _race_bonus > 0 else ""])
+				else:
+					_place_race_marker(_race_points[_race_index])
+					objective_changed.emit()
+	if step == STEP_WHEELMAN and not on_foot and player != null and is_instance_valid(player) and player.car != null:
+		var wp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+		if wp.distance_to(ishaan_pos) <= WHEELMAN_ARRIVE_RANGE:
+			completed_wheelman = true
+			_jobs_done += 1
+			step = STEP_ALL_DONE
+			reward.emit(WHEELMAN_REWARD)
+			objective_changed.emit()
+			notice.emit("WHEELMAN DONE · +$%d · Ishaan has more work whenever you're ready" % WHEELMAN_REWARD)
+	if step == STEP_PARCEL_DELIVER:
+		_parcel_timer -= _delta
+		if _parcel_timer <= 0.0:
+			step = STEP_PARCEL_PICKUP
+			objective_changed.emit()
+			notice.emit("Courier failed · parcel too late, pick it up from Ishaan again")
+		elif player != null and is_instance_valid(player):
+			var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+			if pp.distance_to(_gyg_pos) <= PARCEL_ARRIVE_RANGE:
+				completed_parcel = true
+				if completed_big:
+					# Endless loop: after the Big Score, Ishaan keeps the
+					# courier runs coming for the same fee.
+					step = STEP_ALL_DONE
+					_jobs_done += 1
+					reward.emit(PARCEL_REWARD)
+					objective_changed.emit()
+					notice.emit("COURIER DONE · +$%d · Ishaan has another parcel whenever you are ready" % PARCEL_REWARD)
+				else:
+					step = STEP_BIG_ROB
+					_choose_rob_target()
+					reward.emit(PARCEL_REWARD)
+					objective_changed.emit()
+					notice.emit("COURIER DONE · +$%d · NEW JOB: BIG SCORE · rob a store" % PARCEL_REWARD)
 
 
 func hint_at(pos: Vector3, on_foot: bool) -> String:
@@ -388,9 +518,15 @@ func hint_at(pos: Vector3, on_foot: bool) -> String:
 				if _wanted > 0:
 					return "Y  Talk to Finn & Oscar  (lose the cops first)"
 				return "Y  Talk to Finn & Oscar  ·  hand over the cash"
-			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE:
+			STEP_BIG_ROB:
 				return "Y  Talk to Finn & Oscar"
-	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE:
+			STEP_BIG_RETURN:
+				if _wanted > 0:
+					return "Y  Talk to Finn & Oscar  (lose the cops first)"
+				return "Y  Talk to Finn & Oscar  ·  hand over the cut"
+			STEP_ISHAAN_MEET, STEP_ISHAAN_DONE, STEP_ALL_DONE:
+				return "Y  Talk to Finn & Oscar"
+	if step == STEP_ISHAAN_MEET or step == STEP_ISHAAN_DONE or step == STEP_PARCEL_PICKUP or step == STEP_ALL_DONE or step == STEP_WHEELMAN or step == STEP_RACE:
 		if flat.distance_to(ishaan_pos) <= ISHAAN_INTERACT_RANGE:
 			return "Y  Talk to Ishaan"
 	return ""
@@ -436,6 +572,30 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 					{"s": "Finn", "t": "Keep the phone handy. We will call you for the next job."},
 				])
 			return true
+		STEP_BIG_ROB:
+			_start_dialogue("remind_big", [
+				{"s": "Finn", "t": "Big Score, remember? Till, cops gone, then our cut. In that order."},
+				{"s": "Oscar", "t": "No pressure."},
+			])
+			return true
+		STEP_BIG_RETURN:
+			if _wanted > 0:
+				_start_dialogue("big_wait", [
+					{"s": "Finn", "t": "Heat on you, mate. Lose the cops, then we talk money."},
+					{"s": "Oscar", "t": "Go go go."},
+				])
+			else:
+				_start_dialogue("return_big", [
+					{"s": "Finn", "t": "Clean getaway and a fat till. You are wasted on tacos, Liam."},
+					{"s": "Oscar", "t": "That is the city, ours now. Big Score: done."},
+				])
+			return true
+		STEP_ALL_DONE:
+			_start_dialogue("all_done_flavor", [
+				{"s": "Finn", "t": "Port Melbourne is ours, mate."},
+				{"s": "Oscar", "t": "Tacos on you, hero."},
+			])
+			return true
 		STEP_ISHAAN_MEET:
 			_start_dialogue("flavor", [
 				{"s": "Finn", "t": "Ishaan is down at Station Pier. Go say hello."},
@@ -453,7 +613,7 @@ func try_interact(pos: Vector3, on_foot: bool) -> bool:
 
 ## Y near Ishaan at Station Pier (second mission: Meet Ishaan).
 func _try_ishaan_interact(flat: Vector2) -> bool:
-	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE:
+	if step != STEP_ISHAAN_MEET and step != STEP_ISHAAN_DONE and step != STEP_PARCEL_PICKUP and step != STEP_ALL_DONE and step != STEP_WHEELMAN and step != STEP_RACE:
 		return false
 	if flat.distance_to(ishaan_pos) > ISHAAN_INTERACT_RANGE:
 		return false
@@ -467,12 +627,179 @@ func _try_ishaan_interact(flat: Vector2) -> bool:
 			{"s": "Ishaan", "t": "Not today. Learn the streets and keep your phone close. I will call you."},
 			{"s": "Ishaan", "t": "Take this for your time. We will talk again soon."},
 		])
+	elif step == STEP_WHEELMAN:
+		_start_dialogue("wheelman_wait", [
+			{"s": "Ishaan", "t": "Still waiting on that car, Liam. Drive it right up to me."},
+			{"s": "Liam", "t": "Working on it."},
+		])
+	elif step == STEP_RACE:
+		_start_dialogue("race_wait", [
+			{"s": "Ishaan", "t": "Clock is ticking, Liam. Checkpoints, then bragging rights."},
+			{"s": "Liam", "t": "On my way."},
+		])
+	elif step == STEP_ALL_DONE and _jobs_done % 3 == 2:
+		_start_dialogue("ishaan_race", [
+			{"s": "Ishaan", "t": "New job, Liam. A street race. I lay out checkpoints through the port; you hit them all before the clock dies."},
+			{"s": "Liam", "t": "Win it, and the pot is mine?"},
+			{"s": "Ishaan", "t": "Win it and the pot is yours. Lose, and we pretend it never happened."},
+		])
+	elif step == STEP_ALL_DONE and _jobs_done % 3 == 1:
+		_start_dialogue("ishaan_wheelman", [
+			{"s": "Ishaan", "t": "New job, Liam. I need a car delivered. Any car. Drive it right up to me here."},
+			{"s": "Liam", "t": "And if I am already driving it?"},
+			{"s": "Ishaan", "t": "Then you are halfway done. Off you go."},
+		])
+	elif step == STEP_PARCEL_PICKUP:
+		_start_dialogue("parcel_pickup", [
+			{"s": "Ishaan", "t": "Parcel again. Four minutes to GYG, Liam. Do not dawdle."},
+			{"s": "Liam", "t": "On it."},
+		])
 	else:
-		_start_dialogue("ishaan_flavor", [
-			{"s": "Ishaan", "t": "The pier is quiet today. Enjoy it while it lasts."},
-			{"s": "Ishaan", "t": "Stay ready, Liam. I will call."},
+		_start_dialogue("ishaan_work", [
+			{"s": "Ishaan", "t": "There you are. I have a parcel for Finn at GYG. Nothing explosive, before you ask."},
+			{"s": "Liam", "t": "How fast does it need to be there?"},
+			{"s": "Ishaan", "t": "Four minutes. Drive like you mean it. Take it."},
 		])
 	return true
+
+
+
+## Street Race setup: pick a far named place, route there on the street
+## graph, and drop checkpoints along the way (plus a light pillar marker).
+func _start_race() -> void:
+	var dest: Vector2 = Vector2.ZERO
+	var dest_name: String = "the far side of the port"
+	var candidates: Array = []
+	for poi_v: Variant in WorldData.pois:
+		var poi: Dictionary = poi_v as Dictionary
+		var pp: Vector2 = poi.get("pos", Vector2.ZERO) as Vector2
+		var d: float = pp.distance_to(ishaan_pos)
+		if d >= RACE_DEST_MIN and d <= RACE_DEST_MAX:
+			candidates.append(poi)
+	if candidates.is_empty():
+		for poi_v: Variant in WorldData.pois:
+			var poi2: Dictionary = poi_v as Dictionary
+			var pp2: Vector2 = poi2.get("pos", Vector2.ZERO) as Vector2
+			if pp2.distance_to(ishaan_pos) >= 450.0:
+				candidates.append(poi2)
+	if not candidates.is_empty():
+		var chosen: Dictionary = candidates[randi() % candidates.size()] as Dictionary
+		dest = chosen.get("pos", Vector2.ZERO) as Vector2
+		dest_name = String(chosen.get("name", dest_name))
+	if dest == Vector2.ZERO:
+		dest = ishaan_pos + Vector2(700.0, 300.0)
+	var planner: RoutePlanner = RoutePlanner.new()
+	var route: PackedVector2Array = planner.plan(ishaan_pos, dest)
+	if route.size() < 2:
+		route = PackedVector2Array([ishaan_pos, dest])
+	_race_points.clear()
+	var total: float = 0.0
+	var since: float = 0.0
+	for i in range(route.size() - 1):
+		var a: Vector2 = route[i]
+		var b: Vector2 = route[i + 1]
+		var seg_len: float = a.distance_to(b)
+		total += seg_len
+		# Emit a checkpoint every RACE_CHECKPOINT_SPACING metres of route,
+		# carrying the remainder across segments of any length.
+		var consumed: float = 0.0
+		while since + (seg_len - consumed) >= RACE_CHECKPOINT_SPACING:
+			var step_d: float = RACE_CHECKPOINT_SPACING - since
+			consumed += step_d
+			_race_points.append(a.lerp(b, clampf(consumed / maxf(seg_len, 0.001), 0.0, 1.0)))
+			since = 0.0
+		since += seg_len - consumed
+	if _race_points.is_empty() or _race_points[_race_points.size() - 1].distance_to(dest) > 40.0:
+		_race_points.append(dest)
+	else:
+		_race_points[_race_points.size() - 1] = dest
+	# Snap checkpoints onto the nearest road surface so every marker is
+	# reachable by car (and never in water or inside a building).
+	for ci in range(_race_points.size()):
+		var snap_hit: Dictionary = WorldData.nearest_road(_race_points[ci], 35.0)
+		if not snap_hit.is_empty():
+			_race_points[ci] = snap_hit["point"] as Vector2
+	_race_index = 0
+	_race_dest_name = dest_name
+	_race_reward = RACE_BASE_REWARD + RACE_PER_CHECKPOINT * _race_points.size()
+	_race_timer = maxf(60.0, total / 13.0 * 1.7)
+	_race_time_total = _race_timer
+	_race_bonus = 0
+	step = STEP_RACE
+	_place_race_marker(_race_points[0])
+	objective_changed.emit()
+	notice.emit("STREET RACE · hit every checkpoint to %s before time runs out" % _race_dest_name)
+
+
+func _ensure_race_marker() -> Node3D:
+	if _race_marker_root != null and is_instance_valid(_race_marker_root):
+		return _race_marker_root
+	_race_marker_root = Node3D.new()
+	_race_marker_root.name = "RaceMarker"
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 5.2
+	torus.outer_radius = 6.4
+	torus.rings = 24
+	torus.ring_segments = 8
+	ring.mesh = torus
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(1.0, 0.62, 0.10)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.55, 0.08)
+	ring_mat.emission_energy_multiplier = 2.2
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = ring_mat
+	ring.position = Vector3(0.0, 0.35, 0.0)
+	_race_marker_root.add_child(ring)
+	var pillar: MeshInstance3D = MeshInstance3D.new()
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = 0.8
+	cyl.bottom_radius = 0.8
+	cyl.height = 34.0
+	cyl.radial_segments = 12
+	pillar.mesh = cyl
+	var pil_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pil_mat.albedo_color = Color(1.0, 0.62, 0.10, 0.30)
+	pil_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pil_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pil_mat.no_depth_test = false
+	pillar.material_override = pil_mat
+	pillar.position = Vector3(0.0, 17.0, 0.0)
+	_race_marker_root.add_child(pillar)
+	add_child(_race_marker_root)
+	_race_marker_root.visible = false
+	return _race_marker_root
+
+
+func _place_race_marker(p: Vector2) -> void:
+	var root: Node3D = _ensure_race_marker()
+	root.global_position = Vector3(p.x, WorldData.driving_surface_height(p), p.y)
+	root.visible = true
+
+
+func _hide_race_marker() -> void:
+	if _race_marker_root != null and is_instance_valid(_race_marker_root):
+		_race_marker_root.visible = false
+
+
+func race_checkpoint_count() -> int:
+	return _race_points.size()
+
+
+func race_reward_value() -> int:
+	return _race_reward
+
+
+func race_bonus_value() -> int:
+	return _race_bonus
+
+
+func current_race_point() -> Vector3:
+	if _race_points.is_empty():
+		return Vector3(ishaan_pos.x, 0.0, ishaan_pos.y)
+	var p: Vector2 = _race_points[mini(_race_index, _race_points.size() - 1)]
+	return Vector3(p.x, WorldData.driving_surface_height(p) + 0.5, p.y)
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +830,7 @@ func _start_dialogue(kind: String, lines: Array) -> void:
 
 
 static func ishaan_kind(kind: String) -> bool:
-	return kind == "ishaan_meet" or kind == "ishaan_flavor"
+	return kind == "ishaan_meet" or kind == "ishaan_flavor" or kind == "ishaan_work" or kind == "parcel_pickup" or kind == "ishaan_wheelman" or kind == "wheelman_wait" or kind == "ishaan_race" or kind == "race_wait"
 
 
 ## Animate the actor whose line is showing, or every actor to idle when
@@ -596,6 +923,23 @@ func _finish_dialogue() -> void:
 			reward.emit(ISHAAN_REWARD)
 			objective_changed.emit()
 			notice.emit("MISSION PASSED  ·  MEET ISHAAN  ·  +$%d" % ISHAAN_REWARD)
+		"ishaan_race":
+			_start_race()
+		"ishaan_wheelman":
+			step = STEP_WHEELMAN
+			objective_changed.emit()
+			notice.emit("WHEELMAN · deliver a car to Ishaan at Station Pier")
+		"ishaan_work", "parcel_pickup":
+			step = STEP_PARCEL_DELIVER
+			_parcel_timer = PARCEL_TIME
+			objective_changed.emit()
+			notice.emit("COURIER  ·  deliver the parcel to GYG before time runs out")
+		"return_big":
+			completed_big = true
+			step = STEP_ALL_DONE
+			reward.emit(BIG_REWARD)
+			objective_changed.emit()
+			notice.emit("BIG SCORE PASSED · +$%d · Port Melbourne is yours" % BIG_REWARD)
 
 
 # ---------------------------------------------------------------------------
@@ -626,12 +970,18 @@ func _choose_rob_target() -> void:
 	if _rob_spot < 0:
 		# Every till is already empty: go straight to handing over the cash.
 		_haul = 0
-		step = STEP_RETURN
+		step = STEP_BIG_RETURN if step == STEP_BIG_ROB else STEP_RETURN
 		objective_changed.emit()
 
 
 ## Called by game.gd when RobberyManager reports a robbery.
 func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
+	if step == STEP_BIG_ROB:
+		_haul = amount
+		step = STEP_BIG_RETURN
+		objective_changed.emit()
+		notice.emit("Big Score till emptied! Lose the police, then bring Finn & Oscar their cut at GYG")
+		return
 	if step != STEP_ROB:
 		return
 	_haul = amount
@@ -648,7 +998,7 @@ func notify_robbed(amount: int, _spot_name: String, _pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func has_objective() -> bool:
-	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET
+	return step == STEP_MEET or step == STEP_ROB or step == STEP_RETURN or step == STEP_ISHAAN_MEET or step == STEP_PARCEL_PICKUP or step == STEP_PARCEL_DELIVER or step == STEP_BIG_ROB or step == STEP_BIG_RETURN or step == STEP_WHEELMAN or step == STEP_RACE
 
 
 func objective_pos() -> Vector2:
@@ -659,8 +1009,16 @@ func objective_pos() -> Vector2:
 			return _rob_target
 		STEP_RETURN:
 			return _gyg_pos
-		STEP_ISHAAN_MEET:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ishaan_pos
+		STEP_RACE:
+			if _race_points.is_empty():
+				return ishaan_pos
+			return _race_points[mini(_race_index, _race_points.size() - 1)]
+		STEP_PARCEL_DELIVER, STEP_BIG_RETURN:
+			return _gyg_pos
+		STEP_BIG_ROB:
+			return _rob_target
 	return _gyg_pos
 
 
@@ -672,12 +1030,28 @@ func objective_label() -> String:
 			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
 		STEP_RETURN:
 			return "Guzman y Gomez (GYG)"
-		STEP_ISHAAN_MEET:
+		STEP_ISHAAN_MEET, STEP_PARCEL_PICKUP, STEP_WHEELMAN:
 			return ISHAAN_LABEL
+		STEP_RACE:
+			return "%s · checkpoint %d/%d" % [_race_dest_name, mini(_race_index + 1, _race_points.size()), _race_points.size()]
+		STEP_PARCEL_DELIVER:
+			return "GYG · Bay Street"
+		STEP_BIG_ROB:
+			return ("%s ($%d)" % [_rob_name, _rob_amount]) if not _rob_name.is_empty() else "Robbery shop"
+		STEP_BIG_RETURN:
+			return "Finn & Oscar at GYG"
 	return ""
 
 
 func mission_title() -> String:
+	if step == STEP_RACE:
+		return "STREET RACE"
+	if step == STEP_WHEELMAN:
+		return "WHEELMAN"
+	if step >= STEP_BIG_ROB:
+		return "BIG SCORE"
+	if step >= STEP_PARCEL_PICKUP:
+		return "COURIER"
 	if step >= STEP_ISHAAN_MEET:
 		return "MEET ISHAAN"
 	return "FIRST DAY"
@@ -697,6 +1071,22 @@ func mission_text() -> String:
 			return "Drive to Station Pier and talk to Ishaan"
 		STEP_ISHAAN_DONE:
 			return "Mission passed. Free roam, or talk to Ishaan at Station Pier"
+		STEP_PARCEL_PICKUP:
+			return "Pick the parcel up from Ishaan at Station Pier"
+		STEP_PARCEL_DELIVER:
+			return "Deliver Ishaan's parcel to GYG on Bay Street"
+		STEP_BIG_ROB:
+			return "Rob a store for the Big Score, then lose the police"
+		STEP_BIG_RETURN:
+			if _wanted > 0:
+				return "Lose the police, then see Finn & Oscar at GYG"
+			return "Bring Finn & Oscar their cut at GYG"
+		STEP_ALL_DONE:
+			return "All jobs done. Free roam Port Melbourne."
+		STEP_WHEELMAN:
+			return "Drive a car to Ishaan at Station Pier"
+		STEP_RACE:
+			return "Hit every checkpoint to %s · %ds left" % [_race_dest_name, maxi(0, int(ceil(_race_timer)))]
 	return ""
 
 

@@ -8,9 +8,15 @@ const START_ANGLE: float = 150.0
 const SWEEP: float = 240.0
 
 var car: Car
+## Pause-menu SPEEDO setting: display mph instead of km/h.
+var mph: bool = false
 
 var _pulse: float = 0.0
 var _redraw_acc: float = 0.0
+
+
+func display_speed(kmh: float) -> float:
+	return kmh * 0.621371 if mph else kmh
 
 
 func _ready() -> void:
@@ -58,7 +64,7 @@ func _draw() -> void:
 		var outer: Vector2 = centre + dir * (radius - 6.0)
 		draw_line(inner, outer, Color(1.0, 1.0, 1.0, 0.35), 2.0, true)
 		var label_pos: Vector2 = centre + dir * (radius - 34.0) - Vector2(12.0, -5.0)
-		draw_string(font, label_pos, str(int(t * MAX_SPEED)), HORIZONTAL_ALIGNMENT_CENTER, 24.0, 11,
+		draw_string(font, label_pos, str(int(roundf(display_speed(t * MAX_SPEED)))), HORIZONTAL_ALIGNMENT_CENTER, 24.0, 11,
 			Color(1.0, 1.0, 1.0, 0.45))
 
 	# rev counter ring
@@ -73,9 +79,9 @@ func _draw() -> void:
 	draw_circle(centre, 7.0, Color(0.95, 0.35, 0.22))
 
 	# digital speed
-	var speed_text: String = str(int(round(car.speed_kmh)))
+	var speed_text: String = str(int(roundf(display_speed(car.speed_kmh))))
 	draw_string(font, centre + Vector2(-90.0, 34.0), speed_text, HORIZONTAL_ALIGNMENT_CENTER, 180.0, 56, Color(1.0, 1.0, 1.0, 0.95))
-	draw_string(font, centre + Vector2(-60.0, 56.0), "km/h", HORIZONTAL_ALIGNMENT_CENTER, 120.0, 13, Color(1.0, 1.0, 1.0, 0.5))
+	draw_string(font, centre + Vector2(-60.0, 56.0), "mph" if mph else "km/h", HORIZONTAL_ALIGNMENT_CENTER, 120.0, 13, Color(1.0, 1.0, 1.0, 0.5))
 
 	# gear badge
 	var gear_rect: Rect2 = Rect2(centre + Vector2(44.0, 44.0), Vector2(34.0, 30.0))

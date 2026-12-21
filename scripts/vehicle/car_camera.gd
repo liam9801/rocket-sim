@@ -7,6 +7,7 @@ enum Mode { CHASE, HOOD, CINEMATIC }
 
 var target: Car
 var camera: Camera3D
+var fov_offset: float = 0.0  # pause-menu FOV setting (degrees)
 var mode: Mode = Mode.CHASE
 var active: bool = true
 
@@ -68,13 +69,13 @@ func _process(delta: float) -> void:
 			var hood_position: Vector3 = car_position + car_transform.basis.y * 1.04 - forward * 1.05
 			var hood_look: Vector3 = car_position + forward * 30.0 + car_transform.basis.y * 0.85
 			_apply_smooth(hood_position, hood_look, delta, 26.0)
-			camera.fov = lerpf(70.0, 88.0, speed_ratio)
+			camera.fov = lerpf(70.0, 88.0, speed_ratio) + fov_offset
 		Mode.CINEMATIC:
 			_orbit += delta * 0.28
 			var radius: float = 11.0 + speed_ratio * 3.0
 			var offset: Vector3 = Vector3(cos(_orbit) * radius, 3.4 + sin(_orbit * 0.7) * 1.2, sin(_orbit) * radius)
 			_apply_smooth(car_position + offset, car_position + car_transform.basis.y * 0.8, delta, 6.0)
-			camera.fov = lerpf(38.0, 48.0, speed_ratio)
+			camera.fov = lerpf(38.0, 48.0, speed_ratio) + fov_offset
 		_:
 			var distance: float = 6.3 + speed_ratio * 2.6
 			var height: float = 2.35 + speed_ratio * 0.35
@@ -82,7 +83,7 @@ func _process(delta: float) -> void:
 			var look_at: Vector3 = car_position + forward * (8.0 + speed_ratio * 22.0) + car_transform.basis.y * 1.0
 			desired.y = maxf(desired.y, WorldData.driving_surface_height(Vector2(desired.x, desired.z)) + 0.85)
 			_apply_smooth(desired, look_at, delta, 9.0)
-			camera.fov = lerpf(63.0, 82.0, speed_ratio)
+			camera.fov = lerpf(63.0, 82.0, speed_ratio) + fov_offset
 
 	# subtle shake at speed plus crash impact trauma (decays quickly)
 	var shake: float = speed_ratio * speed_ratio * 0.018

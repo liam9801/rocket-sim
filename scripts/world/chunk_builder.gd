@@ -154,6 +154,7 @@ var _street_trees: int = 0
 var _grass_tufts: int = 0
 var _shrubs: int = 0
 var _street_lamps: int = 0
+var _street_props: int = 0
 
 
 func _init(world_ref: Node) -> void:
@@ -173,6 +174,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_grass_tufts = 0
 	_shrubs = 0
 	_street_lamps = 0
+	_street_props = 0
 	for idx: Variant in data["roads"] as Array:
 		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
 	for idx: Variant in data["green"] as Array:
@@ -180,6 +182,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
 		var gkind: int = int(entry["kind"])
 		_build_green(gpoly, gkind, padded)
+		_build_benches(gpoly, gkind)
 		if gkind == 7 or gkind == 5:
 			_build_trees(gpoly, rect, data)
 			_build_grass_detail(gpoly, rect)
@@ -188,6 +191,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		_build_path(_world.paths[int(idx)] as Dictionary, padded)
 	for idx: Variant in data["piers"] as Array:
 		_build_pier(_world.piers[int(idx)] as PackedVector2Array, padded)
+		_build_bollards(_world.piers[int(idx)] as PackedVector2Array, padded)
 	for idx: Variant in data["rails"] as Array:
 		_build_rail(_world.rails[int(idx)] as PackedVector2Array, padded)
 	for idx: Variant in (data.get("barriers", []) as Array):
@@ -198,7 +202,7 @@ func build_chunk(key: Vector2i) -> Dictionary:
 		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
 
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps}
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props}
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +255,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 	if road.road_class >= 2 and road.road_class <= 5 and not road.is_bridge:
 		_build_street_trees(pieces, road, chunk_rect)
 		_build_street_lamps(pieces, road, half, lift, chunk_rect)
+		_build_street_props(road, chunk_rect, road_index)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -1223,6 +1228,125 @@ func _chimney(u: Vector2, v: Vector2, cu: float, cv: float, y0: float, y1: float
 # ---------------------------------------------------------------------------
 # Overlays: landuse, piers, rail
 # ---------------------------------------------------------------------------
+
+## One small street prop (bin, hydrant, bench part, bollard) merged into the
+## flat surface: a vertex-coloured box with no extra draw calls, materials
+## or colliders — the same treatment as the street trees.
+func _prop_box(centre: Vector3, size: Vector3, yaw: float, color: Color) -> void:
+	var bas: Basis = Basis(Vector3.UP, yaw)
+	var hx: float = size.x * 0.5
+	var hz: float = size.z * 0.5
+	var b00: Vector3 = centre + bas * Vector3(-hx, 0.0, -hz)
+	var b10: Vector3 = centre + bas * Vector3(hx, 0.0, -hz)
+	var b11: Vector3 = centre + bas * Vector3(hx, 0.0, hz)
+	var b01: Vector3 = centre + bas * Vector3(-hx, 0.0, hz)
+	var up: Vector3 = Vector3(0.0, size.y, 0.0)
+	var t00: Vector3 = b00 + up
+	var t10: Vector3 = b10 + up
+	var t11: Vector3 = b11 + up
+	var t01: Vector3 = b01 + up
+	_flat_quad(t00, t10, t11, t01, color, Vector3.UP)
+	_flat_quad(b00, b10, t10, t00, color, bas * Vector3(0.0, 0.0, -1.0))
+	_flat_quad(b10, b11, t11, t10, color, bas * Vector3(1.0, 0.0, 0.0))
+	_flat_quad(b11, b01, t01, t11, color, bas * Vector3(0.0, 0.0, 1.0))
+	_flat_quad(b01, b00, t00, t01, color, bas * Vector3(-1.0, 0.0, 0.0))
+
+
+## Kerbside props scattered deterministically along the footpaths of local
+## streets: litter bins and fire hydrants roughly every 40 m.
+func _build_street_props(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
+	var walk: float = 2.4 if road.road_class >= 4 else 3.2
+	var lat_mag: float = road.width * 0.5 + walk * 0.55
+	var phase: float = _noise01(float(road_index) * 0.37, float(road_index) * 0.91) * 40.0
+	var offs: float = phase
+	while offs < road.length:
+		var pt: Vector2 = road.point_at_offset(offs)
+		if chunk_rect.grow(2.0).has_point(pt):
+			var dirv: Vector2 = road.direction_at_offset(offs)
+			var perp: Vector2 = Vector2(-dirv.y, dirv.x)
+			var side: float = 1.0 if _noise01(pt.x * 0.11, pt.y * 0.11) > 0.48 else -1.0
+			var base2: Vector2 = pt + perp * lat_mag * side
+			var y: float = road.height_at_offset(offs) + WALK_Y
+			var yaw: float = atan2(-dirv.x, -dirv.y)
+			var roll: float = _noise01(pt.x * 0.073 + 7.0, pt.y * 0.073 - 3.0)
+			if roll < 0.62:
+				# litter bin: dark green body + lid band
+				_prop_box(Vector3(base2.x, y, base2.y), Vector3(0.52, 0.92, 0.52), yaw, Color(0.10, 0.22, 0.14))
+				_prop_box(Vector3(base2.x, y + 0.92, base2.y), Vector3(0.58, 0.07, 0.58), yaw, Color(0.16, 0.30, 0.20))
+			else:
+				# fire hydrant: dark base, red body, yellow cap
+				_prop_box(Vector3(base2.x, y, base2.y), Vector3(0.34, 0.18, 0.34), yaw, Color(0.12, 0.12, 0.13))
+				_prop_box(Vector3(base2.x, y + 0.18, base2.y), Vector3(0.30, 0.42, 0.30), yaw, Color(0.78, 0.12, 0.08))
+				_prop_box(Vector3(base2.x, y + 0.60, base2.y), Vector3(0.34, 0.10, 0.34), yaw, Color(0.90, 0.72, 0.10))
+			_street_props += 1
+		offs += 40.0
+
+
+## Simple park benches (slatted seat + backrest) on larger green areas.
+func _build_benches(gpoly: PackedVector2Array, gkind: int) -> void:
+	if gpoly.size() < 3 or (gkind != 5 and gkind != 7):
+		return
+	var centre2: Vector2 = Vector2.ZERO
+	var lo: Vector2 = gpoly[0]
+	var hi: Vector2 = gpoly[0]
+	for p: Vector2 in gpoly:
+		centre2 += p
+		lo = lo.min(p)
+		hi = hi.max(p)
+	centre2 /= float(gpoly.size())
+	var span: Vector2 = hi - lo
+	if span.length() < 24.0:
+		return
+	var along: Vector2 = Vector2.RIGHT if span.x >= span.y else Vector2(0.0, 1.0)
+	var wood: Color = Color(0.45, 0.32, 0.20)
+	var iron: Color = Color(0.15, 0.16, 0.17)
+	for i in range(2):
+		var bp: Vector2 = centre2 + along * (float(i) - 0.5) * span.length() * 0.26
+		var yaw: float = atan2(-along.y, -along.x) + PI * 0.5 + (PI if i == 1 else 0.0)
+		var bas: Basis = Basis(Vector3.UP, yaw)
+		var base3: Vector3 = Vector3(bp.x, GREEN_Y, bp.y)
+		for sx: float in [-0.82, 0.82]:
+			var leg_c: Vector3 = base3 + bas * Vector3(sx, 0.0, 0.0)
+			_prop_box(leg_c, Vector3(0.08, 0.45, 0.48), yaw, iron)
+			var post_c: Vector3 = base3 + bas * Vector3(sx, 0.45, -0.24)
+			_prop_box(post_c, Vector3(0.07, 0.55, 0.07), yaw, iron)
+		for sz: float in [-0.16, 0.0, 0.16]:
+			var slat_c: Vector3 = base3 + bas * Vector3(0.0, 0.45, sz)
+			_prop_box(slat_c, Vector3(1.9, 0.05, 0.13), yaw, wood)
+		for sy: float in [0.72, 0.90]:
+			var back_c: Vector3 = base3 + bas * Vector3(0.0, sy, -0.26)
+			_prop_box(back_c, Vector3(1.9, 0.11, 0.04), yaw, wood)
+		_street_props += 1
+
+
+## Reflective-topped bollards along pier edges (visual scatter).
+func _build_bollards(poly: PackedVector2Array, rect: Rect2) -> void:
+	var clipped: PackedVector2Array = _clip_polygon(poly, rect)
+	if clipped.size() < 3:
+		return
+	var ccw: PackedVector2Array = _ensure_ccw(clipped)
+	var centre2: Vector2 = Vector2.ZERO
+	for p: Vector2 in ccw:
+		centre2 += p
+	centre2 /= float(ccw.size())
+	for i in range(ccw.size()):
+		var a: Vector2 = ccw[i]
+		var b: Vector2 = ccw[(i + 1) % ccw.size()]
+		var edge: Vector2 = b - a
+		var seg_len: float = edge.length()
+		if seg_len < 6.0:
+			continue
+		var dirv: Vector2 = edge / seg_len
+		var steps: int = int(seg_len / 4.0)
+		for k in range(1, steps + 1):
+			var p: Vector2 = a + dirv * (float(k) * 4.0)
+			var to_c: Vector2 = centre2 - p
+			if to_c.length_squared() > 0.01:
+				p += to_c.normalized() * 0.45
+			_prop_box(Vector3(p.x, PIER_Y, p.y), Vector3(0.20, 0.78, 0.20), 0.0, Color(0.15, 0.16, 0.18))
+			_prop_box(Vector3(p.x, PIER_Y + 0.66, p.y), Vector3(0.22, 0.12, 0.22), 0.0, Color(0.82, 0.78, 0.52))
+			_street_props += 1
+
 
 func _build_green(poly: PackedVector2Array, kind: int, rect: Rect2) -> void:
 	# Grass, parks and residential blocks show the ground shader's varied grass,

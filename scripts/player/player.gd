@@ -68,6 +68,11 @@ var action_lock: float = 0.0
 
 var look_yaw: float = 0.0
 var look_pitch: float = -0.18
+## Pause-menu look settings (persisted by Game): additive FOV in degrees,
+## look sensitivity multiplier and Y invert for mouse/touch/stick look.
+var fov_offset: float = 0.0
+var look_sensitivity: float = 1.0
+var invert_look: bool = false
 var facing_yaw: float = 0.0
 var grounded: bool = true
 var sprinting: bool = false
@@ -512,9 +517,9 @@ func toggle_cover() -> void:
 func add_touch_look(delta_px: Vector2) -> void:
 	if not active_on_foot:
 		return
-	var sens: float = MOUSE_SENSITIVITY * 1.15
+	var sens: float = MOUSE_SENSITIVITY * 1.15 * look_sensitivity
 	look_yaw -= delta_px.x * sens
-	look_pitch = clampf(look_pitch - delta_px.y * sens, PITCH_MIN, PITCH_MAX)
+	look_pitch = clampf(look_pitch - delta_px.y * sens * (-1.0 if invert_look else 1.0), PITCH_MIN, PITCH_MAX)
 	# a finger drag behaves like the right stick: the view eases back on release
 	_look_idle = 0.0
 	_look_auto = true
@@ -529,8 +534,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var motion: InputEventMouseMotion = event as InputEventMouseMotion
 	if motion != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		look_yaw -= motion.relative.x * MOUSE_SENSITIVITY
-		look_pitch = clampf(look_pitch - motion.relative.y * MOUSE_SENSITIVITY, PITCH_MIN, PITCH_MAX)
+		look_yaw -= motion.relative.x * MOUSE_SENSITIVITY * look_sensitivity
+		look_pitch = clampf(look_pitch - motion.relative.y * MOUSE_SENSITIVITY * look_sensitivity * (-1.0 if invert_look else 1.0), PITCH_MIN, PITCH_MAX)
 		# mouse look stays where you put it; only stick and touch let go
 		_look_auto = false
 
@@ -668,9 +673,9 @@ func _update_look_stick(delta: float) -> void:
 		_look_idle = 0.0
 		_look_auto = true
 		if absf(lx) > 0.01:
-			look_yaw -= lx * STICK_LOOK_SPEED * delta
+			look_yaw -= lx * STICK_LOOK_SPEED * delta * look_sensitivity
 		if absf(ly) > 0.01:
-			look_pitch = clampf(look_pitch + ly * STICK_LOOK_SPEED * 0.7 * delta, PITCH_MIN, PITCH_MAX)
+			look_pitch = clampf(look_pitch + ly * STICK_LOOK_SPEED * 0.7 * delta * look_sensitivity * (-1.0 if invert_look else 1.0), PITCH_MIN, PITCH_MAX)
 		return
 	if not _look_auto or aiming:
 		return
@@ -1216,9 +1221,19 @@ func _fire_weapon(w: WeaponDef, drive_by: bool) -> void:
 	var base_dir: Vector3 = (aim_point - muzzle).normalized()
 	if base_dir.length_squared() < 0.01:
 		base_dir = -camera.global_transform.basis.z
+	var snapped_this_shot: bool = false
+	if not drive_by and people != null:
+		var snap: Dictionary = people.snap_target(muzzle, base_dir, 95.0, 1.3 if aiming else 0.85)
+		if not snap.is_empty():
+			var to_center: Vector3 = ((snap["center"] as Vector3) - muzzle).normalized()
+			if to_center.length_squared() > 0.01:
+				base_dir = to_center
+				snapped_this_shot = true
 	if w.id == "shotgun":
 		spread = minf(spread, 0.075 + _spread_bloom) if aiming else 0.10 + _spread_bloom
 	spread = minf(spread, 0.16)
+	if snapped_this_shot:
+		spread *= 0.45
 	var any_ped_hit: bool = false
 	var pellets: int = maxi(1, w.pellets)
 	for pellet in range(pellets):
@@ -1494,6 +1509,7 @@ func _update_camera(delta: float) -> void:
 	var target_fov: float = 56.0 if aiming else (74.0 if sprinting else 70.0)
 	if focus_active:
 		target_fov -= 6.0
+	target_fov = clampf(target_fov + fov_offset, 50.0, 100.0)
 	if dying:
 		target_fov = lerpf(target_fov, 60.0, dying_k)
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-10.0 * delta))

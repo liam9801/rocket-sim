@@ -144,6 +144,7 @@ const CRASH_COOLDOWN: float = 0.35
 const DAMAGE_BUCKET: float = 12.0
 const LIGHT_DAMAGE: float = 65.0
 const MAX_FX: int = 44
+const MAX_FX_POOL: int = 24
 
 var paint_color: Color = Color(0.62, 0.07, 0.08)
 
@@ -221,10 +222,25 @@ var _door_target: float = 0.0
 var _door_hold: float = 0.0
 var _body_instance: MeshInstance3D = null
 var _damage_bucket: int = 0
+## Damage mesh rebuilds are deferred and coalesced: rebuilding the whole
+## lofted body inside the crash moment caused a sharp FPS dip on iPad.
+var _pending_damage_bucket: int = -1
+var _damage_rebuild_t: float = 0.0
+var _headlight_pool: MeshInstance3D = null
+## Per-car handling profile multipliers (1.0 = Liam's own car). Set when a
+## traffic/police car is stolen: styles handle differently, GTA-style.
+var handling_power: float = 1.0
+var handling_ratio: float = 1.0
+var handling_grip: float = 1.0
+var handling_steer: float = 1.0
 var _contact_impact: float = 0.0
 var _contact_point: Vector3 = Vector3.ZERO
 var _contact_normal: Vector3 = Vector3.UP
 var _fx: Array[Dictionary] = []
+## Pooled spark/puff instances, reused instead of allocating a node per
+## spark (floor scrapes can spawn ~100/s while sliding).
+var _spark_pool: Array[MeshInstance3D] = []
+var _puff_pool: Array[MeshInstance3D] = []
 ## Sparks thrown so far. The self-test reads it to check floor scrapes.
 var fx_sparks_spawned: int = 0
 ## Torque-cut time chosen by the last `auto_shift()` call, seconds.
@@ -237,6 +253,8 @@ var _fx_spark_mesh: BoxMesh = null
 var _fx_puff_mesh: QuadMesh = null
 var _smoke_timer: float = 0.0
 var _tyre_smoke_timer: float = 0.0
+var _exhaust_timer: float = 0.0
+var _horn_cd: float = 0.0
 ## Dark tyre strips on the road while the rear wheels slide.
 var _skid: SkidMarks = null
 var _skid_timer: float = 0.0
@@ -336,11 +354,12 @@ func _ready() -> void:
 	for side: float in [-1.0, 1.0]:
 		var light: SpotLight3D = SpotLight3D.new()
 		light.position = Vector3(0.52 * side, 0.60, -2.05)
-		light.rotation_degrees = Vector3(-6.0, 0.0, 0.0)
-		light.spot_range = 55.0
-		light.spot_angle = 32.0
-		light.light_energy = 3.0
-		light.light_color = Color(0.92, 0.95, 1.0)
+		light.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
+		light.spot_range = 80.0
+		light.spot_angle = 40.0
+		light.spot_attenuation = 0.65
+		light.light_energy = 6.5
+		light.light_color = Color(1.0, 0.94, 0.82)
 		light.shadow_enabled = false
 		light.visible = false
 		add_child(light)
@@ -422,6 +441,7 @@ func respawn() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_update_damage_rebuild(delta)
 	_move_velocity = linear_velocity
 	_update_road_floor()
 	_read_input(delta)
@@ -475,6 +495,7 @@ func _physics_process(delta: float) -> void:
 	_update_fx(delta)
 	_update_tyre_fx(delta)
 	_update_damage_fx(delta)
+	_update_exhaust(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, slip_amount, speed_mps, gear)
 		_audio.set_rain(road_wetness)
@@ -660,9 +681,29 @@ func _refresh_damage_state(force: bool = false) -> void:
 
 func _refresh_body_damage(force: bool = false) -> void:
 	var bucket: int = clampi(int(floor(damage / DAMAGE_BUCKET)), 0, 8)
-	if not force and bucket == _damage_bucket:
+	if force:
+		_pending_damage_bucket = -1
+		_damage_bucket = bucket
+		if _body_instance != null and is_instance_valid(_body_instance):
+			_body_instance.mesh = CarMesh.build_body(paint_color, damage)
 		return
-	_damage_bucket = bucket
+	if bucket == _damage_bucket and _pending_damage_bucket < 0:
+		return
+	# Defer: a hard crash can cross several damage buckets in a burst, and
+	# rebuilding the lofted body mesh synchronously in that moment caused
+	# a sharp FPS dip on iPad. Coalesce into one rebuild just after.
+	_pending_damage_bucket = bucket
+	_damage_rebuild_t = 0.22
+
+
+func _update_damage_rebuild(delta: float) -> void:
+	if _pending_damage_bucket < 0:
+		return
+	_damage_rebuild_t -= delta
+	if _damage_rebuild_t > 0.0:
+		return
+	_damage_bucket = _pending_damage_bucket
+	_pending_damage_bucket = -1
 	if _body_instance != null and is_instance_valid(_body_instance):
 		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
 
@@ -735,10 +776,40 @@ func set_paint(color: Color) -> void:
 
 
 ## Take over a stolen traffic / police car: same physics car, new paint and spot.
-func adopt_stolen(spawn_t: Transform3D, new_paint: Color) -> void:
+## Handling profiles: 0 sedan (Liam's car), 1 hatchback, 2 SUV/wagon,
+## 3 ute, 4 police interceptor. Power / gearing / grip / steering.
+func apply_handling_profile(profile: int) -> void:
+	handling_power = 1.0
+	handling_ratio = 1.0
+	handling_grip = 1.0
+	handling_steer = 1.0
+	match profile:
+		1:
+			handling_power = 0.95
+			handling_ratio = 0.94
+			handling_grip = 1.05
+			handling_steer = 1.08
+		2:
+			handling_power = 0.93
+			handling_ratio = 1.07
+			handling_grip = 0.96
+			handling_steer = 0.92
+		3:
+			handling_power = 1.03
+			handling_grip = 0.90
+			handling_steer = 0.95
+		4:
+			handling_power = 1.18
+			handling_ratio = 0.94
+			handling_grip = 1.08
+			handling_steer = 1.05
+
+
+func adopt_stolen(spawn_t: Transform3D, new_paint: Color, profile: int = 0) -> void:
 	paint_color = new_paint
 	_spawn = spawn_t
 	respawn()
+	apply_handling_profile(profile)
 	global_transform = spawn_t
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
@@ -784,7 +855,7 @@ func _read_input(delta: float) -> void:
 		var v_fwd: float = linear_velocity.dot(-global_transform.basis.z)
 		var v_max: float = clampf(
 			atan(WHEELBASE * STEER_LATERAL_REF / maxf(absf(v_fwd) * absf(v_fwd), 9.0)),
-			0.06, MAX_STEER)
+			0.06, MAX_STEER * handling_steer)
 		_steer_angle = move_toward(_steer_angle, v_max * steer_input, 3.0 * delta)
 		return
 	throttle = maxf(Input.get_action_strength("accelerate"), touch_throttle)
@@ -793,6 +864,9 @@ func _read_input(delta: float) -> void:
 		Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
 		+ touch_steer_left - touch_steer_right, -1.0, 1.0)
 	handbrake = Input.is_action_pressed("handbrake") or touch_handbrake
+	_horn_cd = maxf(0.0, _horn_cd - delta)
+	if _horn_cd <= 0.0 and Input.is_physical_key_pressed(KEY_G):
+		_try_horn()
 
 	var forward_speed: float = linear_velocity.dot(-global_transform.basis.z)
 	var speed_abs: float = absf(forward_speed)
@@ -800,7 +874,7 @@ func _read_input(delta: float) -> void:
 	# at highway speed so the tyres sit near their peak slip angle.
 	var max_steer: float = clampf(
 		atan(WHEELBASE * STEER_LATERAL_REF / maxf(speed_abs * speed_abs, 9.0)),
-		0.06, MAX_STEER)
+		0.06, MAX_STEER * handling_steer)
 	# Ease the wheel toward the target instead of snapping to full lock, and
 	# let it self-centre a little faster when the stick is released.
 	var steer_rate: float = lerpf(STEER_RATE_LOW, STEER_RATE_HIGH, clampf(speed_abs / 38.0, 0.0, 1.0))
@@ -874,18 +948,20 @@ func _update_drivetrain(delta: float) -> void:
 		if chosen != gear:
 			gear = chosen
 			_shift_timer = _auto_shift_time
+			_exhaust_timer = 0.0  # pop a puff on the shift point (handled in _update_exhaust)
 
 	var limiter: float = clampf((REDLINE_RPM + 40.0 - rpm) / 160.0, 0.0, 1.0)
 	_axle_torque = 0.0
 	if gear == -1:
 		if _shift_timer <= 0.0:
-			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter
+			var reverse_torque: float = PEAK_TORQUE * _torque_curve(rpm) * brake_input * limiter * handling_power
 			_axle_torque = -reverse_torque * REVERSE_RATIO * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 	else:
 		var engine_torque: float = PEAK_TORQUE * _torque_curve(rpm) * throttle * limiter
 		# Traction control trims engine torque when the rear tyres overspeed.
 		engine_torque *= 1.0 - clampf(_tcs_cut, 0.0, 0.95)
 		engine_torque *= power_factor()
+		engine_torque *= handling_power
 		_axle_torque = engine_torque * ratio * FINAL_DRIVE * DRIVETRAIN_EFFICIENCY
 		if _shift_timer > 0.0:
 			_axle_torque = 0.0
@@ -965,8 +1041,8 @@ func kickdown_target_gear(current_gear: int, pedal: float, road_wheel_rpm: float
 
 func _current_ratio() -> float:
 	if gear == -1:
-		return -REVERSE_RATIO
-	return GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)]
+		return -REVERSE_RATIO * handling_ratio
+	return GEAR_RATIOS[clampi(gear - 1, 0, GEAR_RATIOS.size() - 1)] * handling_ratio
 
 
 func _torque_curve(rpm_value: float) -> float:
@@ -1112,7 +1188,7 @@ func _update_tyres(delta: float) -> void:
 		var label: String = String(surface.get("label", "asphalt"))
 		var loose: bool = label == "grass" or label == "gravel"
 		var sealed: bool = not loose
-		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP
+		var mu: float = float(surface.get("grip", 0.98)) * TYRE_GRIP * handling_grip
 		var wet_grip: float = lerpf(1.0, 0.86, wet)
 		if sealed:
 			# Aquaplaning: standing water costs grip at high speed.
@@ -1277,7 +1353,9 @@ func set_headlights(enabled: bool) -> void:
 		var light: SpotLight3D = _headlights[i]
 		var broken: bool = damage >= LIGHT_DAMAGE and i == 0
 		light.visible = enabled and not broken
-		light.light_energy = 3.0 * dim
+		light.light_energy = 6.5 * dim
+	if _headlight_pool != null and is_instance_valid(_headlight_pool):
+		_headlight_pool.visible = enabled
 
 
 func toggle_headlights() -> void:
@@ -1315,6 +1393,41 @@ func _build_fx() -> void:
 	# small sphere, with a round alpha mask so the edge fades out.
 	_fx_puff_mesh = QuadMesh.new()
 	_fx_puff_mesh.size = Vector2(0.62, 0.62)
+	# Fake headlight pool on the road ahead (additive, no light cost):
+	# keeps the lit stretch readable past where the spotlights fade.
+	var pool_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pool_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pool_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pool_mat.albedo_texture = CarMesh.beam_texture()
+	pool_mat.albedo_color = Color(1.0, 0.9, 0.7, 0.34)
+	var pool_st: SurfaceTool = SurfaceTool.new()
+	pool_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p_nl: Vector3 = Vector3(-1.2, 0.05, -2.1)
+	var p_nr: Vector3 = Vector3(1.2, 0.05, -2.1)
+	var p_fr: Vector3 = Vector3(1.2, 0.05, -10.5)
+	var p_fl: Vector3 = Vector3(-1.2, 0.05, -10.5)
+	pool_st.set_uv(Vector2(0.0, 1.0))
+	pool_st.add_vertex(p_nl)
+	pool_st.set_uv(Vector2(1.0, 1.0))
+	pool_st.add_vertex(p_nr)
+	pool_st.set_uv(Vector2(1.0, 0.0))
+	pool_st.add_vertex(p_fr)
+	pool_st.set_uv(Vector2(0.0, 1.0))
+	pool_st.add_vertex(p_nl)
+	pool_st.set_uv(Vector2(1.0, 0.0))
+	pool_st.add_vertex(p_fr)
+	pool_st.set_uv(Vector2(0.0, 0.0))
+	pool_st.add_vertex(p_fl)
+	_headlight_pool = MeshInstance3D.new()
+	_headlight_pool.name = "HeadlightPool"
+	_headlight_pool.mesh = pool_st.commit()
+	_headlight_pool.material_override = pool_mat
+	_headlight_pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_headlight_pool.visible = false
+	add_child(_headlight_pool)
 
 
 ## Soft oval contact shadow under the car. Low quality has no sun shadows, so
@@ -1440,47 +1553,87 @@ func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
 	return mat
 
 
-func _add_fx_node(node: Node3D, pos: Vector3, ttl: float, velocity: Vector3, gravity: float, grow: float, spin: Vector3, drag: float) -> void:
+func _add_fx_node(node: Node3D, pos: Vector3, ttl: float, velocity: Vector3, gravity: float, grow: float, spin: Vector3, drag: float, kind: String = "puff") -> void:
 	if _fx.size() >= MAX_FX:
 		var oldest: Dictionary = _fx.pop_front() as Dictionary
 		var old_node: Node3D = oldest.get("node") as Node3D
 		if old_node != null and is_instance_valid(old_node):
-			old_node.queue_free()
-	var parent: Node = get_parent()
-	if parent == null:
-		parent = self
-	parent.add_child(node)
+			_recycle_fx(old_node, String(oldest.get("kind", "puff")))
+	if node.get_parent() == null:
+		var parent: Node = get_parent()
+		if parent == null:
+			parent = self
+		parent.add_child(node)
+	node.visible = true
 	node.top_level = true
 	node.global_position = pos
 	_fx.append({
 		"node": node, "ttl": ttl, "life": ttl, "vel": velocity,
 		"gravity": gravity, "grow": grow, "spin": spin, "drag": drag,
-		"base_scale": node.scale,
+		"base_scale": node.scale, "kind": kind,
 	})
+
+
+func _recycle_fx(node: Node3D, kind: String) -> void:
+	var inst: MeshInstance3D = node as MeshInstance3D
+	if inst == null or not is_instance_valid(inst):
+		return
+	inst.visible = false
+	inst.scale = Vector3.ONE
+	var pool: Array[MeshInstance3D] = _spark_pool if kind == "spark" else _puff_pool
+	if pool.size() < MAX_FX_POOL:
+		pool.append(inst)
+	else:
+		inst.queue_free()
+
+
+func _take_fx(kind: String) -> MeshInstance3D:
+	var pool: Array[MeshInstance3D] = _spark_pool if kind == "spark" else _puff_pool
+	while not pool.is_empty():
+		var inst: MeshInstance3D = pool.pop_back() as MeshInstance3D
+		if inst != null and is_instance_valid(inst):
+			return inst
+	return null
+
+
+## Prime the crash-effect shaders and pools at spawn (underground and
+## unseen) so the first real crash does not hitch on shader compilation
+## or node allocation. Called by Game once the car is placed at spawn.
+func warmup_fx() -> void:
+	var below: Vector3 = global_position + Vector3(0.0, -3.0, 0.0)
+	_spawn_spark(below, Vector3.ZERO, 1.0, 0.5)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_dust_mat, 0.5, 0.0)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_smoke_mat, 0.5, 0.0)
+	_spawn_smoke_puff(below, Vector3.ZERO, 1.0, _fx_engine_mat, 0.5, 0.0)
 
 
 func _spawn_smoke_puff(pos: Vector3, velocity: Vector3, scale: float, material: StandardMaterial3D, ttl: float, grow: float) -> void:
 	if _fx_puff_mesh == null:
 		return
-	var puff: MeshInstance3D = MeshInstance3D.new()
-	puff.mesh = _fx_puff_mesh
+	var puff: MeshInstance3D = _take_fx("puff")
+	if puff == null:
+		puff = MeshInstance3D.new()
+		puff.mesh = _fx_puff_mesh
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	puff.material_override = material
-	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	puff.scale = Vector3.ONE * scale
-	_add_fx_node(puff, pos, ttl, velocity, -0.55, grow, Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)), 1.4)
+	puff.rotation = Vector3.ZERO
+	_add_fx_node(puff, pos, ttl, velocity, -0.55, grow, Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)), 1.4, "puff")
 
 
 func _spawn_spark(pos: Vector3, velocity: Vector3, scale: float, ttl: float) -> void:
 	if _fx_spark_mesh == null:
 		return
 	fx_sparks_spawned += 1
-	var spark: MeshInstance3D = MeshInstance3D.new()
-	spark.mesh = _fx_spark_mesh
+	var spark: MeshInstance3D = _take_fx("spark")
+	if spark == null:
+		spark = MeshInstance3D.new()
+		spark.mesh = _fx_spark_mesh
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spark.material_override = _fx_spark_mat
-	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spark.scale = Vector3.ONE * scale
 	spark.rotation = Vector3(randf_range(0.0, TAU), randf_range(0.0, TAU), randf_range(0.0, TAU))
-	_add_fx_node(spark, pos, ttl, velocity, 9.0, 0.0, Vector3(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0), randf_range(-12.0, 12.0)), 0.4)
+	_add_fx_node(spark, pos, ttl, velocity, 9.0, 0.0, Vector3(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0), randf_range(-12.0, 12.0)), 0.4, "spark")
 
 
 func _spawn_crash_fx(point: Vector3, normal: Vector3, strength: float) -> void:
@@ -1506,7 +1659,7 @@ func _update_fx(delta: float) -> void:
 		var ttl: float = float(entry["ttl"]) - delta
 		if ttl <= 0.0 or node == null or not is_instance_valid(node):
 			if node != null and is_instance_valid(node):
-				node.queue_free()
+				_recycle_fx(node, String(entry.get("kind", "puff")))
 			_fx.remove_at(i)
 			continue
 		entry["ttl"] = ttl
@@ -1532,7 +1685,7 @@ func _clear_fx() -> void:
 	for entry: Dictionary in _fx:
 		var node: Node3D = entry.get("node") as Node3D
 		if node != null and is_instance_valid(node):
-			node.queue_free()
+			_recycle_fx(node, String(entry.get("kind", "puff")))
 	_fx.clear()
 
 
@@ -1576,6 +1729,35 @@ func _update_tyre_fx(delta: float) -> void:
 	var mat: StandardMaterial3D = _fx_dust_mat if dust else _fx_smoke_mat
 	var vel: Vector3 = linear_velocity * 0.12 + Vector3(randf_range(-0.5, 0.5), randf_range(0.35, 0.85), randf_range(-0.5, 0.5))
 	_spawn_smoke_puff(pos, vel, randf_range(0.45, 0.75), mat, randf_range(0.40, 0.60), 2.0)
+
+
+## Subtle exhaust puffs while the engine works: gentle streaks at low
+## speed revs, denser puffs when pushing hard. Shift points pop one.
+func _update_exhaust(delta: float) -> void:
+	if flooded:
+		return
+	_exhaust_timer = maxf(0.0, _exhaust_timer - delta)
+	if _exhaust_timer > 0.0:
+		return
+	var speed_now: float = absf(Vector2(linear_velocity.x, linear_velocity.z).length())
+	var load: float = clampf(throttle * 0.7 + (rpm - IDLE_RPM) / maxf(1.0, REDLINE_RPM - IDLE_RPM) * 0.3, 0.0, 1.0)
+	if load < 0.12 and speed_now > 0.5:
+		return
+	_exhaust_timer = lerpf(0.30, 0.07, load)
+	var pos: Vector3 = global_transform * Vector3(0.48, 0.32, 2.15)
+	var back: Vector3 = -global_transform.basis.z
+	var vel: Vector3 = back * (1.6 + load * 2.4) + linear_velocity * 0.25 + Vector3.UP * 0.55 + Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2))
+	_spawn_smoke_puff(pos, vel, lerpf(0.12, 0.22, load), _fx_smoke_mat, 0.55, 1.5)
+
+
+## One blast of the horn (G): positional 3D, rate-limited. Returns false
+## while the cooldown from the last blast is still running.
+func _try_horn() -> bool:
+	if _horn_cd > 0.0:
+		return false
+	_horn_cd = 0.85
+	Sfx.play(self, "horn", -4.0, 1.0)
+	return true
 
 
 func _update_damage_fx(delta: float) -> void:

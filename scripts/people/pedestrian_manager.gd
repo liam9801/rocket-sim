@@ -29,6 +29,11 @@ const PANTS: Array[Color] = [
 	Color(0.07, 0.08, 0.10), Color(0.12, 0.14, 0.18), Color(0.18, 0.17, 0.15),
 	Color(0.09, 0.10, 0.12), Color(0.22, 0.24, 0.27),
 ]
+## Bright running kit for the bay-path joggers.
+const JOG_KIT: Array[Color] = [
+	Color(0.92, 0.45, 0.10), Color(0.15, 0.75, 0.85), Color(0.95, 0.82, 0.15),
+	Color(0.85, 0.20, 0.45), Color(0.30, 0.85, 0.45), Color(0.95, 0.95, 0.95),
+]
 const SKINS: Array[Color] = [
 	Color(0.78, 0.58, 0.46), Color(0.66, 0.46, 0.34), Color(0.88, 0.69, 0.56),
 	Color(0.52, 0.35, 0.25), Color(0.74, 0.55, 0.42),
@@ -51,6 +56,7 @@ const TALK_LINES: Array[String] = [
 
 var player: Player
 var car: Car
+var sky: SkyController
 ## Cap on walking civilians. The 30 FPS governor lowers it on weak devices.
 var max_civilians: int = MAX_CIVILIANS
 
@@ -188,8 +194,11 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 	if spot.is_empty():
 		return false
 	var node: PedMesh = PedMesh.new()
+	var is_jogger: bool = randf() < 0.10
+	var jacket_col: Color = JOG_KIT[randi() % JOG_KIT.size()] if is_jogger else JACKETS[randi() % JACKETS.size()]
+	var pants_col: Color = Color(0.10, 0.10, 0.12) if is_jogger else PANTS[randi() % PANTS.size()]
 	node.setup(
-		JACKETS[randi() % JACKETS.size()], PANTS[randi() % PANTS.size()],
+		jacket_col, pants_col,
 		SKINS[randi() % SKINS.size()], HAIRS[randi() % HAIRS.size()], false,
 		randi() % 4, randi()
 	)
@@ -203,7 +212,7 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 	var yaw: float = atan2(-dir_vec.x, -dir_vec.y)
 	node.position = Vector3(pos.x, WorldData.driving_surface_height(pos), pos.y)
 	node.rotation.y = yaw
-	var walk_speed: float = randf_range(1.15, 1.65)
+	var walk_speed: float = randf_range(2.5, 3.2) if is_jogger else randf_range(1.15, 1.65)
 	_peds.append({
 		"node": node, "kind": "civilian", "road": road, "road_index": int(spot["index"]),
 		"offset": float(spot["offset"]), "dir": float(spot["dir"]), "side": float(spot["side"]),
@@ -293,7 +302,9 @@ func _physics_process(delta: float) -> void:
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = SPAWN_INTERVAL
-		if civilian_count() < max_civilians:
+		var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
+		var cap_now: int = maxi(2, int(round(float(max_civilians) * lerpf(1.0, 0.30, night_now))))
+		if civilian_count() < cap_now:
 			_spawn_civilian(origin, 30.0, 92.0)
 	_update_fx(delta)
 
@@ -591,6 +602,30 @@ func apply_melee(index: int, from_pos: Vector3, damage: float) -> void:
 	if not bool(p["reported"]):
 		p["reported"] = true
 		crime.emit(2 if is_cop else 1, "Assault")
+
+
+## Best ped centre near a shot direction within `radius_m` of the line,
+## returned as a 3D aim point (or empty). Used for aim assist.
+func snap_target(from: Vector3, dir: Vector3, max_dist: float, radius_m: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_t: float = max_dist
+	var best_err: float = radius_m
+	for i in range(_peds.size()):
+		var p: Dictionary = _peds[i]
+		if String(p["state"]) == "down":
+			continue
+		var pos: Vector2 = p["pos"] as Vector2
+		var center: Vector3 = Vector3(pos.x, WorldData.driving_surface_height(pos) + 1.1, pos.y)
+		var oc: Vector3 = center - from
+		var t: float = oc.dot(dir)
+		if t < 0.0 or t > max_dist:
+			continue
+		var err: float = (from + dir * t).distance_to(center)
+		if err <= best_err and t < best_t:
+			best_err = err
+			best_t = t
+			best = {"index": i, "center": center, "distance": t}
+	return best
 
 
 func raycast_hit(from: Vector3, dir: Vector3, max_dist: float) -> Dictionary:

@@ -4,6 +4,9 @@ extends Control
 ## glow gold and pulse.
 
 var stars: int = 0
+## True while a police officer can see Liam: stars burn steady gold.
+## While the police are searching, GTA-style, the stars flash grey.
+var spotted: bool = true
 var _t: float = 0.0
 var _redraw_acc: float = 0.0
 
@@ -27,7 +30,12 @@ func _draw() -> void:
 	for i in range(5):
 		var cx: float = size.x - 18.0 - float(4 - i) * slot
 		var center: Vector2 = Vector2(cx, cy)
-		if i < stars:
+		if i < stars and not spotted:
+			var flash: float = 0.5 + 0.5 * sin(_t * 9.0 + float(i) * 0.4)
+			var scol: Color = Color(1.0, 0.84, 0.28).lerp(Color(0.72, 0.76, 0.84), flash)
+			draw_colored_polygon(_star_points(center, 14.5, 6.2), scol)
+			draw_polyline(_star_outline(center, 14.5, 6.2), Color(1.0, 1.0, 1.0, 0.55), 1.5, true)
+		elif i < stars:
 			var pulse: float = 0.84 + 0.16 * sin(_t * 5.0 + float(i) * 0.5)
 			var glow: Color = Color(1.0, 0.78, 0.2, 0.22 * pulse)
 			draw_circle(center, 17.0, glow)
