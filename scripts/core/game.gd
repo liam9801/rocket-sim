@@ -3933,10 +3933,10 @@ func _selftest_graphics() -> bool:
 	var fxaa_ok: bool = get_viewport().screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA \
 		or int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
 	var aniso_ok: bool = false
-	var proj_cfg := ConfigFile.new()
-	if proj_cfg.load("res://project.godot") == OK:
-		fxaa_ok = fxaa_ok or int(proj_cfg.get_value("rendering", "anti_aliasing/quality/screen_space_aa", 0)) == 1
-		aniso_ok = int(proj_cfg.get_value("rendering", "textures/default_filters/anisotropic_filtering_level", 0)) == 2
+	var proj_text: String = FileAccess.get_file_as_string("res://project.godot")
+	fxaa_ok = fxaa_ok or proj_text.contains("anti_aliasing/quality/screen_space_aa=1")
+	aniso_ok = proj_text.contains("textures/default_filters/anisotropic_filtering_level=2")
+	print("SELFTEST projfile fxaa_at=%d aniso_at=%d len=%d" % [proj_text.find("screen_space_aa"), proj_text.find("anisotropic_filtering_level"), proj_text.length()])
 	var saved_tier: int = _quality_tier
 	_apply_quality_tier(QUALITY_HIGH)
 	var msaa_high_ok: bool = get_viewport().msaa_3d != Viewport.MSAA_DISABLED
