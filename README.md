@@ -357,10 +357,13 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   contacts: hitting a wall, fence, pole or another car adds damage, crumples
   the nose, tail, sides and corners of the body mesh, and plays a crunch,
   sparks, dust or smoke and camera shake. Damage rebuilds the body mesh only
-  every 12 damage points. Above 30 damage the car pulls to one side, above 35
+  every 12 damage points, deferred and coalesced to just after the hits
+  so a crash does not hitch rebuilding the mesh mid-impact. Above 30 damage the car pulls to one side, above 35
   the lights dim, above 55 the engine smokes and loses power, and at 65 one
   headlight breaks. Tyre smoke, crash sparks and engine smoke use a capped
-  pool of 44 simple meshes (no particle systems). Smoke and dust are soft
+  pool of 44 simple meshes (no particle systems), pooled and reused
+  instead of allocating a node per spark, with shaders warmed up at spawn
+  so the first crash does not hitch on compilation. Smoke and dust are soft
   camera-facing quads with a round alpha mask (two triangles each, instead of
   small spheres), and the car paints draw a fresnel rim light so the body
   catches light on its curves. A dark contact shadow sits under the car on the
@@ -773,8 +776,10 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   quad each; skid marks stop at 240 strips and rebuild only while sliding.
 - **30 FPS governor.** `_update_performance` in `scripts/core/game.gd` counts
   real frames over 0.5 s windows (wall clock, so slow-motion moments do not
-  fool it) and ignores the first second after a quality change while chunks
-  stream in. Below the low threshold (29 FPS unlocked, 26.5 FPS on
+  fool it) and stays hands-off for 8 s after a quality change or first
+  load (up to 25 s while stationary chunk streaming drains, and 6 s after
+  teleports/respawns), so transient build hitches do not slash the render
+  scale and then take a minute of slow steps to recover. Below the low threshold (29 FPS unlocked, 26.5 FPS on
   locked-30 touch devices, where window counts jitter around the cap) it
   lowers the 3D render scale at once (drop is `(30 - fps) * 0.012`, clamped
   to 0.05-0.16, floor 35 %). At the floor, Low and Balanced step through 3
@@ -786,8 +791,8 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   Low) and says so. Between the low and relax thresholds it holds the
   current settings, so the frame rate stays steady. It climbs back only
   after 4 s above 42 FPS unlocked (8 s above 50 FPS to give back view
-  distance), or after 6-8 s of steadily holding the 30 FPS cap on locked
-  touch devices. Traffic evade/follow decisions and police sight raycasts
+  distance), or after 4-5 s of steadily holding the 30 FPS cap on locked
+  touch devices (scale returns in +0.04 steps every 4 s there). Traffic evade/follow decisions and police sight raycasts
   run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
   pedestrians re-check their footpath side at about 5 Hz, which frees CPU
   for the frame budget. Base 3D render scale is 55 % on Low, 66 % on touch
