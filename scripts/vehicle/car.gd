@@ -259,6 +259,7 @@ var _fx_spark_mesh: BoxMesh = null
 var _fx_puff_mesh: QuadMesh = null
 var _smoke_timer: float = 0.0
 var _tyre_smoke_timer: float = 0.0
+var _spray_timer: float = 0.0
 var _exhaust_timer: float = 0.0
 var _horn_cd: float = 0.0
 ## Dark tyre strips on the road while the rear wheels slide.
@@ -500,6 +501,7 @@ func _physics_process(delta: float) -> void:
 	_update_floor_scrape(delta)
 	_update_fx(delta)
 	_update_tyre_fx(delta)
+	_update_spray(delta)
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
 	if _audio != null:
@@ -1619,7 +1621,30 @@ func fx_graphics_ok() -> bool:
 			_touching[i] = saved_touch[i]
 			_contact_offset[i] = saved_off[i]
 		_wheel_load = saved_load
-	return puff_ok and blob_ok and skid_ok
+	var spray_ok: bool = false
+	if _fx.size() < MAX_FX:
+		var saved_wet: float = road_wetness
+		var saved_vel: Vector3 = linear_velocity
+		var saved_spray_timer: float = _spray_timer
+		var spray_touch: Array[bool] = [_touching[0], _touching[1], _touching[2], _touching[3]]
+		var spray_load: PackedFloat32Array = PackedFloat32Array(_wheel_load)
+		var fx_before: int = _fx.size()
+		road_wetness = 1.0
+		_spray_timer = 0.0
+		_touching[2] = true
+		_touching[3] = true
+		_wheel_load[2] = 400.0
+		_wheel_load[3] = 400.0
+		linear_velocity = -global_transform.basis.z * 15.0
+		_update_spray(0.016)
+		spray_ok = _fx.size() == fx_before + 1
+		road_wetness = saved_wet
+		linear_velocity = saved_vel
+		_spray_timer = saved_spray_timer
+		for i in range(4):
+			_touching[i] = spray_touch[i]
+		_wheel_load = spray_load
+	return puff_ok and blob_ok and skid_ok and spray_ok
 
 
 func _fx_material(color: Color, alpha: float) -> StandardMaterial3D:
@@ -1813,6 +1838,33 @@ func _update_tyre_fx(delta: float) -> void:
 	var mat: StandardMaterial3D = _fx_dust_mat if dust else _fx_smoke_mat
 	var vel: Vector3 = linear_velocity * 0.12 + Vector3(randf_range(-0.5, 0.5), randf_range(0.35, 0.85), randf_range(-0.5, 0.5))
 	_spawn_smoke_puff(pos, vel, randf_range(0.45, 0.75), mat, randf_range(0.40, 0.60), 2.0)
+
+
+## Rooster-tail spray off the rear wheels on a wet road: faint mist
+## thrown back and up once the surface is soaked and speed builds.
+func _update_spray(delta: float) -> void:
+	if flooded:
+		return
+	_spray_timer = maxf(0.0, _spray_timer - delta)
+	if _spray_timer > 0.0 or road_wetness < 0.55:
+		return
+	var speed_mps: float = Vector2(linear_velocity.x, linear_velocity.z).length()
+	if speed_mps < 7.0:
+		return
+	var wheel: int = -1
+	if _touching[2] and _wheel_load[2] > 20.0:
+		wheel = 2
+	elif _touching[3] and _wheel_load[3] > 20.0:
+		wheel = 3
+	if wheel < 0:
+		return
+	_spray_timer = 0.05
+	var pos: Vector3 = global_position + _contact_offset[wheel] + Vector3(0.0, 0.12, 0.0)
+	var rear: Vector3 = global_transform.basis.z
+	rear.y = 0.0
+	var vel: Vector3 = rear.normalized() * speed_mps * 0.14 + linear_velocity * 0.22 \
+		+ Vector3(randf_range(-0.4, 0.4), randf_range(0.5, 1.0), randf_range(-0.4, 0.4))
+	_spawn_smoke_puff(pos, vel, randf_range(0.40, 0.70), _fx_dust_mat, randf_range(0.35, 0.55), 2.4)
 
 
 ## Subtle exhaust puffs while the engine works: gentle streaks at low

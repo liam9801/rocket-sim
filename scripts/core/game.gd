@@ -4095,14 +4095,20 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_lamp_flicker(0.42)
 	var flick_ok: bool = is_equal_approx(float(WorldMaterials.glow().get_shader_parameter("flicker_amount")), 0.42)
 	WorldMaterials.set_lamp_flicker(1.0)
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s atlas_ms=%.1f" % [
+	# Rainbow strength reaches the sky shader.
+	sky_controller._rainbow = 0.8
+	sky_controller.apply()
+	var rainbow_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("rainbow")), 0.8)
+	sky_controller._rainbow = 0.0
+	sky_controller.apply()
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

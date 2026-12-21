@@ -16,6 +16,7 @@ uniform float cloud_amount : hint_range(0.0, 1.0) = 0.42;
 uniform float cloud_sharpness : hint_range(0.0, 1.0) = 0.5;
 uniform float cloud_speed = 0.0035;
 uniform float star_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float rainbow : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
@@ -107,6 +108,26 @@ void sky() {
 		float limb = clamp((md - 0.99920) / 0.00070, 0.0, 1.0);
 		col += vec3(0.80, 0.86, 1.0) * disc * maria * (0.55 + 0.55 * limb) * moon_amount * 2.0;
 		col += vec3(0.30, 0.40, 0.62) * pow(clamp(md, 0.0, 1.0), 220.0) * 0.42 * moon_amount;
+	}
+
+	// Rainbow opposite the sun once the rain clears: primary bow at
+	// 42 degrees with the spectrum across it, faint secondary at 51
+	// degrees with the colours reversed.
+	if (rainbow > 0.01 && LIGHT0_ENABLED) {
+		float ang = acos(clamp(dot(dir, -sun_dir), -1.0, 1.0));
+		float horizon_fade = smoothstep(-0.02, 0.12, dir.y);
+		vec3 spec = vec3(
+			smoothstep(0.05, 0.0, abs(ang - 0.754)),
+			smoothstep(0.05, 0.0, abs(ang - 0.733)),
+			smoothstep(0.05, 0.0, abs(ang - 0.712)));
+		float band_p = smoothstep(0.045, 0.0, abs(ang - 0.733));
+		col += spec * band_p * rainbow * 0.20 * horizon_fade;
+		vec3 spec_s = vec3(
+			smoothstep(0.055, 0.0, abs(ang - 0.869)),
+			smoothstep(0.055, 0.0, abs(ang - 0.890)),
+			smoothstep(0.055, 0.0, abs(ang - 0.911)));
+		float band_s = smoothstep(0.05, 0.0, abs(ang - 0.890));
+		col += spec_s * band_s * rainbow * 0.06 * horizon_fade;
 	}
 
 	if (up > 0.003 && cloud_amount > 0.01) {

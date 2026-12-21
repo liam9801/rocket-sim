@@ -43,6 +43,9 @@ var _last_rain_rings: float = -1.0
 var _last_cloud_shadow: float = -1.0
 var _flash_level: float = 0.0
 var _flash_timer: float = 3.0
+var _rainbow: float = 0.0
+var _rainbow_target: float = 0.0
+var _last_rainbow: float = -1.0
 
 
 func setup(p_sun: DirectionalLight3D, p_environment: Environment, p_sky: ShaderMaterial) -> void:
@@ -78,6 +81,7 @@ func _process(delta: float) -> void:
 	_cloud_boost = lerpf(_cloud_boost, _target_cloud_boost, blend)
 	_fog_multiplier = lerpf(_fog_multiplier, _target_fog_multiplier, blend)
 	_sun_multiplier = lerpf(_sun_multiplier, _target_sun_multiplier, blend)
+	_rainbow = lerpf(_rainbow, _rainbow_target, 1.0 - exp(-0.45 * delta))
 	_update_lightning(delta)
 	apply()
 
@@ -180,6 +184,10 @@ func trigger_lightning() -> void:
 	Sfx.play(self, "thunder", -14.0, randf_range(0.9, 1.1))
 
 
+func rainbow_strength() -> float:
+	return _rainbow
+
+
 func flash_level() -> float:
 	return _flash_level
 
@@ -239,6 +247,10 @@ func apply() -> void:
 		sky_material.set_shader_parameter("moon_amount", moon_amount)
 		sky_material.set_shader_parameter("cloud_amount", cloud_amount)
 		sky_material.set_shader_parameter("cloud_sharpness", lerpf(0.5, 0.28, rain_amount))
+	_rainbow_target = clampf(daylight - 0.15, 0.0, 1.0) * clampf(wetness * 2.2, 0.0, 1.0) * clampf(1.0 - rain_amount * 6.0, 0.0, 1.0)
+	if absf(_rainbow - _last_rainbow) > 0.01:
+		_last_rainbow = _rainbow
+		sky_material.set_shader_parameter("rainbow", _rainbow)
 
 	# Atmosphere: the night stays readable (dim blue ambient, lifted exposure),
 	# fog takes the horizon colour so distant city blocks melt into the sky.
