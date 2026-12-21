@@ -674,6 +674,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.92  # taxis cruise a touch slower
 	elif style == 8:
 		speed *= 0.85  # trucks take it steady
+	speed *= _weather_speed_factor()
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -1294,6 +1295,18 @@ func _add_glow_quad(st: SurfaceTool, center: Vector3, axis_u: Vector3, axis_v: V
 func _tail_alpha(night: float, braking: bool) -> float:
 	var base: float = lerpf(0.08, 0.62, night)
 	return clampf(base * (3.0 if braking else 1.0), 0.0, 1.0)
+
+
+## Traffic eases off in the wet: drizzle a touch, rain more so.
+func _weather_speed_factor() -> float:
+	if sky == null or not is_instance_valid(sky):
+		return 1.0
+	match sky.weather:
+		SkyController.Weather.RAIN:
+			return 0.86
+		SkyController.Weather.DRIZZLE:
+			return 0.94
+	return 1.0
 
 
 func _make_lamp_materials() -> void:
