@@ -80,6 +80,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_gull_cry()
 		"pluck":
 			return _build_pluck()
+		"foghorn":
+			return _build_foghorn()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -660,6 +662,24 @@ static func _build_pluck() -> AudioStreamWAV:
 		var env: float = exp(-t * 9.0)
 		var v: float = sin(t * TAU * 220.0) * 0.75 + sin(t * TAU * 440.0) * 0.30 + sin(t * TAU * 660.0) * 0.12
 		out[i] = v * env * clampf(t / 0.004, 0.0, 1.0)
+	return _finish(out, 0.5)
+
+
+## Harbour foghorn: two low saws a fifth apart, swelling in and out
+## over about three seconds. Synthesised on first use.
+static func _build_foghorn() -> AudioStreamWAV:
+	var dur: float = 3.0
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 60606
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = sin(clampf(t / dur, 0.0, 1.0) * PI)
+		env = env * env
+		var v: float = sin(t * TAU * 98.0) * 0.6 + sin(t * TAU * 147.0) * 0.5 + sin(t * TAU * 196.0) * 0.25
+		lp += 0.18 * (v - lp)
+		out[i] = (lp + rng.randf_range(-1.0, 1.0) * 0.03) * env
 	return _finish(out, 0.5)
 
 

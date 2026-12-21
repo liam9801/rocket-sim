@@ -74,6 +74,9 @@ const AIR_MIN_SPEED_KMH: float = 40.0
 const AIR_REWARD_BASE: int = 25
 const AIR_REWARD_MAX: int = 100
 var _near_miss_cooldowns: Dictionary = {}
+var _near_chain: int = 0
+var _near_chain_until: int = 0
+var _foghorn_timer: float = 9.0
 var _drift_time: float = 0.0
 var _drift_cooldown_until: int = 0
 var _drift_chain: int = 0
@@ -88,6 +91,7 @@ var _balloon_center: Vector3 = Vector3.ZERO
 var _balloon_angle: float = 0.4
 var _balloon_t: float = 0.0
 var _gull_cry_timer: float = 4.0
+var _foghorns_played: int = 0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -742,6 +746,11 @@ func _physics_process(_delta: float) -> void:
 		if people != null:
 			people.set_rain_umbrellas(raining_now)
 	_gull_cry_timer -= _delta
+	_foghorn_timer -= _delta
+	if _foghorn_timer <= 0.0 and sky_controller != null and sky_controller.night_factor > 0.5 and _near_shore():
+		_foghorn_timer = randf_range(25.0, 45.0)
+		Sfx.play(self, "foghorn", -16.0, randf_range(0.95, 1.05))
+		_foghorns_played += 1
 	if _gull_cry_timer <= 0.0:
 		_gull_cry_timer = randf_range(6.0, 14.0)
 		if _near_shore():
@@ -2027,10 +2036,18 @@ func _award_near_miss(key_id: int) -> bool:
 	if now < int(_near_miss_cooldowns.get(key_id, 0)):
 		return false
 	_near_miss_cooldowns[key_id] = now + 8000
+	if now > _near_chain_until:
+		_near_chain = 0
+	_near_chain = mini(_near_chain + 1, 5)
+	_near_chain_until = now + 5000
+	var payout: int = mini(NEAR_MISS_REWARD * _near_chain, 100)
 	if player != null:
-		player.change_cash(NEAR_MISS_REWARD, "Near miss")
+		player.change_cash(payout, "Near miss")
 	if hud != null:
-		hud.show_toast("NEAR MISS · +$%d" % NEAR_MISS_REWARD, 1.6)
+		if _near_chain > 1:
+			hud.show_toast("NEAR MISS x%d · +$%d" % [_near_chain, payout], 1.6)
+		else:
+			hud.show_toast("NEAR MISS · +$%d" % NEAR_MISS_REWARD, 1.6)
 	Sfx.play(self, "whoosh", -10.0, randf_range(0.95, 1.1))
 	return true
 
@@ -4177,6 +4194,11 @@ func _selftest_tick(delta: float) -> void:
 					var near_first: bool = _award_near_miss(987654321)
 					var near_second: bool = _award_near_miss(987654321)
 					near_ok = near_first and not near_second and player.cash == near_cash0 + NEAR_MISS_REWARD
+					var near_third: bool = _award_near_miss(987654322)
+					near_ok = near_ok and near_third and _near_chain == 2 \
+						and player.cash == near_cash0 + NEAR_MISS_REWARD * 3
+					_near_chain = 0
+					_near_chain_until = 0
 				var drift_air_ok: bool = false
 				if player != null:
 					var da_cash0: int = player.cash
@@ -4624,14 +4646,15 @@ func _selftest_graphics() -> bool:
 	sky_material.set_shader_parameter("shooting", 0.7)
 	var shooting_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("shooting")), 0.7)
 	sky_material.set_shader_parameter("shooting", 0.0)
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s atlas_ms=%.1f" % [
+	var foghorn_ok: bool = Sfx.stream("foghorn") != null and Sfx.stream("foghorn").data.size() > 88200
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s foghorn=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
 		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
-		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok), str(foghorn_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
 	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
-		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok and foghorn_ok
 
 
 ## House: three family members inside, stairs up and down, family chat
