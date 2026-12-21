@@ -525,7 +525,7 @@ func _build_parked() -> void:
 		if not _clear_of_cars(point):
 			continue
 		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
-		var style: int = (placed * 7) % 5
+		var style: int = [0, 1, 2, 3, 4, 7][(placed * 7) % 6]
 		var body: RigidBody3D = _build_car(paint, style)
 		add_child(body)
 		var direction: float = _pick_spawn_direction(road, offset)
@@ -650,7 +650,7 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
 	var style_roll: int = randi() % 100
-	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else randi() % 4)
+	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else (7 if style_roll < 32 else randi() % 4))
 	if style_roll >= 88 and best_road.width >= 6.5:
 		style = 6
 	var body: RigidBody3D = _build_car(paint, style)
@@ -659,6 +659,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 	speed = clampf(speed, 6.5, 13.8)
 	if style == 6:
 		speed *= 0.8  # buses amble
+	elif style == 7:
+		speed *= 0.92  # taxis cruise a touch slower
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -734,7 +736,7 @@ func steal_car(index: int) -> Dictionary:
 	_cars.remove_at(index)
 	body.queue_free()
 	var sty: int = int(entry.get("style", 0))
-	return {"transform": tf, "paint": paint, "handling_profile": 2 if sty == 4 or sty == 6 else sty}
+	return {"transform": tf, "paint": paint, "handling_profile": 0 if sty == 7 else (2 if sty == 4 or sty == 6 else sty)}
 
 
 ## Choose the next road at a junction. One-way roads are only entered at their
@@ -1049,8 +1051,10 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		shape.size = Vector3(0.55, 1.15, 2.15)
 		collision.position = Vector3(0.0, 0.80, 0.0)
 		return _build_motorcycle(body, kit, paint, dark, hub, head_c, tail_c)
+	if style == 7:
+		paint = Color(0.93, 0.72, 0.14)  # taxi yellow over any rolled paint
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base).
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -1138,6 +1142,12 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 		kit.box(Vector3(1.72, 0.34, 0.06), Vector3(0.0, top_y + 0.17, 0.30), paint)
 		kit.box(Vector3(1.72, 0.34, 0.06), Vector3(0.0, top_y + 0.17, 1.92), paint)
 		kit.box(Vector3(1.66, 0.03, 1.58), Vector3(0.0, top_y + 0.02, 1.11), dark)
+	elif style == 7:
+		# taxi: dark checker stripe along both flanks and a lit roof sign
+		for sx: float in [-0.895, 0.895]:
+			kit.box(Vector3(0.03, 0.13, length - 1.1), Vector3(sx, body_y + 0.08, 0.0), dark)
+		kit.box(Vector3(0.34, 0.05, 0.30), Vector3(0.0, roof_top + 0.07, cabin_z), dark)
+		kit.box(Vector3(0.30, 0.13, 0.26), Vector3(0.0, roof_top + 0.16, cabin_z), Color(1.0, 0.84, 0.25))
 
 	# bumpers, grille and plates
 	for sz: float in [-1.0, 1.0]:

@@ -3076,8 +3076,11 @@ func _selftest_tick(delta: float) -> void:
 				var music_ok: bool = _music_player != null and _music_player.stream != null and music_toggle_ok and horn_ok and photo_ok
 				var parked_ok: bool = int(ts.get("parked", 0)) >= 1
 				var ao_ok: bool = CarMesh.paint_material(Color.WHITE).vertex_color_use_as_albedo
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1
+				var taxi_body: RigidBody3D = traffic._build_car(Color.WHITE, 7)
+				var taxi_ok: bool = taxi_body != null and taxi_body.get_child_count() >= 2
+				taxi_body.queue_free()
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
