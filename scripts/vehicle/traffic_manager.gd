@@ -646,7 +646,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 
 	var direction: float = _pick_spawn_direction(best_road, best_offset)
 	var paint: Color = PAINTS[randi() % PAINTS.size()]
-	var style: int = 4 if randi() % 100 < 12 else randi() % 4
+	var style_roll: int = randi() % 100
+	var style: int = 5 if style_roll < 10 else (4 if style_roll < 22 else randi() % 4)
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -694,6 +695,8 @@ func steal_candidate(pos: Vector3) -> int:
 		var body: RigidBody3D = entry["body"] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
+		if int(entry.get("style", 0)) == 5:
+			continue  # motorcycles cannot be stolen (no driving seat to adopt)
 		var local: Vector3 = body.global_transform.affine_inverse() * pos
 		if absf(local.x) <= 1.85 and absf(local.z) <= 3.5:
 			var score: float = Vector2(maxf(absf(local.x) - 0.95, 0.0), maxf(absf(local.z) - 2.1, 0.0)).length()
@@ -971,6 +974,33 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 	body.global_transform = Transform3D(basis, Vector3(point.x, y, point.y))
 
 
+
+## Motorcycle traffic (style 5): slim frame, two wheels and a boxy rider,
+## all in the same single vertex-coloured mesh as the cars.
+func _build_motorcycle(body: RigidBody3D, kit: MeshKit, paint: Color, dark: Color, hub: Color, head_c: Color, tail_c: Color) -> RigidBody3D:
+	for wz: float in [-0.88, 0.88]:
+		kit.cylinder(0.33, 0.13, Vector3(0.0, 0.33, wz), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+		kit.cylinder(0.15, 0.15, Vector3(0.0, 0.33, wz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
+	kit.box(Vector3(0.26, 0.34, 1.75), Vector3(0.0, 0.52, 0.0), paint)
+	kit.box(Vector3(0.34, 0.26, 0.72), Vector3(0.0, 0.74, -0.28), paint)
+	kit.box(Vector3(0.30, 0.12, 0.80), Vector3(0.0, 0.76, 0.42), dark)
+	kit.box(Vector3(0.09, 0.85, 0.09), Vector3(0.0, 0.55, -0.82), hub, Vector3(0.35, 0.0, 0.0))
+	kit.box(Vector3(0.52, 0.07, 0.07), Vector3(0.0, 0.98, -0.62), dark)
+	kit.box(Vector3(0.20, 0.16, 0.06), Vector3(0.0, 0.78, -1.0), head_c)
+	kit.box(Vector3(0.18, 0.12, 0.05), Vector3(0.0, 0.72, 0.98), tail_c)
+	kit.box(Vector3(0.22, 0.16, 0.03), Vector3(0.0, 0.55, 1.04), Color(0.88, 0.89, 0.90))
+	var jacket: Color = SHIRTS[randi() % SHIRTS.size()]
+	var skin: Color = SKIN_TONES[randi() % SKIN_TONES.size()]
+	kit.box(Vector3(0.44, 0.62, 0.26), Vector3(0.0, 1.22, 0.18), jacket, Vector3(-0.18, 0.0, 0.0))
+	kit.box(Vector3(0.25, 0.27, 0.25), Vector3(0.0, 1.66, 0.10), skin)
+	kit.box(Vector3(0.31, 0.16, 0.31), Vector3(0.0, 1.79, 0.10), paint)
+	for sx: float in [-0.27, 0.27]:
+		kit.box(Vector3(0.13, 0.55, 0.13), Vector3(sx, 1.12, -0.18), jacket, Vector3(0.5, 0.0, 0.0))
+		kit.box(Vector3(0.15, 0.55, 0.17), Vector3(sx * 0.74, 0.66, 0.30), dark, Vector3(-0.3, 0.0, 0.0))
+	kit.commit(body, 0.42, 0.18, true, "Motorcycle")
+	return body
+
+
 func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	# Frozen rigid body while it drives. A hit makes it dynamic, but only in
 	# the ground plane: it slides and spins, it never tips over or flies.
@@ -1008,8 +1038,12 @@ func _build_car(paint: Color, style: int = 0) -> RigidBody3D:
 	var head_c: Color = Color(0.96, 0.95, 0.86)
 	var tail_c: Color = Color(0.80, 0.08, 0.06)
 	var plate_c: Color = Color(0.88, 0.89, 0.90)
+	if style == 5:
+		shape.size = Vector3(0.55, 1.15, 2.15)
+		collision.position = Vector3(0.0, 0.80, 0.0)
+		return _build_motorcycle(body, kit, paint, dark, hub, head_c, tail_c)
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
