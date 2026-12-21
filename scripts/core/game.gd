@@ -2845,8 +2845,25 @@ func _selftest_tick(delta: float) -> void:
 				mission.update(0.05, false, 0)
 				wheel_ok = wheel_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_wheelman \
 					and player.cash == cash_before_wheel + MissionManager.WHEELMAN_REWARD
+				# Third loop job is a Street Race: talk, then teleport through
+				# every checkpoint the route lays out.
+				var cash_before_race: int = player.cash
+				player.teleport_on_foot(mission.ishaan_meet_pos())
+				_interact_pressed()
+				guard = 0
+				while mission.talking and guard < 20:
+					_interact_pressed()
+					guard += 1
+				var race_ok: bool = mission.step == MissionManager.STEP_RACE and mission.race_checkpoint_count() >= 2
+				var race_guard: int = 0
+				while mission.step == MissionManager.STEP_RACE and race_guard < 40:
+					race_guard += 1
+					player.teleport_on_foot(mission.current_race_point())
+					mission.update(0.05, true, 0)
+				race_ok = race_ok and mission.step == MissionManager.STEP_ALL_DONE and mission.completed_race \
+					and player.cash == cash_before_race + mission.race_reward_value()
 				_selftest_mission_flow_ok = talk_ok and step_rob_ok and rob_popup_ok and step_ret_ok and ret_talk and done_ok \
-					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok and wheel_ok
+					and flavor_ok and ishaan_setup_ok and ishaan_done_ok and cash_path_ok and extended_ok and repeat_ok and wheel_ok and race_ok
 				# Traffic must be out on the roads and driving.
 				var ts: Dictionary = traffic.debug_stats()
 				var music_pref_before: bool = _music_on
