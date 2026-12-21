@@ -12,6 +12,7 @@ var camera_rig: CarCamera
 var chunk_manager: ChunkManager
 var traffic: TrafficManager
 var trams: TramManager
+var gulls: GullManager
 var hud: GameHud
 var touch_controls: TouchControls
 var player: Player
@@ -410,6 +411,10 @@ func _build_world_life() -> void:
 	boats = BoatManager.new()
 	boats.name = "Boats"
 	add_child(boats)
+	gulls = GullManager.new()
+	gulls.name = "Gulls"
+	add_child(gulls)
+	gulls.player = player
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -3274,8 +3279,11 @@ func _selftest_tick(delta: float) -> void:
 				var conv_ok: bool = conv_body != null and conv_body.has_meta("tail_mat")
 				conv_body.queue_free()
 				var bell_ok: bool = Sfx.stream("tram_bell") != null
+				var gull_body: Node3D = gulls._build_gull()
+				var gull_ok: bool = gull_body != null and gull_body.get_child_count() >= 3
+				gull_body.queue_free()
 				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
