@@ -3560,8 +3560,12 @@ func _selftest_tick(delta: float) -> void:
 					player._swim_update(0.016, swim_y, 0.26, false)
 				swim_ok = swim_ok and swim_still and not player.swimming
 				player.swimming = false
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok
+				var street_ok: bool = hud != null and hud.has_method("notify_street_changed")
+				if street_ok:
+					hud.notify_street_changed()
+					street_ok = hud.street_pulse_value() > 0.9
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle

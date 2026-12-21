@@ -48,6 +48,8 @@ var _dialogue_name: Label
 var _dialogue_text: Label
 
 var _location_timer: float = 0.0
+var _street_shown: String = ""
+var _street_pulse: float = 0.0
 var _toast_timer: float = 0.0
 var _radio_timer: float = 0.0
 var _help_timer: float = 0.0
@@ -428,6 +430,9 @@ func _process(delta: float) -> void:
 				_street.text = road.road_name if not road.road_name.is_empty() else road.display_class()
 			else:
 				_street.text = WorldData.world_name
+		if _street.text != _street_shown:
+			_street_shown = _street.text
+			notify_street_changed()
 
 	if _help_timer > 0.0:
 		_help_timer -= delta
@@ -437,6 +442,10 @@ func _process(delta: float) -> void:
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		_toast.modulate.a = clampf(_toast_timer * 1.6, 0.0, 1.0)
+
+	if _street_pulse > 0.0:
+		_street_pulse = maxf(0.0, _street_pulse - delta * 1.3)
+		_street.modulate = Color(1.0, 1.0, 1.0).lerp(Color(1.0, 0.82, 0.42), _street_pulse)
 
 	if _radio_timer > 0.0:
 		_radio_timer -= delta
@@ -460,6 +469,15 @@ func show_toast(text: String, duration: float = 2.6) -> void:
 	_toast.text = text
 	_toast_timer = duration
 	_toast.modulate.a = 1.0
+
+
+## Flash the street label gold when the current street changes.
+func notify_street_changed() -> void:
+	_street_pulse = 1.0
+
+
+func street_pulse_value() -> float:
+	return _street_pulse
 
 
 ## Show a cash change as a note such as "+$450" on the right of the screen.
