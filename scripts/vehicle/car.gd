@@ -1550,6 +1550,14 @@ func _update_blob_shadow() -> void:
 ## Graphics checks for the self-test: soft smoke setup, contact-shadow
 ## placement, and the real sliding code path that lays tyre strips on the road.
 ## Puts the slide state back afterwards.
+## True when no wheel touches the ground (jumps, big crests).
+func is_airborne() -> bool:
+	for t: bool in _touching:
+		if t:
+			return false
+	return true
+
+
 func fx_graphics_ok() -> bool:
 	var puff_ok: bool = _fx_puff_mesh is QuadMesh and _fx_smoke_mat != null \
 		and _fx_smoke_mat.billboard_mode == BaseMaterial3D.BILLBOARD_ENABLED \

@@ -65,7 +65,20 @@ var _respray_hint_shown: bool = false
 ## a small cash reward, GTA-style. Cooldown per traffic body.
 const NEAR_MISS_REWARD: int = 20
 const NEAR_MISS_MIN_SPEED_KMH: float = 48.0
+const DRIFT_MIN_SPEED_KMH: float = 35.0
+const DRIFT_MIN_SLIP: float = 0.42
+const DRIFT_MIN_TIME: float = 0.8
+const DRIFT_REWARD_MAX: int = 120
+const AIR_MIN_TIME: float = 0.5
+const AIR_MIN_SPEED_KMH: float = 40.0
+const AIR_REWARD_BASE: int = 25
+const AIR_REWARD_MAX: int = 100
 var _near_miss_cooldowns: Dictionary = {}
+var _drift_time: float = 0.0
+var _drift_cooldown_until: int = 0
+var _air_time: float = 0.0
+var _air_max_speed: float = 0.0
+var _air_was_airborne: bool = false
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -694,6 +707,8 @@ func _physics_process(_delta: float) -> void:
 			player.drink_zombik()
 	_update_focus_state()
 	_update_near_miss()
+	_update_drift(delta)
+	_update_air(delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2000,6 +2015,82 @@ func _update_near_miss() -> void:
 			continue
 		if _near_miss_geometry(rel, fwd2, right2):
 			_award_near_miss(body.get_instance_id())
+
+
+## Cash for a held drift: a small base plus $14 per second held, capped.
+func _drift_reward_for(held: float) -> int:
+	if held < DRIFT_MIN_TIME:
+		return 0
+	return mini(DRIFT_REWARD_MAX, int(12.0 + 14.0 * held))
+
+
+## Bank an accumulated drift, if it lasted long enough and the cooldown
+## from the last payout has passed. Always resets the accumulator.
+func _bank_drift() -> bool:
+	var reward: int = _drift_reward_for(_drift_time)
+	_drift_time = 0.0
+	if reward <= 0:
+		return false
+	var now: int = Time.get_ticks_msec()
+	if now < _drift_cooldown_until:
+		return false
+	_drift_cooldown_until = now + 3000
+	if player != null:
+		player.change_cash(reward, "Drift")
+	if hud != null:
+		hud.show_toast("DRIFT · +$%d" % reward, 1.6)
+	Sfx.play(self, "whoosh", -12.0, randf_range(1.25, 1.45))
+	return true
+
+
+## Accumulate drift while the car slides fast and sideways; bank it when
+## the slide ends (grip returns or the speed drops).
+func _update_drift(delta: float) -> void:
+	if not in_vehicle or car == null or not is_instance_valid(car):
+		_drift_time = 0.0
+		return
+	var sliding: bool = car.speed_kmh >= DRIFT_MIN_SPEED_KMH and car.slip_amount >= DRIFT_MIN_SLIP
+	if sliding:
+		_drift_time = minf(_drift_time + delta, 10.0)
+	else:
+		_bank_drift()
+
+
+## Cash for big air: base payout plus $15 per extra 0.4 s airborne.
+func _air_reward_for(air_time: float, speed_kmh: float) -> int:
+	if air_time < AIR_MIN_TIME or speed_kmh < AIR_MIN_SPEED_KMH:
+		return 0
+	return mini(AIR_REWARD_MAX, AIR_REWARD_BASE + int((air_time - AIR_MIN_TIME) / 0.4) * 15)
+
+
+## Bank the current jump on landing. Always resets the accumulators.
+func _bank_air() -> bool:
+	var reward: int = _air_reward_for(_air_time, _air_max_speed)
+	_air_time = 0.0
+	_air_max_speed = 0.0
+	if reward <= 0:
+		return false
+	if player != null:
+		player.change_cash(reward, "Big air")
+	if hud != null:
+		hud.show_toast("BIG AIR · +$%d" % reward, 1.6)
+	return true
+
+
+## Track time off the ground while driving; bank the jump on landing.
+func _update_air(delta: float) -> void:
+	if not in_vehicle or car == null or not is_instance_valid(car):
+		_air_time = 0.0
+		_air_max_speed = 0.0
+		_air_was_airborne = false
+		return
+	var airborne: bool = car.is_airborne()
+	if airborne:
+		_air_time = minf(_air_time + delta, 4.0)
+		_air_max_speed = maxf(_air_max_speed, car.speed_kmh)
+	elif _air_was_airborne:
+		_bank_air()
+	_air_was_airborne = airborne
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -3565,6 +3656,27 @@ func _selftest_tick(delta: float) -> void:
 					var near_first: bool = _award_near_miss(987654321)
 					var near_second: bool = _award_near_miss(987654321)
 					near_ok = near_first and not near_second and player.cash == near_cash0 + NEAR_MISS_REWARD
+				var drift_air_ok: bool = false
+				if player != null:
+					var da_cash0: int = player.cash
+					_drift_time = 1.6
+					_drift_cooldown_until = 0
+					var drift_paid: bool = _bank_drift()
+					drift_air_ok = drift_paid and player.cash == da_cash0 + _drift_reward_for(1.6)
+					_drift_time = 0.3
+					drift_air_ok = drift_air_ok and not _bank_drift() and player.cash == da_cash0 + _drift_reward_for(1.6)
+					_drift_time = 0.0
+					_drift_cooldown_until = 0
+					_air_time = 1.3
+					_air_max_speed = 80.0
+					var air_paid: bool = _bank_air()
+					drift_air_ok = drift_air_ok and air_paid and player.cash == da_cash0 + _drift_reward_for(1.6) + _air_reward_for(1.3, 80.0)
+					_air_time = 0.2
+					_air_max_speed = 80.0
+					drift_air_ok = drift_air_ok and not _bank_air()
+					_air_time = 0.0
+					_air_max_speed = 0.0
+					_air_was_airborne = false
 				var swim_ok: bool = player._swim_feet_target(true, 0.0) < -1.0 and player._swim_feet_target(false, 0.26) >= 0.26
 				player.swimming = false
 				player._swim_update(0.016, 0.3, 0.0, true)
@@ -3588,8 +3700,8 @@ func _selftest_tick(delta: float) -> void:
 					for ii in range(30):
 						player.mesh_rig.animate(0.016, 0.0, true, false, false, false, 0.0, false)
 					idle_ok = player.mesh_rig._idle_t > idle_before + 0.3
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s alarm=%s idle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok), str(alarm_ok), str(idle_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok and alarm_ok and idle_ok
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s drift_air=%s swim=%s street=%s alarm=%s idle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(drift_air_ok), str(swim_ok), str(street_ok), str(alarm_ok), str(idle_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and drift_air_ok and swim_ok and street_ok and alarm_ok and idle_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
