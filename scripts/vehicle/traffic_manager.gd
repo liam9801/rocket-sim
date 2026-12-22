@@ -1651,6 +1651,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.box(Vector3(1.50, 0.42, 2.00), Vector3(0.0, roof_top + 0.28, cabin_z), Color(0.45, 0.46, 0.48))
 			kit.box(Vector3(1.54, 0.09, 2.04), Vector3(0.0, roof_top + 0.47, cabin_z), Color(0.70, 0.16, 0.12))
 		body.set_meta("roof_load", true)
+	if (style == 7 or style == 9 or style == 10) and randf() < 0.35:
+		# Amber roof beacon on service vehicles: dark base with a
+		# glowing amber dome.
+		kit.box(Vector3(0.40, 0.07, 0.26), Vector3(0.0, roof_top + 0.10, cabin_z), dark)
+		kit.box(Vector3(0.34, 0.13, 0.20), Vector3(0.0, roof_top + 0.20, cabin_z), Color(0.95, 0.55, 0.10))
+		body.set_meta("beacon", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
