@@ -867,6 +867,10 @@ func _update_movement(delta: float) -> void:
 	# overboard failsafe: never let a fall take Liam under the world
 	if pos.y < -8.0:
 		water_reset_requested.emit()
+	elif not swimming and pos.y < ground_y - 3.0 and pos.y < -2.0:
+		# Under the surface (fell through a gap, void in an interior):
+		# climb back to dry land instead of wandering the underside.
+		water_reset_requested.emit()
 
 	if mesh_rig != null:
 		mesh_rig.rotation.y = facing_yaw

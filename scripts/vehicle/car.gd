@@ -12,6 +12,7 @@ signal crashed(strength: float)
 ## Emitted once per physics step for the strongest solid contact (buildings,
 ## trees, fences, traffic or police cars), so those bodies can react.
 signal vehicle_contact(other: Object, closing: float, rel_velocity: Vector3, point: Vector3)
+signal stuck_recovery_requested
 
 # ---- chassis ----
 const BODY_MASS: float = 1420.0
@@ -243,6 +244,13 @@ var mod_neon: int = 0
 var _underglow: MeshInstance3D = null
 var _underglow_mat: StandardMaterial3D = null
 var _underglow_t: float = 0.0
+var _wedge_time: float = 0.0
+var _wedge_cooldown: float = 0.0
+var _wedge_scan: float = 0.0
+var _last_clearance: float = 1.0
+var _episode_time: float = 0.0
+var _recent_lifts: int = 0
+var _recent_lift_time: float = 99.0
 var mod_grip: int = 0
 var mod_armor: int = 0
 var _contact_impact: float = 0.0
@@ -434,6 +442,13 @@ func respawn() -> void:
 	water_time = 0.0
 	flooded = false
 	_flipped_time = 0.0
+	_wedge_time = 0.0
+	_wedge_cooldown = 0.0
+	_wedge_scan = 0.0
+	_last_clearance = 1.0
+	_episode_time = 0.0
+	_recent_lifts = 0
+	_recent_lift_time = 99.0
 	_shift_timer = 0.0
 	_manual_timer = 0.0
 	_axle_torque = 0.0
@@ -527,6 +542,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_flipped_time = 0.0
 
+	_update_wedge_recovery(delta)
 	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
@@ -670,6 +686,49 @@ func chassis_clearance() -> float:
 		var w: Vector3 = xf * c
 		lo = minf(lo, w.y - WorldData.driving_surface_height(Vector2(w.x, w.z)))
 	return lo
+
+
+## Wedge recovery: a car squeezed between buildings can end up sunk
+## into the ground or pinned in a bad pose with no way out under its
+## own power. If the chassis sits below the surface while barely
+## moving, lift it back on top; if the bad pose persists (or it keeps
+## re-sinking after lifts), ask the game to reset it to the nearest
+## road. Small depressions only — a car passing under a bridge deck
+## must never be teleported onto it.
+func _update_wedge_recovery(delta: float) -> void:
+	var speed: float = linear_velocity.length()
+	_wedge_cooldown = maxf(0.0, _wedge_cooldown - delta)
+	_recent_lift_time += delta
+	_wedge_scan -= delta
+	if speed < 3.0 and _wedge_scan <= 0.0:
+		_wedge_scan = 0.12
+		_last_clearance = chassis_clearance()
+	var sunk: float = -_last_clearance
+	var bad_pose: bool = sunk > 0.45 or global_transform.basis.y.y < 0.7
+	if speed < 2.0 and sunk > 0.45 and sunk < 1.6:
+		_wedge_time += delta
+	else:
+		_wedge_time = 0.0
+	if _wedge_time > 0.35 and _wedge_cooldown <= 0.0:
+		_wedge_time = 0.0
+		_wedge_cooldown = 2.0
+		global_position.y += sunk + 0.05
+		linear_velocity.y = 0.0
+		angular_velocity = Vector3.ZERO
+		if _recent_lift_time > 8.0:
+			_recent_lifts = 0
+		_recent_lifts += 1
+		_recent_lift_time = 0.0
+		if _recent_lifts >= 3:
+			_recent_lifts = 0
+			stuck_recovery_requested.emit()
+	if bad_pose and speed < 2.0:
+		_episode_time += delta
+	else:
+		_episode_time = 0.0
+	if _episode_time > 6.0 and driver_inside and speed < 0.6:
+		_episode_time = 0.0
+		stuck_recovery_requested.emit()
 
 
 ## Sparks and dust where the chassis scrapes along the road after a hard
