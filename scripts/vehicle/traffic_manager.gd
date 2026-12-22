@@ -1750,6 +1750,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for sx_ss2: float in [-0.98, 0.98]:
 			kit.box(Vector3(0.16, 0.055, cabin_len - 0.7), Vector3(sx_ss2, body_y - body_h * 0.30, cabin_z), dark)
 		body.set_meta("side_steps", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.40:
+		kit.box(Vector3(0.07, 0.13, 0.30), Vector3(0.0, roof_top + 0.10, cabin_z + cabin_len * 0.32), paint.darkened(0.15), Vector3(-0.22, 0.0, 0.0))
+		body.set_meta("fin_antenna", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
