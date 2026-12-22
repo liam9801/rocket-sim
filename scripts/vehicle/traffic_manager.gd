@@ -1657,6 +1657,15 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.40, 0.07, 0.26), Vector3(0.0, roof_top + 0.10, cabin_z), dark)
 		kit.box(Vector3(0.34, 0.13, 0.20), Vector3(0.0, roof_top + 0.20, cabin_z), Color(0.95, 0.55, 0.10))
 		body.set_meta("beacon", true)
+	if style == 2 and randf() < 0.30:
+		# Extension ladder strapped to the roof rails, tradie wagon.
+		for lx_l: float in [-0.28, 0.28]:
+			kit.box(Vector3(0.05, 0.05, cabin_len - 0.5), Vector3(lx_l, roof_top + 0.17, cabin_z), Color(0.62, 0.63, 0.65))
+		var n_rung: int = int((cabin_len - 0.8) / 0.45)
+		for ri_l in range(n_rung):
+			var rz_l: float = cabin_z - (cabin_len * 0.5 - 0.4) + 0.45 * float(ri_l)
+			kit.box(Vector3(0.56, 0.04, 0.07), Vector3(0.0, roof_top + 0.17, rz_l), Color(0.45, 0.46, 0.48))
+		body.set_meta("roof_ladder", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
