@@ -229,6 +229,8 @@ var bikelane_count: int = 0
 var buslane_count: int = 0
 ## Median strips with shrubs.
 var median_count: int = 0
+## Highway sound walls.
+var soundwall_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -355,6 +357,35 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 						_prop_box(Vector3(sp_m.x, sy_m + 0.34, sp_m.y), Vector3(1.05, 0.68, 1.05), atan2(-mdir.y, mdir.x), shrub_col)
 					next_shrub += 14.0
 				trav_m += seg_m
+		if road.road_class >= 5 and road.width >= 13.0 and not road.is_bridge and _noise01(float(road_index) * 0.83, float(road_index) * 0.37) < 0.55:
+			var wall_col_s: Color = Color(0.66, 0.65, 0.62)
+			var lat_s: float = half + 2.4
+			_wall(flat_st, pts, ys, lat_s, lift - 0.1, lift + 2.1, wall_col_s, false)
+			_wall(flat_st, pts, ys, -lat_s, lift - 0.1, lift + 2.1, wall_col_s, true)
+			_ribbon(flat_st, pts, ys, lat_s - 0.14, lat_s + 0.14, lift + 2.12, Color(0.42, 0.41, 0.39))
+			_ribbon(flat_st, pts, ys, -lat_s - 0.14, -lat_s + 0.14, lift + 2.12, Color(0.42, 0.41, 0.39))
+			var trav_s: float = 0.0
+			var next_post_s: float = 8.0
+			for si in range(pts.size() - 1):
+				var sa_s: Vector2 = pts[si]
+				var sb_s: Vector2 = pts[si + 1]
+				var seg_s: float = sa_s.distance_to(sb_s)
+				if seg_s < 0.01:
+					continue
+				var sdir_s: Vector2 = (sb_s - sa_s) / seg_s
+				var sperp_s: Vector2 = Vector2(-sdir_s.y, sdir_s.x)
+				var ya_s: float = (ys[si] if ys.size() == pts.size() else 0.0)
+				var yb_s: float = (ys[si + 1] if ys.size() == pts.size() else 0.0)
+				while next_post_s < trav_s + seg_s:
+					var tt_s: float = (next_post_s - trav_s) / seg_s
+					var sp_s: Vector2 = sa_s.lerp(sb_s, tt_s)
+					var sy_s: float = lerpf(ya_s, yb_s, tt_s) + lift + 1.05
+					for sd_s in [-1.0, 1.0]:
+						var pp_s: Vector2 = sp_s + sperp_s * lat_s * sd_s + sperp_s * 0.16 * sd_s
+						_prop_box(Vector3(pp_s.x, sy_s, pp_s.y), Vector3(0.20, 2.3, 0.20), atan2(-sdir_s.y, sdir_s.x), wall_col_s.darkened(0.18))
+					next_post_s += 16.0
+				trav_s += seg_s
+			soundwall_count += 1
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
