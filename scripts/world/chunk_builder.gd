@@ -167,6 +167,9 @@ var reargarage_count: int = 0
 var veranda_count: int = 0
 var garden_count: int = 0
 var play_count: int = 0
+## Shop A-frame signs and rainwater tanks.
+var aframe_count: int = 0
+var tank_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -999,6 +1002,15 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			var cud_c: Vector3 = cu3 + fout3 * 0.88 + Vector3(0.0, 0.62, 0.0)
 			_prop_box(cud_c, Vector3(0.55, 1.05, 0.06), fyaw, Color(0.30, 0.20, 0.12))
 			play_count += 1
+		# Rainwater tank down the side of the house: pale cylinder on
+		# a low stand, ubiquitous in real backyards here.
+		if _hash01(b.center + Vector2(11.9, 57.3)) < 0.4:
+			var tank_pt: Vector2 = rear_pt - fdir * 2.2 - f_nrm * 0.4
+			var tcu2: float = tank_pt.dot(u)
+			var tcv2: float = tank_pt.dot(v)
+			var tank_col: Color = Color(0.62, 0.68, 0.60) if _hash01(b.center + Vector2(3.3, 8.8)) < 0.5 else Color(0.58, 0.60, 0.62)
+			_roof_cyl(u, v, tcu2, tcv2, 0.85, 0.08, 1.72, 10, tank_col, tank_col.darkened(0.18))
+			tank_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -1263,6 +1275,8 @@ func _build_shop_edge(
 			_awning(a, dir, nrm, centre - u0, main_col, light_col)
 		elif hb < 0.84:
 			_blade_sign(a, dir, nrm, centre - u0 + SHOP_PITCH * 0.44, sign_col)
+		elif hb < 0.97:
+			_aframe_sign(a, dir, nrm, centre - u0 - 0.9, sign_col)
 
 
 func _awning(a: Vector2, dir: Vector2, nrm: Vector2, s_c: float, main_col: Color, light_col: Color) -> void:
@@ -1291,6 +1305,32 @@ func _awning(a: Vector2, dir: Vector2, nrm: Vector2, s_c: float, main_col: Color
 	var side_hint: Vector3 = Vector3(dir.x, 0.0, dir.y)
 	_flat_tri(_edge_pt(a, dir, nrm, s0, 0.03, ATTACH_Y), _edge_pt(a, dir, nrm, s0, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, s0, 0.03, OUT_Y), side_col, side_hint)
 	_flat_tri(_edge_pt(a, dir, nrm, s1, 0.03, ATTACH_Y), _edge_pt(a, dir, nrm, s1, DEPTH, OUT_Y), _edge_pt(a, dir, nrm, s1, 0.03, OUT_Y), side_col, side_hint)
+
+
+## A-frame sandwich board on the footpath: two boards leaning
+## together with a pale menu panel, as outside every cafe.
+func _aframe_sign(a: Vector2, dir: Vector2, nrm: Vector2, s_c: float, color: Color) -> void:
+	var hw_a: float = 0.31
+	var s0: float = s_c - hw_a
+	var s1: float = s_c + hw_a
+	var hint_a: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
+	# Front board leaning back to the ridge.
+	_flat_quad(
+		_edge_pt(a, dir, nrm, s0, 1.98, 0.03), _edge_pt(a, dir, nrm, s1, 1.98, 0.03),
+		_edge_pt(a, dir, nrm, s1, 1.62, 0.78), _edge_pt(a, dir, nrm, s0, 1.62, 0.78),
+		color, hint_a)
+	# Back board.
+	_flat_quad(
+		_edge_pt(a, dir, nrm, s1, 1.24, 0.03), _edge_pt(a, dir, nrm, s0, 1.24, 0.03),
+		_edge_pt(a, dir, nrm, s0, 1.60, 0.78), _edge_pt(a, dir, nrm, s1, 1.60, 0.78),
+		color.darkened(0.15), hint_a)
+	# Pale menu panel inset on the front board.
+	var trim_a: Color = Color(0.92, 0.90, 0.84) if color.get_luminance() < 0.55 else Color(0.12, 0.12, 0.13)
+	_flat_quad(
+		_edge_pt(a, dir, nrm, s_c - 0.22, 1.915, 0.15), _edge_pt(a, dir, nrm, s_c + 0.22, 1.915, 0.15),
+		_edge_pt(a, dir, nrm, s_c + 0.22, 1.71, 0.62), _edge_pt(a, dir, nrm, s_c - 0.22, 1.71, 0.62),
+		trim_a, hint_a)
+	aframe_count += 1
 
 
 ## Small sign board sticking out over the footpath, with a pale or dark band.
