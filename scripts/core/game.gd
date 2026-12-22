@@ -260,6 +260,19 @@ var _shower_t: float = 0.0
 var _trawler: Node3D = null
 var _trawler_gulls: Array[Dictionary] = []
 var _trawler_t: float = 0.0
+var _intro_cam: Camera3D = null
+var _intro_layer: CanvasLayer = null
+var _intro_bar: ProgressBar = null
+var _intro_prompt: Label = null
+var _intro_fade: ColorRect = null
+var _intro_active: bool = false
+var _intro_ready: bool = false
+var _intro_swooping: bool = false
+var _intro_t: float = 0.0
+var _intro_swoop_t: float = 0.0
+var _intro_centre: Vector3 = Vector3.ZERO
+var _intro_start_xf: Transform3D = Transform3D.IDENTITY
+var _intro_end_xf: Transform3D = Transform3D.IDENTITY
 var _glasshouse_t: float = 0.0
 var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
@@ -441,6 +454,7 @@ func _ready() -> void:
 	_build_traffic()
 	_build_respray()
 	_build_ui()
+	_build_intro()
 	_build_look_pass()
 	_build_weather()
 	if not _selftest:
@@ -479,6 +493,8 @@ func _ready() -> void:
 	if not Input.get_connected_joypads().is_empty():
 		hud.show_toast("Controller connected")
 
+	if not _selftest:
+		_start_intro()
 	set_process(true)
 	set_physics_process(true)
 	print("Port Melbourne: Drive ready - %d roads, %d buildings, loaded in %d ms" % [
@@ -916,6 +932,7 @@ func _build_weather() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_intro(delta)
 	if post_material != null and car != null:
 		var speed_value: float = clampf(car.speed_kmh / 235.0, 0.0, 1.0) if in_vehicle else 0.0
 		post_material.set_shader_parameter("speed", speed_value)
@@ -1052,6 +1069,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _intro_active:
+		if _intro_ready and _intro_press(event):
+			_begin_intro_swoop()
+		get_viewport().set_input_as_handled()
+		return
 	if _photo_mode:
 		_handle_photo_input(event)
 		return
@@ -6634,6 +6656,204 @@ func _update_glasshouse(delta: float) -> void:
 			dial.rotation.z = sin(_glasshouse_t * 0.9 + float(i) * 1.3) * 0.045
 
 
+## GTA-style opening: while the city streams in around Liam's start,
+## a cinematic camera orbits high over Port Melbourne behind a title
+## card and loading bar. Press anything once ready and the camera
+## swoops down into the player's own view.
+func _build_intro() -> void:
+	_intro_cam = Camera3D.new()
+	_intro_cam.name = "IntroCamera"
+	_intro_cam.far = 6000.0
+	_intro_cam.fov = 55.0
+	_intro_cam.current = false
+	add_child(_intro_cam)
+	_intro_layer = CanvasLayer.new()
+	_intro_layer.name = "IntroLayer"
+	_intro_layer.layer = 90
+	add_child(_intro_layer)
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.0, 0.0, 0.0, 0.32)
+	_intro_layer.add_child(bg)
+	var bar_top := ColorRect.new()
+	bar_top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar_top.offset_bottom = 64.0
+	bar_top.color = Color(0, 0, 0, 0.85)
+	_intro_layer.add_child(bar_top)
+	var bar_bot := ColorRect.new()
+	bar_bot.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bar_bot.offset_top = -64.0
+	bar_bot.color = Color(0, 0, 0, 0.85)
+	_intro_layer.add_child(bar_bot)
+	var title := Label.new()
+	title.text = "PORT MELBOURNE"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 76)
+	title.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_top = 96.0
+	title.offset_bottom = 196.0
+	_intro_layer.add_child(title)
+	var sub := Label.new()
+	sub.text = "Drive reckless. Live legendary."
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 27)
+	sub.add_theme_color_override("font_color", Color(0.92, 0.80, 0.55))
+	sub.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	sub.offset_top = 192.0
+	sub.offset_bottom = 228.0
+	_intro_layer.add_child(sub)
+	_intro_bar = ProgressBar.new()
+	_intro_bar.min_value = 0.0
+	_intro_bar.max_value = 1000.0
+	_intro_bar.value = 0.0
+	_intro_bar.show_percentage = false
+	_intro_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_intro_bar.offset_left = -240.0
+	_intro_bar.offset_right = 240.0
+	_intro_bar.offset_top = -150.0
+	_intro_bar.offset_bottom = -130.0
+	_intro_layer.add_child(_intro_bar)
+	_intro_prompt = Label.new()
+	_intro_prompt.text = "Press ENTER or tap to play"
+	_intro_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_intro_prompt.add_theme_font_size_override("font_size", 30)
+	_intro_prompt.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
+	_intro_prompt.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_intro_prompt.offset_top = -212.0
+	_intro_prompt.offset_bottom = -172.0
+	_intro_prompt.visible = false
+	_intro_layer.add_child(_intro_prompt)
+	var hint := Label.new()
+	hint.text = "R resets you if wedged - Esc opens pause"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 19)
+	hint.add_theme_color_override("font_color", Color(0.75, 0.75, 0.78))
+	hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	hint.offset_top = -104.0
+	hint.offset_bottom = -76.0
+	_intro_layer.add_child(hint)
+	_intro_fade = ColorRect.new()
+	_intro_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_intro_fade.color = Color(0, 0, 0, 1)
+	_intro_layer.add_child(_intro_fade)
+	_intro_layer.visible = false
+
+
+func _start_intro() -> void:
+	if _intro_cam == null or player == null:
+		return
+	_intro_active = true
+	_intro_ready = false
+	_intro_swooping = false
+	_intro_t = 0.0
+	var pp: Vector3 = player.global_position
+	_intro_centre = Vector3(pp.x, 0.0, pp.z)
+	_intro_layer.visible = true
+	_intro_fade.color = Color(0, 0, 0, 1)
+	_intro_prompt.visible = false
+	_intro_bar.value = 0.0
+	_intro_cam.current = true
+	player.input_locked = true
+	if car != null:
+		car.set_driver_inside(false)
+	if touch_controls != null:
+		touch_controls.visible = false
+	_update_intro_orbit(0.0)
+
+
+func _intro_press(event: InputEvent) -> bool:
+	if event is InputEventKey:
+		var k: InputEventKey = event as InputEventKey
+		return k.pressed
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		return mb.pressed
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event as InputEventScreenTouch
+		return st.pressed
+	if event is InputEventJoypadButton:
+		var jb: InputEventJoypadButton = event as InputEventJoypadButton
+		return jb.pressed
+	return false
+
+
+func _update_intro_orbit(t: float) -> void:
+	if _intro_cam == null:
+		return
+	var blend: float = clampf(t / 26.0, 0.0, 1.0)
+	var radius: float = lerpf(235.0, 95.0, blend)
+	var height: float = lerpf(135.0, 40.0, blend)
+	var ang: float = t * 0.045 + 0.7
+	_intro_cam.global_position = _intro_centre + Vector3(sin(ang) * radius, height, cos(ang) * radius)
+	_intro_cam.look_at(_intro_centre + Vector3(0.0, 2.0, 0.0), Vector3.UP)
+
+
+func _begin_intro_swoop() -> void:
+	if _intro_swooping or _intro_cam == null:
+		return
+	_intro_swooping = true
+	_intro_swoop_t = 0.0
+	_intro_start_xf = _intro_cam.global_transform
+	var target_cam: Camera3D = null
+	if in_vehicle and camera_rig != null:
+		target_cam = camera_rig.camera
+	elif player != null:
+		target_cam = player.camera
+	_intro_end_xf = target_cam.global_transform if target_cam != null else _intro_start_xf
+
+
+func _finish_intro() -> void:
+	_intro_active = false
+	_intro_swooping = false
+	if _intro_layer != null:
+		_intro_layer.visible = false
+	if _intro_cam != null:
+		_intro_cam.current = false
+	if player != null:
+		player.input_locked = false
+	if car != null:
+		car.set_driver_inside(in_vehicle)
+	if in_vehicle and camera_rig != null:
+		camera_rig.set_active(true)
+	elif player != null:
+		player.set_foot_camera_current(true)
+	_apply_touch_setting()
+
+
+## Drive the intro: orbit while the city streams in, then swoop down
+## into the player's camera when they press to play (or after 30 s).
+func _update_intro(delta: float) -> void:
+	if not _intro_active:
+		return
+	if _intro_swooping:
+		_intro_swoop_t += delta / 2.4
+		var t: float = clampf(_intro_swoop_t, 0.0, 1.0)
+		var e: float = t * t * (3.0 - 2.0 * t)
+		_intro_cam.global_transform = _intro_start_xf.interpolate_with(_intro_end_xf, e)
+		if _intro_swoop_t >= 1.0:
+			_finish_intro()
+		return
+	_intro_t += delta
+	_update_intro_orbit(_intro_t)
+	if _intro_t < 1.4:
+		_intro_fade.color = Color(0, 0, 0, clampf(1.0 - _intro_t / 1.4, 0.0, 1.0))
+	var loaded_n: int = 0
+	var queued_n: int = 999
+	if chunk_manager != null:
+		loaded_n = chunk_manager._chunks.size()
+		queued_n = chunk_manager._queue.size()
+	var total: int = maxi(loaded_n + queued_n, 1)
+	_intro_bar.value = 1000.0 * float(loaded_n) / float(total)
+	if loaded_n >= 14 and queued_n <= 8:
+		_intro_ready = true
+	if _intro_ready:
+		_intro_prompt.visible = true
+		_intro_prompt.modulate.a = 0.65 + sin(_intro_t * 3.0) * 0.35
+	if _intro_ready and _intro_t > 30.0:
+		_begin_intro_swoop()
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -8020,6 +8240,7 @@ func _selftest_tick(delta: float) -> void:
 						sf_min = minf(sf_min, _shack_flag.rotation.y)
 						sf_max = maxf(sf_max, _shack_flag.rotation.y)
 					shack_ok = sf_max - sf_min > 0.1
+				var intro_ok: bool = _intro_cam != null and _intro_layer != null and not _intro_active
 				var roadreset_ok: bool = false
 				var footreset_ok: bool = false
 				if car != null and player != null:
@@ -8275,11 +8496,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

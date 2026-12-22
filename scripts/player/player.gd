@@ -132,6 +132,7 @@ var _look_idle: float = 0.0
 var _look_auto: bool = false
 var _water_time: float = 0.0
 var _stuck_time: float = 0.0
+var input_locked: bool = false
 var swimming: bool = false
 var _walk_phase: float = 0.0
 var _step_timer: float = 0.0
@@ -556,6 +557,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if input_locked:
+		return
 	if not active_on_foot:
 		return
 	_update_camera(delta)
@@ -792,6 +795,8 @@ func _update_movement(delta: float) -> void:
 	if move_in.length() > 1.0:
 		move_in = move_in.normalized()
 	if wheel_open:
+		move_in = Vector2.ZERO
+	if input_locked:
 		move_in = Vector2.ZERO
 
 	var pre_flat: Vector2 = Vector2(global_position.x, global_position.z)
