@@ -903,6 +903,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		style = 10  # fire truck
 	elif best_road.width >= 6.5 and randf() < 0.015:
 		style = 11  # street sweeper
+	elif randf() < 0.05:
+		style = 12  # ute with a loaded tray
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -1508,6 +1510,16 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			wheel_r = 0.36
 			wheel_base = 1.60
 			wheel_base = 3.40
+		12:
+			length = 5.10
+			body_h = 0.72
+			body_y = 0.72
+			cabin_len = 1.70
+			cabin_h = 0.62
+			cabin_y = 1.32
+			cabin_z = -0.95
+			wheel_r = 0.35
+			wheel_base = 1.55
 	# Collision follows the body length/height (vans are longer and taller).
 	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
 	var half_len: float = length * 0.5
@@ -1605,6 +1617,19 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(-1.0, 0.42, 0.2), dark)
 		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(1.0, 0.42, 0.2), dark)
 		kit.box(Vector3(1.2, 0.07, 0.3), Vector3(0.0, cabin_y + cabin_h + 0.04, cabin_z - cabin_len * 0.28), dark)
+	if style == 12:
+		# Ute tray: open load bed behind the single cab with
+		# timber crates and a barrel riding in it.
+		var tray_z: float = length * 0.26
+		kit.box(Vector3(1.70, 0.08, 2.15), Vector3(0.0, top_y + 0.02, tray_z), dark)
+		kit.box(Vector3(0.06, 0.42, 2.15), Vector3(-0.86, top_y + 0.25, tray_z), paint)
+		kit.box(Vector3(0.06, 0.42, 2.15), Vector3(0.86, top_y + 0.25, tray_z), paint)
+		kit.box(Vector3(1.78, 0.42, 0.06), Vector3(0.0, top_y + 0.25, tray_z + 1.08), paint.darkened(0.08))
+		kit.box(Vector3(0.62, 0.55, 0.62), Vector3(-0.42, top_y + 0.34, tray_z - 0.45), Color(0.62, 0.48, 0.30))
+		kit.box(Vector3(0.55, 0.48, 0.55), Vector3(0.45, top_y + 0.30, tray_z - 0.20), Color(0.55, 0.42, 0.26))
+		kit.box(Vector3(0.58, 0.50, 0.58), Vector3(-0.38, top_y + 0.88, tray_z - 0.42), Color(0.58, 0.45, 0.28))
+		kit.cylinder(0.21, 0.72, Vector3(0.48, top_y + 0.42, tray_z + 0.55), Color(0.25, 0.42, 0.72), 10)
+		body.set_meta("ute_tray", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
