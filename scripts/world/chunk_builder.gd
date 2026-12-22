@@ -151,6 +151,8 @@ var glow_st: SurfaceTool = SurfaceTool.new()
 var colliders: Array[Dictionary] = []
 ## House-front details added by the latest _build_building calls.
 var front_detail_count: int = 0
+## Solar panel arrays added by the latest roof builds.
+var solar_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1275,6 +1277,49 @@ func _hip_roof(
 		_roof_tri(a1, b1, apex, color, roof_uv)
 		_roof_tri(b1, b0, apex, color, roof_uv)
 		_roof_tri(b0, a0, apex, color, roof_uv)
+
+	# Rooftop solar on one slope of ridge/gable roofs, panel array
+	# hugging the pitch like on half the real rooftops in town.
+	var sol_h: float = _hash01(seed_pos + Vector2(71.7, 13.9))
+	if (gabled or has_ridge) and sol_h < 0.38 and span_u > 6.5 and span_v > 5.0:
+		var side_s: float = 1.0 if sol_h < 0.19 else -1.0
+		var pv_e: float = (v0 + 0.55) if side_s < 0.0 else (v1 - 0.55)
+		var pv_t: float = (vm - 0.55) if side_s < 0.0 else (vm + 0.55)
+		var pu_l: float = um - 1.7
+		var pu_r: float = um + 1.7
+		var pts_s: Array[Vector3] = []
+		for jj in range(3):
+			var pv_j: float = lerpf(pv_e, pv_t, float(jj) * 0.5)
+			var y_j: float = lerpf(y_eave, y_ridge, clampf(1.0 - absf(pv_j - vm) / maxf(hs, 0.01), 0.0, 1.0)) + 0.07
+			for ii in range(3):
+				var pu_i: float = lerpf(pu_l, pu_r, float(ii) * 0.5)
+				pts_s.append(_roof_point(u, v, pu_i, pv_j, y_j))
+		var n_s: Vector3 = (pts_s[2] - pts_s[0]).cross(pts_s[6] - pts_s[0])
+		n_s = n_s.normalized() if n_s.length_squared() > 0.0001 else Vector3.UP
+		if n_s.y < 0.0:
+			n_s = -n_s
+		for cy in range(2):
+			for cx in range(2):
+				var c00: Vector3 = pts_s[cy * 3 + cx]
+				var c10: Vector3 = pts_s[cy * 3 + cx + 1]
+				var c02: Vector3 = pts_s[(cy + 1) * 3 + cx]
+				var c12: Vector3 = pts_s[(cy + 1) * 3 + cx + 1]
+				var cen_s: Vector3 = (c00 + c10 + c02 + c12) * 0.25
+				var p00: Vector3 = c00.lerp(cen_s, 0.10)
+				var p10: Vector3 = c10.lerp(cen_s, 0.10)
+				var p02: Vector3 = c02.lerp(cen_s, 0.10)
+				var p12: Vector3 = c12.lerp(cen_s, 0.10)
+				var tone_s: float = 0.9 + _hash01(seed_pos + Vector2(float(cx * 3 + cy * 7), 4.4)) * 0.25
+				_quad(flat_st, p00, p10, p12, p02, n_s, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.10 * tone_s, 0.14 * tone_s, 0.30 * tone_s))
+		solar_count += 1
+	# TV aerial sprouting from the ridge on many houses.
+	var ant_h: float = _hash01(seed_pos + Vector2(33.3, 77.7))
+	if ant_h < 0.45 and span_u > 5.0:
+		var acu: float = um + (ant_h - 0.225) * span_u * 0.55
+		_roof_cyl(u, v, acu, vm, 0.025, y_ridge - 0.5, y_ridge + 1.5, 5, Color(0.55, 0.56, 0.57), Color(0.55, 0.56, 0.57))
+		var atop: Vector3 = _roof_point(u, v, acu, vm, y_ridge + 1.32)
+		_prop_box(atop, Vector3(1.15, 0.03, 0.03), atan2(-u.y, u.x), Color(0.55, 0.56, 0.57))
+		_prop_box(atop + Vector3(0.0, -0.28, 0.0), Vector3(0.85, 0.025, 0.025), atan2(-u.y, u.x), Color(0.50, 0.51, 0.52))
 
 
 func _noise01(x: float, z: float) -> float:

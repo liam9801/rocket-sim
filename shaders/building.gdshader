@@ -205,6 +205,17 @@ void fragment() {
 	float downpipe = (1.0 - smoothstep(0.035, 0.055, dp_d)) * fade;
 	wall *= 1.0 - 0.42 * downpipe;
 	wall += vec3(0.09, 0.09, 0.09) * (1.0 - smoothstep(0.0, 0.02, abs(dp_d - 0.05))) * fade;
+	// Graffiti pieces on warehouse and shed walls near the ground.
+	if (is_ind > 0.5 && low_detail < 0.5) {
+		vec2 gcell = vec2(floor(u / 2.6), floor(v / 1.4));
+		float gh = hash21(gcell + vec2(bseed * 31.0, 4.7));
+		float gmask = step(0.84, gh) * (1.0 - step(2.8, v)) * fade;
+		vec2 gf2 = fract(vec2(u / 2.6, v / 1.4));
+		float blob = smoothstep(0.48, 0.14, length((gf2 - 0.5) * vec2(1.0, 1.7)));
+		vec3 gcol = mix(vec3(0.72, 0.28, 0.52), vec3(0.18, 0.52, 0.72), step(0.5, fract(gh * 7.0)));
+		gcol = mix(gcol, vec3(0.85, 0.63, 0.14), step(0.82, fract(gh * 3.0)));
+		wall = mix(wall, gcol * (0.78 + 0.32 * grain), clamp(gmask * blob * 0.85, 0.0, 1.0));
+	}
 	// concrete plinth at the base of the wall
 	wall *= 1.0 - 0.16 * (1.0 - step(0.55, v)) * fade;
 	if (low_detail < 0.5) {
