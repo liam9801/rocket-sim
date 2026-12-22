@@ -153,6 +153,10 @@ var _lg_t: float = 0.0
 var _ducks: Array[Dictionary] = []
 var _duck_t: float = 0.0
 var _duck_centre: Vector3 = Vector3.ZERO
+var _leaves: Array[Dictionary] = []
+var _leaf_t: float = 0.0
+var _flock_birds: Array[Dictionary] = []
+var _flock_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -553,6 +557,8 @@ func _build_world_life() -> void:
 	_build_icecream_cart()
 	_build_lifeguard_tower()
 	_build_ducks()
+	_build_leaves()
+	_build_flock()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -861,6 +867,8 @@ func _physics_process(_delta: float) -> void:
 	_update_icecream_cart(_delta)
 	_update_lifeguard_tower(_delta)
 	_update_ducks(_delta)
+	_update_leaves(_delta)
+	_update_flock(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -4014,6 +4022,136 @@ func _update_ducks(delta: float) -> void:
 		node.rotation.x = sin(_duck_t * 1.6 + float(duckd["phase"])) * 0.04
 
 
+## Leaves letting go over the plaza: a few dozen thin quads fluttering
+## down through the air around the fountain, always reseeding above.
+func _build_leaves() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 31415
+	var leaf_mesh := BoxMesh.new()
+	leaf_mesh.size = Vector3(0.10, 0.012, 0.14)
+	var cols: Array[Color] = [Color(0.55, 0.62, 0.25), Color(0.80, 0.62, 0.20), Color(0.75, 0.45, 0.18), Color(0.40, 0.55, 0.22)]
+	var mats: Array[StandardMaterial3D] = []
+	for c: Color in cols:
+		var m: StandardMaterial3D = StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = 0.9
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mats.append(m)
+	for i in range(22):
+		var leaf: MeshInstance3D = MeshInstance3D.new()
+		leaf.mesh = leaf_mesh
+		leaf.material_override = mats[i % mats.size()]
+		leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(2.0, 13.0)
+		leaf.position = _pigeon_home + Vector3(cos(ang) * rad, rng.randf_range(0.2, 6.5), sin(ang) * rad)
+		add_child(leaf)
+		_leaves.append({"node": leaf, "phase": rng.randf_range(0.0, TAU), "fall": rng.randf_range(0.55, 0.95), "spin": rng.randf_range(1.5, 4.0)})
+
+
+## Leaves ride the breeze down, tumbling, and seed again from above.
+func _update_leaves(delta: float) -> void:
+	if _leaves.is_empty():
+		return
+	_leaf_t += delta
+	var ground_y: float = _pigeon_home.y
+	for leaf_v: Variant in _leaves:
+		var leafd: Dictionary = leaf_v as Dictionary
+		var node: MeshInstance3D = leafd["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var phase: float = float(leafd["phase"])
+		node.position.y -= float(leafd["fall"]) * delta * (0.8 + 0.3 * sin(_leaf_t * 1.7 + phase))
+		node.position.x += sin(_leaf_t * 1.3 + phase) * delta * 0.7 + delta * 0.35
+		node.position.z += cos(_leaf_t * 1.1 + phase) * delta * 0.5
+		node.rotation.x += delta * float(leafd["spin"])
+		node.rotation.z += delta * float(leafd["spin"]) * 0.7
+		if node.position.y < ground_y + 0.06:
+			node.position.y = ground_y + 6.0 + fmod(phase, 1.0) * 1.5
+			node.position.x = _pigeon_home.x + sin(phase * 7.0) * 9.0
+			node.position.z = _pigeon_home.z + cos(phase * 5.0) * 9.0
+
+
+## A skein of geese crosses the whole sky in a loose V every minute or
+## so, wings beating, then is gone until the next pass.
+func _build_flock() -> void:
+	var offs: Array[Vector3] = [Vector3.ZERO, Vector3(-2.4, -0.3, 2.8), Vector3(2.4, -0.3, 2.8), Vector3(-4.8, -0.6, 5.6), Vector3(4.8, -0.6, 5.6), Vector3(-7.2, -0.9, 8.4), Vector3(7.2, -0.9, 8.4)]
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.24, 0.20, 0.95)
+	var wing_mesh := BoxMesh.new()
+	wing_mesh.size = Vector3(1.05, 0.035, 0.34)
+	var body_mat: StandardMaterial3D = StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.30, 0.32, 0.36)
+	body_mat.roughness = 0.9
+	var wing_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wing_mat.albedo_color = Color(0.38, 0.40, 0.45)
+	wing_mat.roughness = 0.9
+	wing_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var idx: int = 0
+	for off: Vector3 in offs:
+		var bird: Node3D = Node3D.new()
+		bird.name = "Goose"
+		add_child(bird)
+		var body: MeshInstance3D = MeshInstance3D.new()
+		body.mesh = body_mesh
+		body.material_override = body_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bird.add_child(body)
+		var wl: Node3D = Node3D.new()
+		wl.position = Vector3(-0.10, 0.08, 0.0)
+		bird.add_child(wl)
+		var wlinst: MeshInstance3D = MeshInstance3D.new()
+		wlinst.mesh = wing_mesh
+		wlinst.material_override = wing_mat
+		wlinst.position = Vector3(-0.55, 0.0, 0.05)
+		wlinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wlinst)
+		var wr: Node3D = Node3D.new()
+		wr.position = Vector3(0.10, 0.08, 0.0)
+		bird.add_child(wr)
+		var wrinst: MeshInstance3D = MeshInstance3D.new()
+		wrinst.mesh = wing_mesh
+		wrinst.material_override = wing_mat
+		wrinst.position = Vector3(0.55, 0.0, 0.05)
+		wrinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wrinst)
+		_flock_birds.append({"node": bird, "wl": wl, "wr": wr, "off": off, "phase": float(idx) * 0.35})
+		idx += 1
+	_update_flock(0.0)
+
+
+## Fly the skein across the map and loop it back for the next pass.
+func _update_flock(delta: float) -> void:
+	if _flock_birds.is_empty():
+		return
+	_flock_t += delta
+	var anchor: Vector3 = Vector3(RESPRAY_ANCHOR.x, 0.0, RESPRAY_ANCHOR.y)
+	var a: Vector3 = anchor + Vector3(-2400.0, 102.0, -1500.0)
+	var b: Vector3 = anchor + Vector3(2400.0, 116.0, 1300.0)
+	var period: float = 58.0
+	var u: float = fmod(_flock_t, period) / period
+	var pos: Vector3 = a.lerp(b, u)
+	var dirv: Vector3 = (b - a).normalized()
+	var yaw: float = atan2(-dirv.x, -dirv.z)
+	for bird_v: Variant in _flock_birds:
+		var birdd: Dictionary = bird_v as Dictionary
+		var node: Node3D = birdd["node"] as Node3D
+		var wl: Node3D = birdd["wl"] as Node3D
+		var wr: Node3D = birdd["wr"] as Node3D
+		if node == null:
+			continue
+		var off: Vector3 = birdd["off"] as Vector3
+		node.position = pos + off.rotated(Vector3.UP, yaw)
+		node.rotation.y = yaw
+		var flap: float = sin(_flock_t * 5.4 + float(birdd["phase"])) * 0.55
+		if wl != null:
+			wl.rotation.z = -flap
+		if wr != null:
+			wr.rotation.z = flap
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -5224,6 +5362,18 @@ func _selftest_tick(delta: float) -> void:
 					var prx0: float = pcrown0.rotation.x
 					_update_palms(2.3)
 					palm_ok = absf(pcrown0.rotation.z - prz0) + absf(pcrown0.rotation.x - prx0) > 0.004
+				var leaf_ok: bool = _leaves.size() >= 12
+				if leaf_ok:
+					var lnode0: MeshInstance3D = (_leaves[0] as Dictionary)["node"] as MeshInstance3D
+					var lp0: Vector3 = lnode0.position
+					_update_leaves(0.4)
+					leaf_ok = lnode0.position.distance_to(lp0) > 0.05
+				var flock_ok: bool = _flock_birds.size() >= 5
+				if flock_ok:
+					var fbnode0: Node3D = (_flock_birds[0] as Dictionary)["node"] as Node3D
+					var fp0: Vector3 = fbnode0.position
+					_update_flock(6.0)
+					flock_ok = fbnode0.position.distance_to(fp0) > 150.0
 				var duck_ok: bool = _ducks.size() >= 3
 				if duck_ok:
 					var dnode0: Node3D = (_ducks[0] as Dictionary)["node"] as Node3D
@@ -5353,11 +5503,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -6158,6 +6308,13 @@ func _selftest_graphics() -> bool:
 	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("rain_rings")), 0.66)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("rain_drips")), 0.66)
+	WorldMaterials.set_sun_glitter(0.8)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.water().get_shader_parameter("sun_glitter")), 0.8)
+	WorldMaterials.set_sun_glitter(0.0)
+	if sky_controller != null and sky_controller.sky_material != null:
+		sky_controller.sky_material.set_shader_parameter("aurora", 0.7)
+		rings_ok = rings_ok and is_equal_approx(float(sky_controller.sky_material.get_shader_parameter("aurora")), 0.7)
+		sky_controller.sky_material.set_shader_parameter("aurora", 0.0)
 	WorldMaterials.set_rain_rings(0.0)
 	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
 	WorldMaterials.set_wetness(0.8)

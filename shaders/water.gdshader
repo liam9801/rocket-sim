@@ -20,6 +20,7 @@ uniform float foam_amount = 0.55;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 uniform float rain_rings : hint_range(0.0, 1.0) = 0.0;
+uniform float sun_glitter : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 
@@ -119,6 +120,13 @@ void fragment() {
 		vec2 rg = vec2(hx - h0, hz - h0) / e;
 		n = normalize(n + vec3(-rg.x, 0.0, -rg.y) * 0.55 * rain_rings);
 		ring_glint = clamp(h0, 0.0, 1.0) * rain_rings;
+	}
+	// Sun glitter: micro-wave sparkle scatters the sun's specular into
+	// a dancing path when the sun is up and the sky is clear.
+	if (sun_glitter > 0.01 && low_detail < 0.5) {
+		vec2 sp: vec2 = world_pos.xz * 2.3 + vec2(t * 1.9, -t * 1.4);
+		vec3 spark: vec3 = vec3(cos(sp.x) * sin(sp.y), 0.0, sin(sp.x) * cos(sp.y));
+		n = normalize(n + spark * 0.42 * sun_glitter);
 	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	float ndv = clamp(dot(NORMAL, normalize(VIEW)), 0.0, 1.0);
