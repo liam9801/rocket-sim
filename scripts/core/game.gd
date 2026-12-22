@@ -198,6 +198,10 @@ var _whale_back: Node3D = null
 var _whale_t: float = 0.0
 var _dolphins: Array[Dictionary] = []
 var _dolphin_t: float = 0.0
+var _stall_flags: Array[Node3D] = []
+var _stall_t: float = 0.0
+var _bus_waiter: PedMesh = null
+var _bus_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -613,6 +617,8 @@ func _build_world_life() -> void:
 	_build_cargo_ship()
 	_build_whale()
 	_build_dolphins()
+	_build_market_stalls()
+	_build_bus_stop()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -936,6 +942,8 @@ func _physics_process(_delta: float) -> void:
 	_update_cargo_ship(_delta)
 	_update_whale(_delta)
 	_update_dolphins(_delta)
+	_update_market_stalls(_delta)
+	_update_bus_stop(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -5036,9 +5044,111 @@ func _update_dolphins(delta: float) -> void:
 		node.position = pos
 		var tangent: Vector3 = (-travel * sin(ang) * 130.0 + sidev * cos(ang) * 48.0).normalized()
 		node.rotation.y = atan2(-tangent.x, -tangent.z)
-		node.rotation.x = cos(_dolphin_t * 1.7 + phase * 2.0) * 0.55 * step(0.25, hop)
+		node.rotation.x = cos(_dolphin_t * 1.7 + phase * 2.0) * 0.55 * (1.0 if hop > 0.25 else 0.0)
 		if tail != null:
 			tail.rotation.x = sin(_dolphin_t * 6.0 + phase) * 0.4
+
+
+## Three market stalls along the east side of the plaza: striped
+## canopies, piles of produce, a vendor each, pennants snapping.
+func _build_market_stalls() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var can_cols: Array[Color] = [Color(0.85, 0.30, 0.25), Color(0.25, 0.55, 0.80), Color(0.35, 0.70, 0.40)]
+	var goods_cols: Array[Color] = [Color(0.90, 0.55, 0.15), Color(0.80, 0.25, 0.20), Color(0.45, 0.70, 0.30)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 2468
+	for k in range(3):
+		var spot2: Vector2 = Vector2(_pigeon_home.x + 11.0, _pigeon_home.z + float(k - 1) * 4.6)
+		if WorldData.is_water(spot2):
+			continue
+		var gy: float = WorldData.driving_surface_height(spot2)
+		var root: Node3D = Node3D.new()
+		root.name = "MarketStall"
+		root.position = Vector3(spot2.x, gy, spot2.y)
+		root.rotation.y = -PI * 0.5 + rng.randf_range(-0.15, 0.15)
+		add_child(root)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(3.0, 0.95, 1.15), Vector3(0.0, 0.52, 0.35), Color(0.55, 0.42, 0.28))
+		kit.box(Vector3(3.1, 0.08, 1.25), Vector3(0.0, 1.03, 0.35), Color(0.72, 0.60, 0.44))
+		for sx: float in [-1.42, 1.42]:
+			kit.box(Vector3(0.09, 2.35, 0.09), Vector3(sx, 1.17, 0.85), Color(0.40, 0.32, 0.22))
+			kit.box(Vector3(0.09, 2.05, 0.09), Vector3(sx, 1.02, -0.45), Color(0.40, 0.32, 0.22))
+		kit.box(Vector3(3.3, 0.07, 1.85), Vector3(0.0, 2.28, 0.18), can_cols[k], Vector3(0.16, 0.0, 0.0))
+		kit.box(Vector3(3.3, 0.07, 0.34), Vector3(0.0, 2.42, -0.62), Color(0.95, 0.93, 0.88), Vector3(0.16, 0.0, 0.0))
+		for i in range(5):
+			var gx: float = -1.15 + float(i) * 0.58
+			kit.sphere(0.17, Vector3(gx, 1.20, 0.55), goods_cols[k].lightened(rng.randf_range(-0.08, 0.12)), 7, 5)
+			kit.sphere(0.15, Vector3(gx + 0.18, 1.20, 0.18), goods_cols[k].darkened(0.15), 7, 5)
+		kit.commit(root, 0.7, 0.0, true, "Stall")
+		var vendor: PedMesh = PedMesh.new()
+		vendor.setup(Color(0.80, 0.45, 0.25) if k == 0 else (Color(0.30, 0.55, 0.70) if k == 1 else Color(0.45, 0.65, 0.35)), Color(0.35, 0.30, 0.28), Color(0.72, 0.52, 0.38), Color(0.25, 0.20, 0.15), k == 1, k, 6000 + k)
+		vendor.position = Vector3(0.0, 0.0, -0.55)
+		root.add_child(vendor)
+		vendor.animate(0.2, 0.0, true, 0.0, false, false)
+		var flag: Node3D = Node3D.new()
+		flag.name = "Pennant"
+		flag.position = Vector3(1.55, 2.42, 0.85)
+		root.add_child(flag)
+		var fkit: MeshKit = MeshKit.new()
+		fkit.box(Vector3(0.55, 0.20, 0.02), Vector3(0.28, 0.0, 0.0), can_cols[k].lightened(0.15))
+		fkit.commit(flag, 0.75, 0.0, false, "PennantMesh")
+		_stall_flags.append(flag)
+
+
+## Stall pennants snap in the plaza breeze.
+func _update_market_stalls(delta: float) -> void:
+	if _stall_flags.is_empty():
+		return
+	_stall_t += delta
+	for flag: Node3D in _stall_flags:
+		if flag != null:
+			flag.rotation.y = sin(_stall_t * 4.2 + flag.get_index() * 2.1) * 0.45
+
+
+## A bus stop by Bay Street: shelter, bench, timetable sign — and a
+## passenger who's been waiting with the patience of the tide.
+func _build_bus_stop() -> void:
+	var candidates: Array[Vector2] = [RESPRAY_ANCHOR + Vector2(16.0, -9.0), RESPRAY_ANCHOR + Vector2(-20.0, 14.0), RESPRAY_ANCHOR + Vector2(60.0, 40.0), RESPRAY_ANCHOR + Vector2(-70.0, -50.0)]
+	var spot2: Vector2 = Vector2.ZERO
+	var found: bool = false
+	for cand: Vector2 in candidates:
+		if not WorldData.is_water(cand):
+			spot2 = cand
+			found = true
+			break
+	if not found:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "BusStop"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(RESPRAY_ANCHOR.x - spot2.x, RESPRAY_ANCHOR.y - spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	for sx: float in [-1.15, 1.15]:
+		kit.cylinder(0.05, 2.3, Vector3(sx, 1.15, -0.55), Color(0.25, 0.45, 0.65), 8)
+		kit.cylinder(0.05, 2.3, Vector3(sx, 1.15, 0.55), Color(0.25, 0.45, 0.65), 8)
+	kit.box(Vector3(2.7, 0.08, 1.5), Vector3(0.0, 2.32, 0.0), Color(0.25, 0.45, 0.65), Vector3(0.06, 0.0, 0.0))
+	kit.box(Vector3(2.5, 0.06, 0.42), Vector3(0.0, 0.52, -0.30), Color(0.65, 0.50, 0.32))
+	kit.box(Vector3(2.5, 0.45, 0.05), Vector3(0.0, 0.80, -0.52), Color(0.55, 0.72, 0.85))
+	kit.cylinder(0.04, 2.6, Vector3(1.7, 1.3, 0.3), Color(0.30, 0.30, 0.33), 7)
+	kit.box(Vector3(0.42, 0.55, 0.05), Vector3(1.7, 2.45, 0.3), Color(0.95, 0.80, 0.20))
+	kit.commit(root, 0.5, 0.3, true, "Shelter")
+	_bus_waiter = PedMesh.new()
+	_bus_waiter.setup(Color(0.35, 0.35, 0.55), Color(0.30, 0.28, 0.25), Color(0.66, 0.48, 0.36), Color(0.15, 0.12, 0.10), false, 3, 5160)
+	_bus_waiter.position = Vector3(-0.5, 0.0, -0.1)
+	root.add_child(_bus_waiter)
+	_bus_waiter.animate(0.2, 0.0, true, 0.0, false, false)
+
+
+## The passenger shifts weight and watches both ways for the bus.
+func _update_bus_stop(delta: float) -> void:
+	if _bus_waiter == null:
+		return
+	_bus_t += delta
+	_bus_waiter.rotation.y = sin(_bus_t * 0.4) * 0.5
+	_bus_waiter.position.x = -0.5 + sin(_bus_t * 0.9) * 0.04
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -6310,6 +6420,18 @@ func _selftest_tick(delta: float) -> void:
 						wyn = minf(wyn, _whale.position.y)
 						wyf = maxf(wyf, _whale.position.y)
 					whale_ok = wyf - wyn > 0.8
+				var van_ok: bool = Sfx.stream("jingle") != null
+				var stall_ok: bool = _stall_flags.size() >= 2
+				if stall_ok:
+					var sflag0: Node3D = _stall_flags[0]
+					var sfy0: float = sflag0.rotation.y
+					_update_market_stalls(0.7)
+					stall_ok = absf(sflag0.rotation.y - sfy0) > 0.03
+				var busstop_ok: bool = _bus_waiter != null
+				if busstop_ok:
+					var bwy0: float = _bus_waiter.rotation.y
+					_update_bus_stop(2.2)
+					busstop_ok = absf(_bus_waiter.rotation.y - bwy0) > 0.03
 				var dolphin_ok: bool = _dolphins.size() >= 2
 				if dolphin_ok:
 					var dlnode0: Node3D = (_dolphins[0] as Dictionary)["node"] as Node3D
@@ -6471,11 +6593,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

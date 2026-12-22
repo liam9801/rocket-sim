@@ -355,6 +355,18 @@ func _process(delta: float) -> void:
 				var rmat: StandardMaterial3D = car_body.get_meta("ind_r_mat") as StandardMaterial3D
 				if rmat != null:
 					rmat.albedo_color.a = ind_on if tsign < 0.0 else 0.0
+			if car_body.has_meta("beacon_l_mat"):
+				var bph: float = fmod(float(Time.get_ticks_msec()) * 0.001 * 2.6, 1.0)
+				var blm: StandardMaterial3D = car_body.get_meta("beacon_l_mat") as StandardMaterial3D
+				var brm: StandardMaterial3D = car_body.get_meta("beacon_r_mat") as StandardMaterial3D
+				if blm != null:
+					blm.albedo_color.a = 0.95 if bph < 0.5 else 0.12
+				if brm != null:
+					brm.albedo_color.a = 0.95 if bph >= 0.5 else 0.12
+			if car_body.has_meta("jingle") and target != null and is_instance_valid(target):
+				var jp2: AudioStreamPlayer3D = car_body.get_meta("jingle") as AudioStreamPlayer3D
+				if jp2 != null and not jp2.playing and car_body.global_position.distance_to(target.global_position) < 78.0:
+					jp2.play()
 
 
 ## Occasional, distance-attenuated honk when a car is held up. Globally
@@ -677,6 +689,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		style = 6
 	if style_roll >= 93 and best_road.width >= 6.5:
 		style = 8  # rigid truck: cab + box trailer
+	if best_road.width >= 6.5 and randf() < 0.035:
+		style = 9  # ice-cream van
+	elif best_road.width >= 6.5 and randf() < 0.02:
+		style = 10  # fire truck
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -687,6 +703,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.92  # taxis cruise a touch slower
 	elif style == 8:
 		speed *= 0.85  # trucks take it steady
+	elif style == 9:
+		speed *= 0.85  # ice-cream vans amble to the jingle
+	elif style == 10:
+		speed *= 0.92
 	speed *= _weather_speed_factor()
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
@@ -1140,8 +1160,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		return _build_truck(body, kit, paint, dark, hub, head_c, tail_c, plate_c, glass)
 	if style == 7:
 		paint = Color(0.93, 0.72, 0.14)  # taxi yellow over any rolled paint
+	if style == 9:
+		paint = Color(0.96, 0.76, 0.80)  # pastel pink ice-cream van
+	if style == 10:
+		paint = Color(0.78, 0.13, 0.10)  # fire-engine red
 
-	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck.
+	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck, 9 ice-cream van, 10 fire truck.
 	var length: float = 4.2
 	var body_h: float = 0.58
 	var body_y: float = 0.68
@@ -1192,6 +1216,26 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			cabin_y = 1.55
 			cabin_z = 0.15
 			wheel_r = 0.36
+		9:
+			length = 4.90
+			body_h = 1.15
+			body_y = 0.95
+			cabin_len = 4.30
+			cabin_h = 1.05
+			cabin_y = 1.65
+			cabin_z = 0.10
+			wheel_r = 0.36
+			wheel_base = 1.60
+		10:
+			length = 7.60
+			body_h = 1.45
+			body_y = 1.10
+			cabin_len = 2.30
+			cabin_h = 1.00
+			cabin_y = 1.55
+			cabin_z = -2.45
+			wheel_r = 0.42
+			wheel_base = 2.55
 		6:
 			length = 9.20
 			body_h = 1.55
@@ -1256,6 +1300,18 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.box(Vector3(0.03, 0.13, length - 1.1), Vector3(sx, body_y + 0.08, 0.0), dark)
 		kit.box(Vector3(0.34, 0.05, 0.30), Vector3(0.0, roof_top + 0.07, cabin_z), dark)
 		kit.box(Vector3(0.30, 0.13, 0.26), Vector3(0.0, roof_top + 0.16, cabin_z), Color(1.0, 0.84, 0.25))
+	elif style == 9:
+		# ice-cream van: white service band and a roof cone sign
+		kit.box(Vector3(1.86, 0.42, length - 1.6), Vector3(0.0, body_y + 0.42, 0.2), Color(0.97, 0.95, 0.92))
+		kit.box(Vector3(1.70, 0.30, 0.05), Vector3(0.0, body_y + 0.55, cabin_z - cabin_len * 0.5 - 0.02), Color(0.35, 0.30, 0.32))
+		kit.cylinder(0.34, 0.62, Vector3(0.0, roof_top + 0.38, cabin_z), Color(0.85, 0.62, 0.35), 9, Vector3(PI, 0.0, 0.0), 0.03)
+		kit.sphere(0.34, Vector3(0.0, roof_top + 0.82, cabin_z), Color(0.97, 0.55, 0.62), 9, 6)
+	elif style == 10:
+		# fire truck: white flank stripe and a roof ladder
+		kit.box(Vector3(1.86, 0.34, length - 0.7), Vector3(0.0, body_y + 0.30, 0.15), Color(0.94, 0.93, 0.90))
+		kit.box(Vector3(0.78, 0.09, length * 0.52), Vector3(0.0, roof_top + 0.10, 1.35), Color(0.72, 0.73, 0.76))
+		kit.box(Vector3(0.10, 0.16, length * 0.52), Vector3(-0.34, roof_top + 0.10, 1.35), Color(0.60, 0.61, 0.65))
+		kit.box(Vector3(0.10, 0.16, length * 0.52), Vector3(0.34, roof_top + 0.10, 1.35), Color(0.60, 0.61, 0.65))
 
 	# bumpers, grille and plates
 	for sz: float in [-1.0, 1.0]:
@@ -1283,6 +1339,29 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
+	if style == 9:
+		var jp: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+		jp.stream = Sfx.stream("jingle")
+		jp.volume_db = -13.0
+		jp.max_distance = 85.0
+		jp.unit_size = 6.0
+		body.add_child(jp)
+		body.set_meta("jingle", jp)
+	if style == 10:
+		for sideb: float in [-1.0, 1.0]:
+			var bmat: StandardMaterial3D = StandardMaterial3D.new()
+			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			bmat.albedo_color = Color(1.0, 0.16, 0.10, 0.9) if sideb < 0.0 else Color(0.15, 0.35, 1.0, 0.9)
+			var binst: MeshInstance3D = MeshInstance3D.new()
+			var bm2: BoxMesh = BoxMesh.new()
+			bm2.size = Vector3(0.36, 0.17, 0.26)
+			binst.mesh = bm2
+			binst.material_override = bmat
+			binst.position = Vector3(0.48 * sideb, roof_top + 0.10, cabin_z - cabin_len * 0.28)
+			binst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			body.add_child(binst)
+			body.set_meta("beacon_l_mat" if sideb < 0.0 else "beacon_r_mat", bmat)
 	return body
 
 

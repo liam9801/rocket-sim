@@ -84,6 +84,8 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_foghorn()
 		"church_bell":
 			return _build_church_bell()
+		"jingle":
+			return _build_jingle()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -687,6 +689,28 @@ static func _build_foghorn() -> AudioStreamWAV:
 
 ## Church bell: inharmonic partials over a low fundamental, struck and
 ## left to die away over a few seconds. Synthesised on first use.
+## Ice-cream van jingle: a music-box arpeggio over ~7 s, bright
+## sine notes with a soft harmonic and a quick decay per note.
+static func _build_jingle() -> AudioStreamWAV:
+	var dur: float = 7.2
+	var out: PackedFloat32Array = _make_out(dur)
+	var notes: Array[float] = [659.3, 783.99, 1046.5, 783.99, 880.0, 659.3, 587.33, 659.3, 783.99, 659.3, 523.25, 587.33, 659.3, 783.99, 1046.5, 987.77, 783.99, 880.0, 659.3]
+	var note_dur: float = 0.34
+	for n: int in range(notes.size()):
+		var f: float = notes[n]
+		var start: int = int(float(n) * note_dur * float(RATE))
+		var len_s: int = int(0.30 * float(RATE))
+		for i in range(len_s):
+			var idx: int = start + i
+			if idx >= out.size():
+				break
+			var t: float = float(i) / float(RATE)
+			var env: float = exp(-t * 9.0)
+			var ph: float = TAU * f * t
+			out[idx] += (sin(ph) * 0.75 + sin(ph * 3.0) * 0.18) * env * 0.5
+	return _finish(out, 0.5)
+
+
 static func _build_church_bell() -> AudioStreamWAV:
 	var dur: float = 3.0
 	var out: PackedFloat32Array = _make_out(dur)
