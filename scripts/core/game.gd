@@ -108,6 +108,11 @@ var _ferry_a: Vector3 = Vector3.ZERO
 var _ferry_b: Vector3 = Vector3.ZERO
 var _ferry_t: float = 0.0
 var _ferry_leg: int = 0
+var _perched_gulls: Array[Dictionary] = []
+var _gull_t: float = 0.0
+var _fisherman: PedMesh = null
+var _bobber: MeshInstance3D = null
+var _fish_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -492,6 +497,8 @@ func _build_world_life() -> void:
 	_build_cat()
 	_build_hotdog_cart()
 	_build_ferry()
+	_build_perched_gulls()
+	_build_fisherman()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -784,6 +791,8 @@ func _physics_process(_delta: float) -> void:
 	_update_cat(_delta)
 	_update_bells(_delta)
 	_update_ferry(_delta)
+	_update_perched_gulls(_delta)
+	_update_fisherman(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2911,6 +2920,150 @@ func _update_ferry(delta: float) -> void:
 		Sfx.play(self, "foghorn", -14.0, 0.8)
 
 
+## Longest pier polyline + a point/direction partway along it.
+func _longest_pier() -> PackedVector2Array:
+	var best: PackedVector2Array = PackedVector2Array()
+	var best_len: float = -1.0
+	for pier: PackedVector2Array in WorldData.piers:
+		var len: float = 0.0
+		for i in range(1, pier.size()):
+			len += pier[i - 1].distance_to(pier[i])
+		if len > best_len:
+			best_len = len
+			best = pier
+	return best
+
+
+func _pier_at(pier: PackedVector2Array, frac: float) -> Array:
+	var total: float = 0.0
+	for i in range(1, pier.size()):
+		total += pier[i - 1].distance_to(pier[i])
+	var target: float = total * clampf(frac, 0.0, 1.0)
+	var walked: float = 0.0
+	for i in range(1, pier.size()):
+		var seg: float = pier[i - 1].distance_to(pier[i])
+		if seg > 0.001 and walked + seg >= target:
+			var d: Vector2 = (pier[i] - pier[i - 1]) / seg
+			return [pier[i - 1] + d * (target - walked), d]
+		walked += seg
+	return [pier[pier.size() - 1], (pier[pier.size() - 1] - pier[pier.size() - 2]).normalized()]
+
+
+## Perched gulls on posts along the longest pier: white bodies with grey
+## wings and orange beaks, turning their heads and bobbing idly.
+func _build_perched_gulls() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.14, Vector3(0.0, 0.14, 0.02), Color(0.93, 0.93, 0.94), 8, 5)
+	kit.sphere(0.085, Vector3(0.0, 0.30, -0.10), Color(0.95, 0.95, 0.96), 8, 5)
+	kit.cylinder(0.030, 0.13, Vector3(0.0, 0.29, -0.21), Color(0.92, 0.55, 0.12), 6, Vector3(-1.35, 0.0, 0.0), 0.004)
+	kit.box(Vector3(0.12, 0.025, 0.16), Vector3(0.0, 0.16, 0.20), Color(0.62, 0.64, 0.68), Vector3(0.35, 0.0, 0.0))
+	kit.box(Vector3(0.03, 0.09, 0.24), Vector3(-0.13, 0.18, 0.03), Color(0.70, 0.72, 0.76), Vector3(0.0, 0.0, 0.3))
+	kit.box(Vector3(0.03, 0.09, 0.24), Vector3(0.13, 0.18, 0.03), Color(0.70, 0.72, 0.76), Vector3(0.0, 0.0, -0.3))
+	var gull_mesh: ArrayMesh = kit.build_mesh()
+	var post_kit: MeshKit = MeshKit.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 777
+	var specs: Array = [[0.35, -1.3], [0.65, 1.3], [0.90, -1.3]]
+	for spec_v: Variant in specs:
+		var spec: Array = spec_v as Array
+		var pd: Array = _pier_at(pier, float(spec[0]))
+		var centre: Vector2 = pd[0] as Vector2
+		var dir: Vector2 = pd[1] as Vector2
+		var nrm: Vector2 = Vector2(-dir.y, dir.x)
+		var pos2: Vector2 = centre + nrm * float(spec[1])
+		var gy: float = WorldData.driving_surface_height(pos2)
+		post_kit.cylinder(0.09, 0.95, Vector3(pos2.x, gy + 0.47, pos2.y), Color(0.32, 0.24, 0.16), 8)
+		var gull: Node3D = Node3D.new()
+		gull.name = "PerchedGull"
+		gull.position = Vector3(pos2.x, gy + 0.95, pos2.y)
+		gull.rotation.y = rng.randf_range(0.0, TAU)
+		gull.scale = Vector3(1.0, 0.95, 1.45) * rng.randf_range(0.9, 1.1)
+		add_child(gull)
+		var inst: MeshInstance3D = MeshInstance3D.new()
+		inst.mesh = gull_mesh
+		inst.material_override = MeshKit.vertex_material(0.8, 0.0)
+		gull.add_child(inst)
+		_perched_gulls.append({"node": gull, "phase": rng.randf_range(0.0, TAU), "yaw0": gull.rotation.y})
+	post_kit.commit(self, 0.85, 0.0, true, "GullPosts")
+
+
+## Idle perched gulls: bobbing bodies and slow looks around.
+func _update_perched_gulls(delta: float) -> void:
+	if _perched_gulls.is_empty():
+		return
+	_gull_t += delta
+	for gull_v: Variant in _perched_gulls:
+		var gull: Dictionary = gull_v as Dictionary
+		var node: Node3D = gull["node"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(gull["phase"])
+		node.rotation.x = 0.08 * sin(_gull_t * 1.3 + phase)
+		node.rotation.y = float(gull["yaw0"]) + sin(_gull_t * 0.23 + phase) * 0.6
+
+
+## A fisherman at the end of the longest pier: rod out over the water,
+## bobber dancing on the swell. Patient, unbothered, hat optional.
+func _build_fisherman() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var end_pt: Vector2 = pier[pier.size() - 1]
+	var prev_pt: Vector2 = pier[pier.size() - 2]
+	var outward: Vector2 = (end_pt - prev_pt).normalized()
+	var stand2: Vector2 = end_pt - outward * 1.2
+	var gy: float = WorldData.driving_surface_height(stand2)
+	_fisherman = PedMesh.new()
+	_fisherman.setup(Color(0.20, 0.42, 0.45), Color(0.45, 0.38, 0.28), Color(0.70, 0.50, 0.36), Color(0.25, 0.20, 0.15), false, 0, 5150)
+	_fisherman.position = Vector3(stand2.x, gy, stand2.y)
+	_fisherman.rotation.y = atan2(-outward.x, -outward.y)
+	add_child(_fisherman)
+	var arm_r: Node3D = _fisherman.get_node_or_null("Rig/ArmRight") as Node3D
+	if arm_r != null:
+		var rod: MeshInstance3D = MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.008
+		rm.bottom_radius = 0.018
+		rm.height = 2.8
+		rm.radial_segments = 6
+		rod.mesh = rm
+		var rod_mat: StandardMaterial3D = StandardMaterial3D.new()
+		rod_mat.albedo_color = Color(0.30, 0.20, 0.12)
+		rod_mat.roughness = 0.6
+		rod.material_override = rod_mat
+		rod.position = Vector3(0.0, -1.55, 0.0)
+		rod.rotation.x = 1.15
+		arm_r.add_child(rod)
+	_bobber = MeshInstance3D.new()
+	var bm := SphereMesh.new()
+	bm.radius = 0.09
+	bm.height = 0.18
+	bm.radial_segments = 10
+	bm.rings = 6
+	_bobber.mesh = bm
+	var bob_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bob_mat.albedo_color = Color(0.85, 0.20, 0.15)
+	bob_mat.roughness = 0.4
+	_bobber.material_override = bob_mat
+	var bob2: Vector2 = end_pt + outward * 2.6
+	_bobber.position = Vector3(bob2.x, 0.12, bob2.y)
+	_bobber.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_bobber)
+
+
+## Hold the fishing pose and ride the bobber on the swell.
+func _update_fisherman(delta: float) -> void:
+	if _fisherman == null:
+		return
+	_fish_t += delta
+	_fisherman.animate(delta, 0.0, true, 0.0, false, false)
+	if _bobber != null:
+		_bobber.position.y = 0.12 + sin(_fish_t * 2.2) * 0.05
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4108,6 +4261,17 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var gulls_ok: bool = _perched_gulls.size() >= 2
+				if gulls_ok:
+					var gnode0: Node3D = (_perched_gulls[0] as Dictionary)["node"] as Node3D
+					var gyaw0: float = gnode0.rotation.y
+					_update_perched_gulls(0.8)
+					gulls_ok = absf(gnode0.rotation.y - gyaw0) > 0.005
+				var fisher_ok: bool = _fisherman != null and _bobber != null
+				if fisher_ok:
+					var by0: float = _bobber.position.y
+					_update_fisherman(0.7)
+					fisher_ok = absf(_bobber.position.y - by0) > 0.005
 				var ferry_ok: bool = _ferry != null
 				if ferry_ok:
 					var fp0: Vector3 = _ferry.position
@@ -4159,11 +4323,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
