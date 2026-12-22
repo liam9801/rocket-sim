@@ -1735,6 +1735,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.34, 0.09, 0.38), Vector3(0.0, body_y - 0.18, half_len + 0.14), dark)
 		kit.cylinder(0.045, 0.10, Vector3(0.0, body_y - 0.08, half_len + 0.22), Color(0.60, 0.61, 0.63), 8)
 		body.set_meta("towbar", true)
+	if style == 4 and randf() < 0.40:
+		for nx_n2: float in [-0.55, 0.55]:
+			kit.box(Vector3(0.07, 0.58, 0.07), Vector3(nx_n2, body_y - 0.02, -half_len - 0.20), dark)
+		kit.box(Vector3(1.24, 0.07, 0.07), Vector3(0.0, body_y + 0.24, -half_len - 0.20), dark)
+		kit.box(Vector3(1.24, 0.07, 0.07), Vector3(0.0, body_y - 0.28, -half_len - 0.20), dark)
+		body.set_meta("nudge_bar", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
