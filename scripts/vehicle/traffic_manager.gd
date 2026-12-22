@@ -1630,6 +1630,21 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.58, 0.50, 0.58), Vector3(-0.38, top_y + 0.88, tray_z - 0.42), Color(0.58, 0.45, 0.28))
 		kit.cylinder(0.21, 0.72, Vector3(0.48, top_y + 0.42, tray_z + 0.55), Color(0.25, 0.42, 0.72), 10)
 		body.set_meta("ute_tray", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
+		# Roof load heading to the beach or the highway: surfboards on
+		# bars, or a cargo box strapped down.
+		if randi() % 2 == 0:
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z - 0.55), dark)
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z + 0.55), dark)
+			var board_cols: Array[Color] = [Color(0.15, 0.65, 0.75), Color(0.92, 0.40, 0.25), Color(0.95, 0.80, 0.20)]
+			var bc_roof: Color = board_cols[randi() % board_cols.size()]
+			for bx_s: float in [-0.28, 0.28]:
+				kit.box(Vector3(0.50, 0.055, 2.30), Vector3(bx_s, roof_top + 0.14, cabin_z), bc_roof)
+				kit.box(Vector3(0.38, 0.05, 0.34), Vector3(bx_s, roof_top + 0.14, cabin_z - 1.28), bc_roof.darkened(0.1))
+		else:
+			kit.box(Vector3(1.50, 0.42, 2.00), Vector3(0.0, roof_top + 0.28, cabin_z), Color(0.45, 0.46, 0.48))
+			kit.box(Vector3(1.54, 0.09, 2.04), Vector3(0.0, roof_top + 0.47, cabin_z), Color(0.70, 0.16, 0.12))
+		body.set_meta("roof_load", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
