@@ -1776,6 +1776,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.cylinder(0.016, 1.55, Vector3(0.84, top_y + 0.78, -half_len + 0.55), dark, 6, Vector3(0.06, 0.0, -0.10))
 		kit.sphere(0.035, Vector3(0.89, top_y + 1.54, -half_len + 0.50), Color(0.85, 0.25, 0.20), 6, 5)
 		body.set_meta("whip_aerial", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		for lx_lc2: float in [-0.58, 0.58]:
+			kit.box(Vector3(0.44, 0.20, 0.05), Vector3(lx_lc2, body_y + 0.06, -half_len - 0.04), Color(0.16, 0.17, 0.19))
+		body.set_meta("lamp_covers", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
