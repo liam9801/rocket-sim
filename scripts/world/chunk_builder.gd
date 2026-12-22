@@ -170,6 +170,9 @@ var play_count: int = 0
 ## Shop A-frame signs and rainwater tanks.
 var aframe_count: int = 0
 var tank_count: int = 0
+## Dormer windows and eave gutters on pitched roofs.
+var dormer_count: int = 0
+var gutter_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1111,6 +1114,36 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			style = _roof_color_style(_int_color(b.roof_color), false)
 		roof_uv = Vector2(-(style + 1.0), 0.0)
 		_hip_roof(u, v, min_u, max_u, min_v, max_v, height, color, roof_uv, b.center, gabled, color, pyramidal)
+		# Dormer windows punching out of the front slope, and a gutter
+		# with downpipe along the front eave, as on the real houses.
+		if not pyramidal and span_v >= 5.5 and _hash01(b.center + Vector2(39.1, 7.7)) < 0.7:
+			var vm_b: float = (min_v + max_v) * 0.5
+			var um_b: float = (min_u + max_u) * 0.5
+			var hs_b: float = span_v * 0.5 + 0.3
+			var rise_b: float = clampf((span_v + 0.6) * 0.34, 0.9, 3.4)
+			var side_d: float = 1.0
+			if f_found and f_nrm.dot(v) < 0.0:
+				side_d = -1.0
+			var pv_d: float = vm_b + side_d * (hs_b - 1.15)
+			var y_dorm: float = height + rise_b * (1.15 / maxf(hs_b, 0.01))
+			var n_dorm: int = 2 if span_u > 11.0 and roof_hash < 0.5 else 1
+			var yaw_u: float = atan2(-u.y, u.x)
+			for di_d in range(n_dorm):
+				var pu_off: float = (float(di_d) - float(n_dorm - 1) * 0.5) * 3.4 + (_hash01(b.center + Vector2(5.5, 5.5)) - 0.5) * 1.5
+				var dc2: Vector2 = u * (um_b + pu_off) + v * pv_d + v * side_d * 0.35
+				_prop_box(Vector3(dc2.x, y_dorm + 0.30, dc2.y), Vector3(1.15, 1.20, 0.95), yaw_u, color.darkened(0.05))
+				var dw_c: Vector2 = dc2 + v * side_d * 0.50
+				_prop_box(Vector3(dw_c.x, y_dorm + 0.35, dw_c.y), Vector3(0.72, 0.80, 0.06), yaw_u, Color(0.13, 0.17, 0.22))
+				_prop_box(Vector3(dc2.x, y_dorm + 0.98, dc2.y), Vector3(1.40, 0.40, 1.20), yaw_u + PI * 0.25, Color(0.32, 0.33, 0.35))
+				dormer_count += 1
+		if f_found and _hash01(b.center + Vector2(47.7, 27.3)) < 0.7:
+			var fdir_g: Vector2 = (f_b - f_a).normalized()
+			var fmid_g: Vector2 = (f_a + f_b) * 0.5 + f_nrm * 0.34
+			var fyaw_g: float = atan2(-fdir_g.y, fdir_g.x)
+			_prop_box(Vector3(fmid_g.x, height + 0.10, fmid_g.y), Vector3(f_len + 0.4, 0.13, 0.15), fyaw_g, Color(0.36, 0.36, 0.37))
+			var dp_c: Vector2 = (f_a + f_b) * 0.5 - fdir_g * f_len * 0.42 + f_nrm * 0.14
+			_prop_box(Vector3(dp_c.x, height * 0.5, dp_c.y), Vector3(0.09, height, 0.09), fyaw_g, Color(0.32, 0.32, 0.33))
+			gutter_count += 1
 	else:
 		var fstyle: float = 6.0
 		if roof_hash < 0.30:
