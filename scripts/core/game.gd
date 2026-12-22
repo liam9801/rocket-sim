@@ -146,6 +146,13 @@ var _fw_mat: StandardMaterial3D = null
 var _fw_active: float = -1.0
 var _fw_next: float = 18.0
 var _fw_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _ice_sign: Node3D = null
+var _ice_t: float = 0.0
+var _lg_flag: Node3D = null
+var _lg_t: float = 0.0
+var _ducks: Array[Dictionary] = []
+var _duck_t: float = 0.0
+var _duck_centre: Vector3 = Vector3.ZERO
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -543,6 +550,9 @@ func _build_world_life() -> void:
 	_build_carousel()
 	_build_palms()
 	_build_fireworks()
+	_build_icecream_cart()
+	_build_lifeguard_tower()
+	_build_ducks()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -848,6 +858,9 @@ func _physics_process(_delta: float) -> void:
 	_update_carousel(_delta)
 	_update_palms(_delta)
 	_update_fireworks(_delta)
+	_update_icecream_cart(_delta)
+	_update_lifeguard_tower(_delta)
+	_update_ducks(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3836,6 +3849,171 @@ func _update_fireworks(delta: float) -> void:
 		_fw_root.visible = false
 
 
+## A pastel ice-cream cart on the sand behind the umbrellas: striped
+## canopy, vendor, and a slowly spinning cone sign.
+func _build_icecream_cart() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 9.0 + along * 6.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 14.0 + along * 6.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var yaw: float = atan2(_beach_dir.x, _beach_dir.y)
+	var cart: Node3D = Node3D.new()
+	cart.name = "IceCreamCart"
+	cart.position = Vector3(spot2.x, gy, spot2.y)
+	cart.rotation.y = yaw
+	add_child(cart)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.7, 0.95, 1.05), Vector3(0.0, 0.75, 0.0), Color(0.94, 0.82, 0.85))
+	kit.box(Vector3(1.85, 0.10, 1.20), Vector3(0.0, 1.26, 0.0), Color(0.97, 0.95, 0.92))
+	kit.box(Vector3(2.0, 0.09, 1.5), Vector3(0.0, 2.18, 0.0), Color(0.55, 0.80, 0.85))
+	kit.box(Vector3(2.0, 0.28, 0.06), Vector3(0.0, 2.02, 0.72), Color(0.95, 0.60, 0.70))
+	for sx: float in [-0.72, 0.72]:
+		kit.box(Vector3(0.08, 0.95, 0.08), Vector3(sx, 1.70, 0.62), Color(0.85, 0.85, 0.87))
+		kit.box(Vector3(0.08, 0.95, 0.08), Vector3(sx, 1.70, -0.62), Color(0.85, 0.85, 0.87))
+		kit.cylinder(0.26, 0.10, Vector3(sx, 0.26, 0.30), Color(0.18, 0.18, 0.20), 10, Vector3(0.0, 0.0, PI * 0.5))
+	kit.commit(cart, 0.5, 0.15, true, "Cart")
+	var vendor: PedMesh = PedMesh.new()
+	vendor.setup(Color(0.95, 0.85, 0.55), Color(0.55, 0.35, 0.30), Color(0.78, 0.58, 0.42), Color(0.30, 0.22, 0.16), false, 1, 5152)
+	vendor.position = Vector3(0.0, 0.0, -0.95)
+	cart.add_child(vendor)
+	vendor.animate(0.2, 0.0, true, 0.0, false, false)
+	_ice_sign = Node3D.new()
+	_ice_sign.name = "ConeSign"
+	_ice_sign.position = Vector3(0.95, 1.95, 0.0)
+	cart.add_child(_ice_sign)
+	var skit: MeshKit = MeshKit.new()
+	skit.cylinder(0.02, 0.75, Vector3(0.85, 1.60, 0.0), Color(0.85, 0.85, 0.87), 6)
+	skit.commit(cart, 0.5, 0.2, false, "SignPost")
+	var ckit: MeshKit = MeshKit.new()
+	ckit.cylinder(0.30, 0.62, Vector3(0.0, -0.18, 0.0), Color(0.85, 0.62, 0.35), 9, Vector3(PI, 0.0, 0.0), 0.03)
+	ckit.sphere(0.30, Vector3(0.0, 0.22, 0.0), Color(0.97, 0.55, 0.60), 9, 6)
+	ckit.sphere(0.11, Vector3(0.0, 0.52, 0.0), Color(0.95, 0.12, 0.18), 7, 5)
+	ckit.commit(_ice_sign, 0.55, 0.0, true, "ConeMesh")
+
+
+## The cone sign turns lazily above the cart.
+func _update_icecream_cart(delta: float) -> void:
+	if _ice_sign == null:
+		return
+	_ice_t += delta
+	_ice_sign.rotation.y = _ice_t * 0.9
+
+
+## A lifeguard tower at the water's edge: tall chair, canopy and a
+## red flag snapping in the breeze.
+func _build_lifeguard_tower() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var spot2: Vector2 = _beach_land + _beach_dir * 1.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 3.0
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var yaw: float = atan2(_beach_dir.x, _beach_dir.y)
+	var root: Node3D = Node3D.new()
+	root.name = "LifeguardTower"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = yaw
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	var leg_col: Color = Color(0.92, 0.92, 0.94)
+	for sx: float in [-0.85, 0.85]:
+		for sz: float in [-0.65, 0.65]:
+			kit.box(Vector3(0.14, 2.9, 0.14), Vector3(sx, 1.45, sz), leg_col, Vector3(sz * 0.10, 0.0, -sx * 0.10))
+	kit.box(Vector3(2.1, 0.14, 1.7), Vector3(0.0, 2.85, 0.0), Color(0.85, 0.25, 0.20))
+	kit.box(Vector3(2.1, 0.55, 0.10), Vector3(0.0, 3.15, -0.80), Color(0.92, 0.92, 0.94))
+	kit.box(Vector3(2.3, 0.10, 1.9), Vector3(0.0, 4.35, 0.0), Color(0.90, 0.30, 0.24), Vector3(0.10, 0.0, 0.0))
+	for sx: float in [-1.0, 1.0]:
+		kit.box(Vector3(0.10, 1.45, 0.10), Vector3(sx, 3.55, 0.80), leg_col)
+	kit.box(Vector3(0.55, 0.10, 0.55), Vector3(0.0, 3.05, -0.25), Color(0.30, 0.30, 0.34))
+	kit.box(Vector3(0.55, 0.85, 0.10), Vector3(0.0, 3.45, -0.52), Color(0.30, 0.30, 0.34))
+	kit.box(Vector3(1.4, 0.08, 0.35), Vector3(0.0, 1.45, 1.05), leg_col, Vector3(0.55, 0.0, 0.0))
+	kit.box(Vector3(1.4, 0.08, 0.35), Vector3(0.0, 0.75, 1.25), leg_col, Vector3(0.55, 0.0, 0.0))
+	kit.commit(root, 0.6, 0.05, true, "Tower")
+	var pole: MeshInstance3D = MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.03
+	pm.bottom_radius = 0.03
+	pm.height = 1.7
+	pm.radial_segments = 6
+	pole.mesh = pm
+	var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.85, 0.85, 0.87)
+	pole_mat.metallic = 0.5
+	pole_mat.roughness = 0.4
+	pole.material_override = pole_mat
+	pole.position = Vector3(1.0, 4.25, 0.80)
+	root.add_child(pole)
+	_lg_flag = Node3D.new()
+	_lg_flag.name = "Flag"
+	_lg_flag.position = Vector3(1.0, 4.95, 0.80)
+	root.add_child(_lg_flag)
+	var fkit: MeshKit = MeshKit.new()
+	fkit.box(Vector3(0.85, 0.42, 0.03), Vector3(0.45, 0.0, 0.0), Color(0.88, 0.18, 0.14))
+	fkit.commit(_lg_flag, 0.7, 0.0, false, "FlagMesh")
+
+
+## The warning flag flutters and swings with the wind.
+func _update_lifeguard_tower(delta: float) -> void:
+	if _lg_flag == null:
+		return
+	_lg_t += delta
+	_lg_flag.rotation.y = 0.45 + sin(_lg_t * 2.3) * 0.38
+	_lg_flag.scale.x = 1.0 + sin(_lg_t * 5.1) * 0.10
+
+
+## A duck and three ducklings paddling a slow circle in the shallows
+## off the beach, trail of tiny wakes behind each brown body.
+func _build_ducks() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var centre2: Vector2 = _beach_land + _beach_dir * 24.0
+	if not WorldData.is_water(centre2):
+		return
+	_duck_centre = Vector3(centre2.x, 0.10, centre2.y)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.30, Vector3.ZERO, Color(0.62, 0.48, 0.30), 9, 6)
+	kit.sphere(0.17, Vector3(0.0, 0.26, -0.28), Color(0.55, 0.42, 0.26), 8, 5)
+	kit.cylinder(0.015, 0.16, Vector3(0.0, 0.24, -0.46), Color(0.95, 0.65, 0.15), 6, Vector3(-1.45, 0.0, 0.0), 0.05)
+	kit.box(Vector3(0.26, 0.10, 0.30), Vector3(0.0, 0.10, 0.30), Color(0.50, 0.38, 0.24), Vector3(-0.45, 0.0, 0.0))
+	var duck_mesh: ArrayMesh = kit.build_mesh()
+	for i in range(4):
+		var duck: Node3D = Node3D.new()
+		duck.name = "Duck"
+		var inst: MeshInstance3D = MeshInstance3D.new()
+		inst.mesh = duck_mesh
+		inst.material_override = MeshKit.vertex_material(0.85, 0.0)
+		duck.add_child(inst)
+		var scl: float = 1.0 if i == 0 else 0.55
+		duck.scale = Vector3(scl, scl * 0.8, scl * 1.25)
+		add_child(duck)
+		_ducks.append({"node": duck, "lag": float(i) * 0.55, "phase": float(i) * 1.7})
+
+
+## Paddle the family round their circle, ducklings trailing behind.
+func _update_ducks(delta: float) -> void:
+	if _ducks.is_empty() or _duck_centre == Vector3.ZERO:
+		return
+	_duck_t += delta
+	var radius: float = 13.0
+	var speed: float = 0.14
+	for duck_v: Variant in _ducks:
+		var duckd: Dictionary = duck_v as Dictionary
+		var node: Node3D = duckd["node"] as Node3D
+		if node == null:
+			continue
+		var ang: float = _duck_t * speed - float(duckd["lag"])
+		var pos: Vector3 = _duck_centre + Vector3(cos(ang) * radius, sin(_duck_t * 2.1 + float(duckd["phase"])) * 0.03, sin(ang) * radius)
+		node.position = pos
+		var tangent: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
+		node.rotation.y = atan2(-tangent.x, -tangent.z)
+		node.rotation.x = sin(_duck_t * 1.6 + float(duckd["phase"])) * 0.04
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -5043,8 +5221,26 @@ func _selftest_tick(delta: float) -> void:
 				if palm_ok:
 					var pcrown0: Node3D = (_palm_crowns[0] as Dictionary)["node"] as Node3D
 					var prz0: float = pcrown0.rotation.z
-					_update_palms(0.9)
-					palm_ok = absf(pcrown0.rotation.z - prz0) > 0.002
+					var prx0: float = pcrown0.rotation.x
+					_update_palms(2.3)
+					palm_ok = absf(pcrown0.rotation.z - prz0) + absf(pcrown0.rotation.x - prx0) > 0.004
+				var duck_ok: bool = _ducks.size() >= 3
+				if duck_ok:
+					var dnode0: Node3D = (_ducks[0] as Dictionary)["node"] as Node3D
+					_update_ducks(0.1)
+					var dp0: Vector3 = dnode0.position
+					_update_ducks(6.0)
+					duck_ok = dnode0.position.distance_to(dp0) > 2.0
+				var ice_ok: bool = _ice_sign != null
+				if ice_ok:
+					var isr0: float = _ice_sign.rotation.y
+					_update_icecream_cart(1.2)
+					ice_ok = absf(_ice_sign.rotation.y - isr0) > 0.2
+				var lg_ok: bool = _lg_flag != null
+				if lg_ok:
+					var lyr0: float = _lg_flag.rotation.y
+					_update_lifeguard_tower(0.8)
+					lg_ok = absf(_lg_flag.rotation.y - lyr0) > 0.03
 				var fw_ok: bool = _fw_root != null and _fw_frags.size() >= 12
 				if fw_ok:
 					_launch_firework()
@@ -5157,11 +5353,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
