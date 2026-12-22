@@ -6587,22 +6587,22 @@ func _build_glasshouse() -> void:
 		for r2: float in [0.0, 1.4]:
 			var off: Vector3 = Vector3(sin(a) * r2, 0.0, cos(a) * r2)
 			var rib := MeshInstance3D.new()
-		var rm := TorusMesh.new()
-		rm.inner_radius = 2.83
-		rm.outer_radius = 2.92
-		rm.rings = 24
-		rm.ring_segments = 6
-		rib.mesh = rm
-		var rmat: StandardMaterial3D = StandardMaterial3D.new()
-		rmat.albedo_color = ribs[0]
-		rmat.roughness = 0.45
-		rmat.metallic = 0.5
-		rib.material_override = rmat
-		rib.rotation = Vector3(0.0, a, PI * 0.5)
-		rib.scale = Vector3(1.35, 1.02, 1.0)
-		rib.position = Vector3(0.0, 2.85, 0.0) + Vector3(off.x, 0.0, off.z * 0.99)
-		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(rib)
+			var rm := TorusMesh.new()
+			rm.inner_radius = 2.83
+			rm.outer_radius = 2.92
+			rm.rings = 24
+			rm.ring_segments = 6
+			rib.mesh = rm
+			var rmat: StandardMaterial3D = StandardMaterial3D.new()
+			rmat.albedo_color = ribs[0]
+			rmat.roughness = 0.45
+			rmat.metallic = 0.5
+			rib.material_override = rmat
+			rib.rotation = Vector3(0.0, a, PI * 0.5)
+			rib.scale = Vector3(1.35, 1.02, 1.0)
+			rib.position = Vector3(0.0, 2.85, 0.0) + Vector3(off.x, 0.0, off.z * 0.99)
+			rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(rib)
 	var plant_positions: Array[Vector3] = [Vector3(-2.2, 0.45, -1.4), Vector3(2.4, 0.45, 1.2), Vector3(0.4, 0.45, -2.0), Vector3(1.8, 0.45, -1.6)]
 	for pp: Vector3 in plant_positions:
 		var dial: Node3D = Node3D.new()
