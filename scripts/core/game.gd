@@ -157,6 +157,9 @@ var _leaves: Array[Dictionary] = []
 var _leaf_t: float = 0.0
 var _flock_birds: Array[Dictionary] = []
 var _flock_t: float = 0.0
+var _mists: Array[Dictionary] = []
+var _mist_mat: StandardMaterial3D = null
+var _mist_override: float = -1.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -559,6 +562,7 @@ func _build_world_life() -> void:
 	_build_ducks()
 	_build_leaves()
 	_build_flock()
+	_build_mist()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -869,6 +873,7 @@ func _physics_process(_delta: float) -> void:
 	_update_ducks(_delta)
 	_update_leaves(_delta)
 	_update_flock(_delta)
+	_update_mist(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -4152,6 +4157,62 @@ func _update_flock(delta: float) -> void:
 			wr.rotation.z = flap
 
 
+## Dawn mist lying on the harbour: soft squashed wisps drifting along
+## the ferry route, thickest in the half-light either side of night.
+func _build_mist() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_mist_mat = StandardMaterial3D.new()
+	_mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mist_mat.albedo_color = Color(0.92, 0.95, 0.98, 0.0)
+	_mist_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_mist_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var wisp_mesh := SphereMesh.new()
+	wisp_mesh.radius = 1.0
+	wisp_mesh.height = 2.0
+	wisp_mesh.radial_segments = 12
+	wisp_mesh.rings = 6
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 777777
+	for i in range(7):
+		var wisp: MeshInstance3D = MeshInstance3D.new()
+		wisp.mesh = wisp_mesh
+		wisp.material_override = _mist_mat
+		wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wisp.scale = Vector3(rng.randf_range(45.0, 70.0), rng.randf_range(2.2, 3.4), rng.randf_range(11.0, 16.0))
+		add_child(wisp)
+		_mists.append({"node": wisp, "f": float(i) / 7.0 + rng.randf_range(-0.03, 0.03), "side": rng.randf_range(-28.0, 28.0), "speed": rng.randf_range(0.0025, 0.005), "phase": rng.randf_range(0.0, TAU)})
+
+
+## Drift the mist along the route; alpha follows the half-light.
+func _update_mist(delta: float) -> void:
+	if _mists.is_empty() or _ferry_a == Vector3.ZERO:
+		return
+	var route: Vector3 = _ferry_b - _ferry_a
+	var sidev: Vector3 = Vector3(-route.z, 0.0, route.x).normalized()
+	var amt: float = _mist_override
+	if amt < 0.0:
+		amt = 0.0
+		if sky_controller != null:
+			amt = clampf(1.0 - absf(sky_controller.night_factor - 0.55) * 2.6, 0.0, 1.0) * clampf(1.0 - sky_controller.rain_amount * 0.5, 0.0, 1.0)
+	if _mist_mat != null:
+		_mist_mat.albedo_color.a = 0.15 * amt
+	for wisp_v: Variant in _mists:
+		var wispd: Dictionary = wisp_v as Dictionary
+		var node: MeshInstance3D = wispd["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var f: float = float(wispd["f"]) + float(wispd["speed"]) * delta
+		if f > 1.05:
+			f -= 1.1
+		wispd["f"] = f
+		var pos: Vector3 = _ferry_a.lerp(_ferry_b, f) + sidev * float(wispd["side"])
+		pos.y = 1.4 + sin(float(wispd["phase"])) * 0.4
+		node.position = pos
+		node.rotation.y = float(wispd["phase"]) + f * 2.0
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -5368,6 +5429,15 @@ func _selftest_tick(delta: float) -> void:
 					var lp0: Vector3 = lnode0.position
 					_update_leaves(0.4)
 					leaf_ok = lnode0.position.distance_to(lp0) > 0.05
+				var mist_ok: bool = _mists.size() >= 5 and _mist_mat != null
+				if mist_ok:
+					var mnode0: MeshInstance3D = (_mists[0] as Dictionary)["node"] as MeshInstance3D
+					_update_mist(0.0)
+					var mp0: Vector3 = mnode0.position
+					_mist_override = 0.85
+					_update_mist(2.0)
+					_mist_override = -1.0
+					mist_ok = mnode0.position.distance_to(mp0) > 1.0 and _mist_mat.albedo_color.a > 0.04
 				var flock_ok: bool = _flock_birds.size() >= 5
 				if flock_ok:
 					var fbnode0: Node3D = (_flock_birds[0] as Dictionary)["node"] as Node3D
@@ -5503,11 +5573,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -6310,6 +6380,10 @@ func _selftest_graphics() -> bool:
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("rain_drips")), 0.66)
 	WorldMaterials.set_sun_glitter(0.8)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.water().get_shader_parameter("sun_glitter")), 0.8)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.road().get_shader_parameter("rain_amount")), 0.66)
+	WorldMaterials.building().set_shader_parameter("neon_glow", 0.5)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("neon_glow")), 0.5)
+	WorldMaterials.building().set_shader_parameter("neon_glow", 1.0)
 	WorldMaterials.set_sun_glitter(0.0)
 	if sky_controller != null and sky_controller.sky_material != null:
 		sky_controller.sky_material.set_shader_parameter("aurora", 0.7)
