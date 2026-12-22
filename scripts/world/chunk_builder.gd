@@ -149,6 +149,8 @@ var building_st: SurfaceTool = SurfaceTool.new()
 ## Additive lamp light pools and lamp lenses (faded by night in the shader).
 var glow_st: SurfaceTool = SurfaceTool.new()
 var colliders: Array[Dictionary] = []
+## House-front details added by the latest _build_building calls.
+var front_detail_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -678,6 +680,16 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 
 	# Walls, with parapets on flat roofs and awnings / hanging signs on shops.
 	var perimeter: float = 0.0
+	# Street-facing edge for houses: bays, garages and paths go where the
+	# real front door meets the street.
+	var f_found: bool = false
+	var f_a: Vector2 = Vector2.ZERO
+	var f_b: Vector2 = Vector2.ZERO
+	var f_nrm: Vector2 = Vector2.ZERO
+	var f_u0: float = 0.0
+	var f_len: float = 0.0
+	var f_dist: float = 999.0
+	var f_road_half: float = 3.5
 	for i in range(poly.size()):
 		var a: Vector2 = poly[i]
 		var bb: Vector2 = poly[(i + 1) % poly.size()]
@@ -712,7 +724,101 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_parapet(a, bb, nrm, height, color)
 		if shop_building and height >= 4.4 and edge_len >= 3.0:
 			_build_shop_edge(a, bb, nrm, edge_len, u0, b, wall_hash)
+		if (b.kind == 0 or b.kind == 1) and not shop_building and height <= 10.5 and edge_len >= 5.0:
+			var hit_f: Dictionary = _world.nearest_road(mid, 20.0)
+			if not hit_f.is_empty():
+				var dist_f: float = float(hit_f.get("distance", 999.0))
+				if dist_f < f_dist:
+					f_dist = dist_f
+					f_found = true
+					f_a = a
+					f_b = bb
+					f_nrm = nrm
+					f_u0 = u0
+					f_len = edge_len
+					var road_f: RoadData = hit_f.get("road") as RoadData
+					f_road_half = road_f.width * 0.5 if road_f != null else 3.5
 		perimeter += edge_len
+
+	# Front-of-house details on the street edge, like the real homes: a
+	# projecting bay window, a garage with slatted door and driveway for
+	# some, a footpath to the gate, and a letterbox by the road.
+	if f_found:
+		var fdir: Vector2 = (f_b - f_a).normalized()
+		var fmid: Vector2 = (f_a + f_b) * 0.5
+		var fout3: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
+		var falong3: Vector3 = Vector3(fdir.x, 0.0, fdir.y)
+		var fyaw: float = atan2(-fdir.y, fdir.x)
+		var gar_hash: float = _hash01(b.center + Vector2(51.3, 8.9))
+		var bay_off: float = (wall_hash - 0.5) * maxf(f_len - 5.5, 0.0)
+		var drive_len: float = clampf(f_dist - f_road_half + 0.8, 2.0, 9.0)
+		var has_garage: bool = gar_hash < 0.45 and f_len >= 7.6
+		var gar_off: float = 0.0
+		if has_garage:
+			gar_off = (f_len * 0.5 - 1.7) * (1.0 if bay_off <= 0.0 else -1.0)
+			if absf(gar_off - bay_off) < 2.8:
+				has_garage = false
+		var conc: Color = Color(0.62, 0.61, 0.58)
+		if wall_hash < 0.68 and f_len >= 6.0:
+			# Bay window: front glass follows the wall UVs so the ground
+			# floor window pattern continues onto the projection.
+			var bay_c: Vector2 = fmid + fdir * bay_off + f_nrm * 0.52
+			var hw_b: float = 0.95
+			var by0: float = 0.12
+			var byt: float = 2.72
+			var s_c: float = (bay_c - f_a).dot(fdir)
+			var u_l: float = f_u0 + s_c - hw_b
+			var u_r: float = f_u0 + s_c + hw_b
+			var b3: Vector3 = Vector3(bay_c.x, 0.0, bay_c.y)
+			var obl: Vector3 = b3 - falong3 * hw_b + Vector3(0.0, by0, 0.0)
+			var obr: Vector3 = b3 + falong3 * hw_b + Vector3(0.0, by0, 0.0)
+			var otl: Vector3 = b3 - falong3 * hw_b + Vector3(0.0, byt, 0.0)
+			var otr: Vector3 = b3 + falong3 * hw_b + Vector3(0.0, byt, 0.0)
+			var wtl: Vector3 = b3 - falong3 * hw_b - fout3 * 0.52 + Vector3(0.0, byt, 0.0)
+			var wtr: Vector3 = b3 + falong3 * hw_b - fout3 * 0.52 + Vector3(0.0, byt, 0.0)
+			var wtl2: Vector3 = wtl + Vector3(0.0, 0.24, 0.0)
+			var wtr2: Vector3 = wtr + Vector3(0.0, 0.24, 0.0)
+			_quad(building_st, obl, obr, otr, otl, fout3,
+				Vector2(u_l, by0), Vector2(u_r, by0), Vector2(u_r, byt), Vector2(u_l, byt), color)
+			var bl_node: Vector3 = -falong3
+			var br_node: Vector3 = falong3
+			var wbl: Vector3 = b3 - falong3 * hw_b - fout3 * 0.52 + Vector3(0.0, by0, 0.0)
+			var wbr: Vector3 = b3 + falong3 * hw_b - fout3 * 0.52 + Vector3(0.0, by0, 0.0)
+			_quad(building_st, wbl, obl, otl, wtl, bl_node,
+				Vector2(u_l, by0), Vector2(u_l, by0), Vector2(u_l, byt), Vector2(u_l, byt), color)
+			_quad(building_st, obr, wbr, wtr, otr, br_node,
+				Vector2(u_r, by0), Vector2(u_r, by0), Vector2(u_r, byt), Vector2(u_r, byt), color.darkened(0.06))
+			var roof_n: Vector3 = (fout3 * 0.55 + Vector3.UP).normalized()
+			_quad(building_st, wtl2, wtr2, otr, otl, roof_n,
+				Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), color)
+			front_detail_count += 1
+		if has_garage:
+			var gar_c: Vector2 = fmid + fdir * gar_off
+			var g3: Vector3 = Vector3(gar_c.x, 0.0, gar_c.y)
+			_prop_box(g3 + fout3 * 0.03 + Vector3(0.0, 1.16, 0.0), Vector3(2.62, 2.32, 0.06), fyaw, Color(0.30, 0.30, 0.31))
+			_prop_box(g3 + fout3 * 0.07 + Vector3(0.0, 1.08, 0.0), Vector3(2.44, 2.16, 0.05), fyaw, Color(0.66, 0.67, 0.68))
+			for si3 in range(4):
+				_prop_box(g3 + fout3 * 0.10 + Vector3(0.0, 0.42 + float(si3) * 0.48, 0.0), Vector3(2.44, 0.05, 0.03), fyaw, Color(0.48, 0.49, 0.50))
+			var dn1: Vector3 = g3 - falong3 * 1.3 + fout3 * 0.10 + Vector3(0.0, 0.145, 0.0)
+			var dn2: Vector3 = g3 + falong3 * 1.3 + fout3 * 0.10 + Vector3(0.0, 0.145, 0.0)
+			var df1: Vector3 = dn1 + fout3 * drive_len
+			var df2: Vector3 = dn2 + fout3 * drive_len
+			_quad(flat_st, dn1, df1, df2, dn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc)
+			front_detail_count += 2
+		var path_side: float = -1.0 if has_garage and gar_off > 0.0 else 1.0
+		var path_c: Vector2 = fmid + fdir * (path_side * f_len * 0.16) + f_nrm * 0.10
+		var p3: Vector3 = Vector3(path_c.x, 0.145, path_c.y)
+		var pn1: Vector3 = p3 - falong3 * 0.55
+		var pn2: Vector3 = p3 + falong3 * 0.55
+		var pf1: Vector3 = pn1 + fout3 * drive_len
+		var pf2: Vector3 = pn2 + fout3 * drive_len
+		_quad(flat_st, pn1, pf1, pf2, pn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc.darkened(0.05))
+		front_detail_count += 1
+		var lb_c: Vector2 = path_c + fdir * (path_side * 0.85) + f_nrm * minf(drive_len - 0.3, 1.4)
+		var lb3: Vector3 = Vector3(lb_c.x, 0.0, lb_c.y)
+		_prop_box(lb3 + Vector3(0.0, 0.40, 0.0), Vector3(0.09, 0.80, 0.09), fyaw, Color(0.16, 0.18, 0.16))
+		_prop_box(lb3 + Vector3(0.0, 0.92, 0.0), Vector3(0.44, 0.22, 0.26), fyaw, Color(0.14, 0.20, 0.14))
+		front_detail_count += 1
 
 	# Roofs. Small low houses get a pitched hip roof over their footprint, and
 	# tagged pitched shapes override it; everything else keeps a flat roof. The
