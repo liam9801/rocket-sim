@@ -113,6 +113,8 @@ var _gull_t: float = 0.0
 var _fisherman: PedMesh = null
 var _bobber: MeshInstance3D = null
 var _fish_t: float = 0.0
+var _buoys: Array[Dictionary] = []
+var _buoy_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -499,6 +501,7 @@ func _build_world_life() -> void:
 	_build_ferry()
 	_build_perched_gulls()
 	_build_fisherman()
+	_build_buoys()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -793,6 +796,7 @@ func _physics_process(_delta: float) -> void:
 	_update_ferry(_delta)
 	_update_perched_gulls(_delta)
 	_update_fisherman(_delta)
+	_update_buoys(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3064,6 +3068,66 @@ func _update_fisherman(delta: float) -> void:
 		_bobber.position.y = 0.12 + sin(_fish_t * 2.2) * 0.05
 
 
+## Channel buoys marking the ferry route: red and green cans bobbing on
+## the swell, their top lights blinking in turn after dark and by day.
+func _build_buoys() -> void:
+	if _ferry == null or _ferry_a == Vector3.ZERO:
+		return
+	var route: Vector3 = _ferry_b - _ferry_a
+	var along: Vector3 = route.normalized()
+	var side: Vector3 = Vector3(-along.z, 0.0, along.x)
+	var specs: Array = [[0.18, -1.0], [0.38, 1.0], [0.58, -1.0], [0.78, 1.0]]
+	var idx: int = 0
+	for spec_v: Variant in specs:
+		var spec: Array = spec_v as Array
+		var u: float = float(spec[0])
+		var sgn: float = float(spec[1])
+		var pos: Vector3 = _ferry_a.lerp(_ferry_b, u) + side * sgn * 20.0
+		var body_col: Color = Color(0.78, 0.16, 0.12) if idx % 2 == 0 else Color(0.12, 0.55, 0.28)
+		var buoy: Node3D = Node3D.new()
+		buoy.name = "Buoy"
+		buoy.position = pos
+		add_child(buoy)
+		var kit: MeshKit = MeshKit.new()
+		kit.cylinder(0.62, 1.15, Vector3(0.0, 0.45, 0.0), body_col, 10)
+		kit.cylinder(0.30, 0.55, Vector3(0.0, 0.72, 0.0), body_col.darkened(0.2), 8, Vector3.ZERO, 0.52)
+		kit.cylinder(0.07, 0.5, Vector3(0.0, 1.15, 0.0), Color(0.20, 0.20, 0.22), 6)
+		kit.commit(buoy, 0.6, 0.1, false, "Body")
+		var lamp: MeshInstance3D = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.16
+		sm.height = 0.32
+		sm.radial_segments = 10
+		sm.rings = 6
+		lamp.mesh = sm
+		var lamp_mat: StandardMaterial3D = MeshKit.glow_material(body_col.lightened(0.35), 2.5)
+		lamp.material_override = lamp_mat
+		lamp.position = Vector3(0.0, 1.48, 0.0)
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		buoy.add_child(lamp)
+		_buoys.append({"node": buoy, "mat": lamp_mat, "phase": float(idx) * 1.7, "base_y": pos.y})
+		idx += 1
+
+
+## Buoys ride the swell and blink their lamps in turn.
+func _update_buoys(delta: float) -> void:
+	if _buoys.is_empty():
+		return
+	_buoy_t += delta
+	for buoy_v: Variant in _buoys:
+		var buoy: Dictionary = buoy_v as Dictionary
+		var node: Node3D = buoy["node"] as Node3D
+		var mat: StandardMaterial3D = buoy["mat"] as StandardMaterial3D
+		if node == null:
+			continue
+		var phase: float = float(buoy["phase"])
+		node.position.y = float(buoy["base_y"]) + sin(_buoy_t * 1.1 + phase) * 0.12
+		node.rotation.x = sin(_buoy_t * 0.9 + phase) * 0.07
+		node.rotation.z = cos(_buoy_t * 0.8 + phase) * 0.07
+		if mat != null:
+			mat.emission_energy_multiplier = 0.15 + 2.8 * pow(maxf(sin(_buoy_t * 2.2 + phase), 0.0), 4.0)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4261,6 +4325,12 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var buoy_ok: bool = _buoys.size() >= 3
+				if buoy_ok:
+					var bnode0: Node3D = (_buoys[0] as Dictionary)["node"] as Node3D
+					var byy0: float = bnode0.position.y
+					_update_buoys(0.9)
+					buoy_ok = absf(bnode0.position.y - byy0) > 0.002
 				var gulls_ok: bool = _perched_gulls.size() >= 2
 				if gulls_ok:
 					var gnode0: Node3D = (_perched_gulls[0] as Dictionary)["node"] as Node3D
@@ -4323,11 +4393,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -5126,10 +5196,12 @@ func _selftest_graphics() -> bool:
 	# Rain rings on the water and the wet-road glow boost round-trip.
 	WorldMaterials.set_rain_rings(0.66)
 	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("rain_rings")), 0.66)
 	WorldMaterials.set_rain_rings(0.0)
 	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
 	WorldMaterials.set_wetness(0.8)
 	var wetglow_ok: bool = is_equal_approx(float(WorldMaterials.road().get_shader_parameter("wetness")), 0.8) \
+		and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("wetness")), 0.8) \
 		and float(WorldMaterials.glow().get_shader_parameter("wet_boost")) > 1.3
 	WorldMaterials.set_wetness(old_wet)
 	# Cloud shadows, wet roofs and cat's-eye studs in the built chunks.
