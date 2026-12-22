@@ -195,6 +195,9 @@ var pool_count: int = 0
 ## Conical roofs and shopfront awnings.
 var cone_count: int = 0
 var shopawn_count: int = 0
+## Ridge caps and eave fascias.
+var ridge_count: int = 0
+var fascia_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1922,6 +1925,20 @@ func _hip_roof(
 		_roof_tri(b1, b0, apex, color, roof_uv)
 		_roof_tri(b0, a0, apex, color, roof_uv)
 
+	# Ridge cap roll along the apex where there is one, and dark
+	# fascia boards trimming both eave lines.
+	if gabled or has_ridge:
+		var r_lo: float = u0 if gabled else u0 + hs
+		var r_hi: float = u1 if gabled else u1 - hs
+		if r_hi - r_lo > 0.6:
+			var rcen: Vector3 = _roof_point(u, v, (r_lo + r_hi) * 0.5, vm, y_ridge + 0.02)
+			_prop_box(rcen, Vector3(r_hi - r_lo, 0.13, 0.36), atan2(-u.y, u.x), color.darkened(0.14))
+			ridge_count += 1
+	var fascia_col: Color = Color(0.30, 0.29, 0.28)
+	var yaw_f: float = atan2(-u.y, u.x)
+	_prop_box(_roof_point(u, v, um, v0 + 0.03, y_eave - 0.07), Vector3(span_u, 0.17, 0.08), yaw_f, fascia_col)
+	_prop_box(_roof_point(u, v, um, v1 - 0.03, y_eave - 0.07), Vector3(span_u, 0.17, 0.08), yaw_f, fascia_col)
+	fascia_count += 1
 	# Rooftop solar on one slope of ridge/gable roofs, panel array
 	# hugging the pitch like on half the real rooftops in town.
 	var sol_h: float = _hash01(seed_pos + Vector2(71.7, 13.9))
