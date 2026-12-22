@@ -19,6 +19,7 @@ var _shake_trauma: float = 0.0
 var _kick: float = 0.0
 var _prev_gear: int = 1
 var _dip: float = 0.0
+var _drift_pull: float = 0.0
 var _prev_surface: float = 0.0
 var _surface_init: bool = false
 
@@ -83,13 +84,13 @@ func _process(delta: float) -> void:
 			_apply_smooth(car_position + offset, car_position + car_transform.basis.y * 0.8, delta, 6.0)
 			camera.fov = lerpf(38.0, 48.0, speed_ratio) + fov_offset
 		_:
-			var distance: float = 6.3 + speed_ratio * 2.6
-			var height: float = 2.35 + speed_ratio * 0.35
+			var distance: float = (6.3 + speed_ratio * 2.6) * (1.0 + _drift_pull * 0.38)
+			var height: float = 2.35 + speed_ratio * 0.35 + _drift_pull * 0.5
 			var desired: Vector3 = car_position + back * distance + car_transform.basis.y * height
 			var look_at: Vector3 = car_position + forward * (8.0 + speed_ratio * 22.0) + car_transform.basis.y * 1.0
 			desired.y = maxf(desired.y, WorldData.driving_surface_height(Vector2(desired.x, desired.z)) + 0.85)
 			_apply_smooth(desired, look_at, delta, 9.0)
-			camera.fov = lerpf(63.0, 82.0, speed_ratio) + fov_offset
+			camera.fov = lerpf(63.0, 82.0, speed_ratio) + fov_offset + _drift_pull * 4.0
 
 	camera.fov += _kick * 2.4
 	# subtle shake at speed plus crash impact trauma (decays quickly)
@@ -122,6 +123,8 @@ func _tick_kick(delta: float) -> void:
 		_prev_surface = surf
 		_surface_init = true
 	_dip = maxf(0.0, _dip - delta * 0.9)
+	if target != null:
+		_drift_pull = lerpf(_drift_pull, clampf(target._drift_amount, 0.0, 1.0), clampf(delta * 5.0, 0.0, 1.0))
 
 
 func _apply_smooth(position: Vector3, look: Vector3, delta: float, rate: float) -> void:

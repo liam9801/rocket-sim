@@ -238,6 +238,7 @@ var _beam_right: MeshInstance3D = null
 var _beam_mat: StandardMaterial3D = null
 var _disc_mat: StandardMaterial3D = null
 var _brake_heat: float = 0.0
+var _drift_amount: float = 0.0
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -2482,6 +2483,12 @@ func _update_car_dressing(delta: float) -> void:
 	_brake_heat = clampf(_brake_heat + (heat_in - heat_out) * delta, 0.0, 1.0)
 	if _disc_mat != null:
 		_disc_mat.emission_energy_multiplier = _brake_heat * _brake_heat * 3.2
+	# Lateral slide amount, fed to the drift camera.
+	var lat_vel2: float = absf(linear_velocity.dot(global_transform.basis.x))
+	var drift_target2: float = clampf((lat_vel2 - 2.0) / 6.0, 0.0, 1.0) * clampf(absf(speed_mps) / 10.0, 0.0, 1.0)
+	if handbrake:
+		drift_target2 = maxf(drift_target2, clampf(absf(speed_mps) / 18.0, 0.0, 1.0) * clampf(lat_vel2 / 5.0, 0.0, 1.0))
+	_drift_amount = lerpf(_drift_amount, drift_target2, clampf(delta * 6.0, 0.0, 1.0))
 
 
 ## One blast of the horn (G): positional 3D, rate-limited. Returns false
