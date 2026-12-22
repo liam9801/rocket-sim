@@ -153,6 +153,9 @@ var colliders: Array[Dictionary] = []
 var front_detail_count: int = 0
 ## Solar panel arrays added by the latest roof builds.
 var solar_count: int = 0
+## Front fences/hedges and backyard clotheslines from the latest builds.
+var fence_count: int = 0
+var yard_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -821,6 +824,82 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		_prop_box(lb3 + Vector3(0.0, 0.40, 0.0), Vector3(0.09, 0.80, 0.09), fyaw, Color(0.16, 0.18, 0.16))
 		_prop_box(lb3 + Vector3(0.0, 0.92, 0.0), Vector3(0.44, 0.22, 0.26), fyaw, Color(0.14, 0.20, 0.14))
 		front_detail_count += 1
+		# Front fence or hedge along the boundary with gaps at the path and
+		# driveway, posts and rails (or a clipped hedge), collided like the
+		# OSM fences so cars notice it.
+		var fence_h: float = _hash01(b.center + Vector2(63.7, 19.1))
+		if fence_h < 0.55:
+			var out_f: float = clampf(drive_len - 0.6, 1.2, 2.6)
+			var gaps_f: Array[Vector2] = []
+			gaps_f.append(Vector2(path_side * f_len * 0.16 - 0.8, path_side * f_len * 0.16 + 0.8))
+			if has_garage:
+				gaps_f.append(Vector2(gar_off - 1.55, gar_off + 1.55))
+			var spans_f: Array[Vector2] = []
+			var cur_f: float = -f_len * 0.5 + 0.3
+			var sorted_gaps: Array[Vector2] = gaps_f.duplicate()
+			sorted_gaps.sort()
+			for gap_f: Vector2 in sorted_gaps:
+				if gap_f.x > cur_f:
+					spans_f.append(Vector2(cur_f, gap_f.x))
+				cur_f = maxf(cur_f, gap_f.y)
+			if f_len * 0.5 - 0.3 > cur_f:
+				spans_f.append(Vector2(cur_f, f_len * 0.5 - 0.3))
+			var hedge_f: bool = fence_h < 0.22
+			for span_f: Vector2 in spans_f:
+				var seg_len: float = span_f.y - span_f.x
+				if seg_len < 0.8:
+					continue
+				var seg_mid: Vector2 = fmid + fdir * ((span_f.x + span_f.y) * 0.5) + f_nrm * out_f
+				var seg3: Vector3 = Vector3(seg_mid.x, 0.0, seg_mid.y)
+				if hedge_f:
+					_prop_box(seg3 + Vector3(0.0, 0.42, 0.0), Vector3(seg_len, 0.84, 0.38), fyaw, Color(0.16, 0.30, 0.14))
+				else:
+					_prop_box(seg3 + Vector3(0.0, 0.72, 0.0), Vector3(seg_len, 0.07, 0.05), fyaw, Color(0.88, 0.87, 0.83))
+					_prop_box(seg3 + Vector3(0.0, 0.38, 0.0), Vector3(seg_len, 0.07, 0.05), fyaw, Color(0.88, 0.87, 0.83))
+					var n_post: int = maxi(2, int(seg_len / 1.8))
+					for pi_f in range(n_post + 1):
+						var ps_f: float = lerpf(span_f.x, span_f.y, float(pi_f) / float(n_post))
+						var pp_f: Vector2 = fmid + fdir * ps_f + f_nrm * out_f
+						_prop_box(Vector3(pp_f.x, 0.45, pp_f.y), Vector3(0.10, 0.90, 0.10), fyaw, Color(0.92, 0.91, 0.87))
+				colliders.append({"center": Vector3(seg_mid.x, 0.45, seg_mid.y), "size": Vector3(seg_len, 0.9, 0.38), "yaw": fyaw})
+				fence_count += 1
+		# Wall air-conditioning units beside the front windows.
+		var ac_h: float = _hash01(b.center + Vector2(27.9, 44.3))
+		if ac_h < 0.62:
+			var ac_offs: Array[float] = [-f_len * 0.24]
+			if ac_h < 0.30:
+				ac_offs.append(f_len * 0.12)
+			for ac_o: float in ac_offs:
+				var ac_c: Vector2 = fmid + fdir * ac_o + f_nrm * 0.17
+				var ac3: Vector3 = Vector3(ac_c.x, 2.35, ac_c.y)
+				_prop_box(ac3, Vector3(0.85, 0.60, 0.28), fyaw, Color(0.80, 0.81, 0.80))
+				_prop_box(ac3 + fout3 * 0.15, Vector3(0.70, 0.44, 0.03), fyaw, Color(0.30, 0.31, 0.32))
+			front_detail_count += 1
+		# Wheelie bins parked by the driveway (or path), green waste and
+		# recycling yellow-top, red general waste.
+		var bin_s: float = gar_off + 1.85 if has_garage else path_side * f_len * 0.16 + 0.95
+		var bin_cols: Array[Color] = [Color(0.62, 0.11, 0.10), Color(0.85, 0.68, 0.12)]
+		for bi_f in range(2):
+			var bin_c: Vector2 = fmid + fdir * (bin_s + float(bi_f) * 0.55) + f_nrm * 0.55
+			var bin3: Vector3 = Vector3(bin_c.x, 0.0, bin_c.y)
+			_prop_box(bin3 + Vector3(0.0, 0.48, 0.0), Vector3(0.50, 0.96, 0.55), fyaw, Color(0.13, 0.30, 0.13))
+			_prop_box(bin3 + Vector3(0.0, 0.99, 0.0), Vector3(0.54, 0.07, 0.58), fyaw, bin_cols[bi_f])
+		front_detail_count += 1
+		# Hills Hoist clothesline out the back: pole, crossed arms, square
+		# frame and a sheet hanging limp in the still air.
+		var rear_pt: Vector2 = b.center - f_nrm * ((fmid - b.center).dot(f_nrm) + 2.2)
+		var rp3: Vector3 = Vector3(rear_pt.x, 0.0, rear_pt.y)
+		var galv: Color = Color(0.62, 0.63, 0.64)
+		_prop_box(rp3 + Vector3(0.0, 0.98, 0.0), Vector3(0.09, 1.96, 0.09), fyaw, galv)
+		_prop_box(rp3 + Vector3(0.0, 1.92, 0.0), Vector3(3.3, 0.045, 0.045), fyaw, galv)
+		_prop_box(rp3 + Vector3(0.0, 1.92, 0.0), Vector3(3.3, 0.045, 0.045), fyaw + PI * 0.5, galv)
+		for ai_f in range(4):
+			var ang_f: float = fyaw + float(ai_f) * PI * 0.5
+			var off_f: Vector3 = Vector3(cos(ang_f), 0.0, -sin(ang_f)) * 1.18
+			_prop_box(rp3 + off_f + Vector3(0.0, 1.92, 0.0), Vector3(2.36, 0.035, 0.035), fyaw + float(ai_f) * PI * 0.5 + PI * 0.5, galv)
+		var sheet_off: Vector3 = Vector3(cos(fyaw), 0.0, -sin(fyaw)) * 1.18
+		_prop_box(rp3 + sheet_off + Vector3(0.0, 1.45, 0.0), Vector3(1.7, 0.9, 0.03), fyaw + PI * 0.5, Color(0.94, 0.94, 0.92))
+		yard_count += 1
 
 	# Roofs. Small low houses get a pitched hip roof over their footprint, and
 	# tagged pitched shapes override it; everything else keeps a flat roof. The
