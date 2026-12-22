@@ -1725,6 +1725,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(1.82, 0.16, 0.12), Vector3(0.0, body_y - 0.12, -half_len - 0.05), Color(0.78, 0.79, 0.81))
 		kit.box(Vector3(1.82, 0.16, 0.12), Vector3(0.0, body_y - 0.12, half_len + 0.05), Color(0.78, 0.79, 0.81))
 		body.set_meta("chrome_bumpers", true)
+	if style == 2 and not convertible and randf() < 0.45:
+		for rx_r2: float in [-0.62, 0.62]:
+			kit.box(Vector3(0.06, 0.06, cabin_len - 0.6), Vector3(rx_r2, roof_top + 0.11, cabin_z), Color(0.70, 0.71, 0.73))
+		for rz_r2: float in [-0.8, 0.8]:
+			kit.box(Vector3(1.30, 0.045, 0.07), Vector3(0.0, roof_top + 0.11, cabin_z + rz_r2 * (cabin_len * 0.5 - 0.3)), Color(0.55, 0.56, 0.58))
+		body.set_meta("roof_rails", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
