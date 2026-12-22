@@ -234,6 +234,9 @@ var soundwall_count: int = 0
 ## Guardrails and kerb grates.
 var guardrail_count: int = 0
 var grate_count: int = 0
+## Street name signs and street libraries.
+var sign_count: int = 0
+var library_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -322,6 +325,17 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 		if pts.size() < 2:
 			continue
 		_ribbon(road_st, pts, ys, -half, half, lift, surface_color)
+		if pts.size() >= 2 and pts[0].distance_to(road.points[0]) < 0.6 and pts[1].distance_to(road.points[0]) > 3.0:
+			var sdir_sg: Vector2 = (pts[1] - pts[0]).normalized()
+			var sperp_sg: Vector2 = Vector2(-sdir_sg.y, sdir_sg.x)
+			var sbase_sg: Vector2 = pts[0] + sperp_sg * (half + 1.3) + sdir_sg * 4.0
+			var sy_sg: float = (ys[0] if ys.size() == pts.size() else 0.0) + lift
+			var syaw_sg: float = atan2(-sdir_sg.y, sdir_sg.x)
+			_prop_box(Vector3(sbase_sg.x, sy_sg + 1.30, sbase_sg.y), Vector3(0.07, 2.60, 0.07), syaw_sg, Color(0.40, 0.41, 0.42))
+			var sgn_c: Vector3 = Vector3(sbase_sg.x, sy_sg + 2.45, sbase_sg.y)
+			_prop_box(sgn_c, Vector3(1.60, 0.30, 0.05), syaw_sg, Color(0.10, 0.42, 0.22))
+			_prop_box(sgn_c + Vector3(sperp_sg.x, 0.0, sperp_sg.y) * -0.035, Vector3(1.46, 0.19, 0.02), syaw_sg, Color(0.92, 0.92, 0.90))
+			sign_count += 1
 		_build_junction_paint(road, pts, half, lift)
 		if road.road_class >= 4 and not road.is_bridge:
 			var lane_col: Color = Color(0.22, 0.52, 0.30)
@@ -2491,7 +2505,7 @@ func _build_street_props(road: RoadData, chunk_rect: Rect2, road_index: int) -> 
 				_prop_box(Vector3(base2.x, y, base2.y), Vector3(0.34, 0.18, 0.34), yaw, Color(0.12, 0.12, 0.13))
 				_prop_box(Vector3(base2.x, y + 0.18, base2.y), Vector3(0.30, 0.42, 0.30), yaw, Color(0.78, 0.12, 0.08))
 				_prop_box(Vector3(base2.x, y + 0.60, base2.y), Vector3(0.34, 0.10, 0.34), yaw, Color(0.90, 0.72, 0.10))
-			else:
+			elif roll < 0.92:
 				# newspaper vending box on a stand: bright body,
 				# dark window band facing the footpath and a cap.
 				_prop_box(Vector3(base2.x, y + 0.30, base2.y), Vector3(0.40, 0.60, 0.36), yaw, Color(0.30, 0.30, 0.32))
@@ -2499,6 +2513,14 @@ func _build_street_props(road: RoadData, chunk_rect: Rect2, road_index: int) -> 
 				_prop_box(Vector3(base2.x - perp.x * side * 0.21, y + 0.80, base2.y - perp.y * side * 0.21), Vector3(0.04, 0.22, 0.34), atan2(-perp.y, perp.x), Color(0.12, 0.13, 0.15))
 				_prop_box(Vector3(base2.x, y + 1.0, base2.y), Vector3(0.50, 0.06, 0.44), yaw, Color(0.20, 0.20, 0.21))
 				newsbox_count += 1
+			else:
+				# street library cabinet on a post: teal body, pale
+				# glass front facing the footpath, little roof.
+				_prop_box(Vector3(base2.x, y + 0.55, base2.y), Vector3(0.09, 1.10, 0.09), yaw, Color(0.35, 0.35, 0.36))
+				_prop_box(Vector3(base2.x, y + 1.45, base2.y), Vector3(0.62, 0.75, 0.35), yaw, Color(0.15, 0.45, 0.45))
+				_prop_box(Vector3(base2.x - perp.x * side * 0.19, y + 1.45, base2.y - perp.y * side * 0.19), Vector3(0.04, 0.55, 0.48), atan2(-perp.y, perp.x), Color(0.78, 0.84, 0.86))
+				_prop_box(Vector3(base2.x, y + 1.86, base2.y), Vector3(0.72, 0.06, 0.45), yaw, Color(0.22, 0.22, 0.23))
+				library_count += 1
 			_street_props += 1
 		offs += 40.0
 
