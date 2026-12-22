@@ -232,6 +232,14 @@ var _lh_t: float = 0.0
 var _ferry_light_mats: Array[StandardMaterial3D] = []
 var _fountain_bow: Node3D = null
 var _bow_mats: Array[StandardMaterial3D] = []
+var _regatta: Array[Dictionary] = []
+var _regatta_centre: Vector3 = Vector3.ZERO
+var _regatta_t: float = 0.0
+var _sock_pivot: Node3D = null
+var _sock_cone: Node3D = null
+var _sock_t: float = 0.0
+var _rowboat: Node3D = null
+var _rowboat_t: float = 0.0
 var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
@@ -653,6 +661,9 @@ func _build_world_life() -> void:
 	_build_crabs()
 	_build_dog_walker()
 	_build_taichi()
+	_build_regatta()
+	_build_windsock()
+	_build_rowboat()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -984,6 +995,9 @@ func _physics_process(_delta: float) -> void:
 	_update_crabs(_delta)
 	_update_dog_walker(_delta)
 	_update_taichi(_delta)
+	_update_regatta(_delta)
+	_update_windsock(_delta)
+	_update_rowboat(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -5712,6 +5726,167 @@ func _update_taichi(delta: float) -> void:
 			armr.rotation.x = -lift * 0.85 - 0.15
 
 
+## A distant yacht regatta far off the bay: three little white sails
+## tacking back and forth together, foam-white on the horizon.
+func _build_regatta() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var mid2: Vector2 = Vector2(_ferry_a.x, _ferry_a.z).lerp(Vector2(_ferry_b.x, _ferry_b.z), 0.5)
+	_regatta_centre = Vector3(mid2.x, 0.15, mid2.y) + Vector3(out_dir.x, 0.0, out_dir.y) * 950.0
+	var sail_cols: Array[Color] = [Color(0.95, 0.95, 0.93), Color(0.92, 0.88, 0.80), Color(0.96, 0.96, 0.94)]
+	for i in range(3):
+		var boat: Node3D = Node3D.new()
+		boat.name = "RegattaBoat"
+		add_child(boat)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(1.7, 0.85, 6.0), Vector3(0.0, 0.5, 0.0), sail_cols[i].darkened(0.25))
+		kit.cylinder(0.06, 6.2, Vector3(0.0, 3.6, 0.3), Color(0.35, 0.35, 0.38), 6)
+		kit.commit(boat, 0.6, 0.05, false, "Hull")
+		var verts: PackedVector3Array = PackedVector3Array([Vector3(0.0, 1.0, 0.3), Vector3(0.05, 6.4, 0.3), Vector3(0.05, 1.1, 3.1)])
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(1, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 0)])
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var sail_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sail_mat.albedo_color = sail_cols[i]
+		sail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sail_mat.roughness = 0.7
+		var sail: MeshInstance3D = MeshInstance3D.new()
+		sail.mesh = am
+		sail.material_override = sail_mat
+		sail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		boat.add_child(sail)
+		_regatta.append({"node": boat, "phase": float(i) * 2.1, "off": float(i - 1) * 150.0})
+	_update_regatta(0.0)
+
+
+## Tack the little fleet up and down the line, heels heeling.
+func _update_regatta(delta: float) -> void:
+	if _regatta.is_empty() or _ferry_a == Vector3.ZERO:
+		return
+	_regatta_t += delta
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var along: Vector2 = Vector2(-out_dir.y, out_dir.x)
+	var along3: Vector3 = Vector3(along.x, 0.0, along.y)
+	var out3: Vector3 = Vector3(out_dir.x, 0.0, out_dir.y)
+	for boat_v: Variant in _regatta:
+		var boatd: Dictionary = boat_v as Dictionary
+		var node: Node3D = boatd["node"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(boatd["phase"])
+		var f: float = sin(_regatta_t * 0.045 + phase)
+		var pos: Vector3 = _regatta_centre + along3 * (f * 320.0 + float(boatd["off"])) + out3 * (sin(_regatta_t * 0.2 + phase) * 55.0)
+		pos.y = 0.15 + sin(_regatta_t * 1.2 + phase) * 0.08
+		node.position = pos
+		var d_sign: float = 1.0 if cos(_regatta_t * 0.045 + phase) >= 0.0 else -1.0
+		var tangent: Vector3 = along3 * d_sign
+		node.rotation.y = atan2(-tangent.x, -tangent.z)
+		node.rotation.z = 0.14 * d_sign
+
+
+## A windsock on the open ground west of town: orange bands swinging
+## with the breeze, lifting when the gusts come through.
+func _build_windsock() -> void:
+	var spot2: Vector2 = Vector2.ZERO
+	var found: bool = false
+	for off: Vector2 in [Vector2(-210.0, 150.0), Vector2(-160.0, -190.0), Vector2(240.0, -140.0), Vector2(-330.0, -60.0)]:
+		var cand: Vector2 = RESPRAY_ANCHOR + off
+		if not WorldData.is_water(cand):
+			spot2 = cand
+			found = true
+			break
+	if not found:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Windsock"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.055, 5.4, Vector3(0.0, 2.7, 0.0), Color(0.62, 0.63, 0.66), 8)
+	kit.cylinder(0.5, 0.18, Vector3(0.0, 0.09, 0.0), Color(0.45, 0.46, 0.49), 10)
+	kit.commit(root, 0.45, 0.5, true, "Pole")
+	_sock_pivot = Node3D.new()
+	_sock_pivot.name = "SockPivot"
+	_sock_pivot.position = Vector3(0.0, 5.25, 0.0)
+	root.add_child(_sock_pivot)
+	_sock_cone = Node3D.new()
+	_sock_cone.name = "Sock"
+	_sock_pivot.add_child(_sock_cone)
+	var skit: MeshKit = MeshKit.new()
+	skit.cylinder(0.28, 0.95, Vector3(0.62, 0.0, 0.0), Color(0.95, 0.45, 0.12), 9, Vector3(0.0, 0.0, -PI * 0.5))
+	skit.cylinder(0.17, 0.95, Vector3(1.55, 0.0, 0.0), Color(0.95, 0.93, 0.88), 9, Vector3(0.0, 0.0, -PI * 0.5))
+	skit.commit(_sock_cone, 0.7, 0.0, false, "SockMesh")
+
+
+## Swing the sock around the compass on the wandering breeze.
+func _update_windsock(delta: float) -> void:
+	if _sock_pivot == null:
+		return
+	_sock_t += delta
+	_sock_pivot.rotation.y = 0.9 + sin(_sock_t * 0.07) * 0.55 + sin(_sock_t * 0.23) * 0.22
+	if _sock_cone != null:
+		var gust: float = 0.5 + 0.5 * sin(_sock_t * 0.85) * sin(_sock_t * 0.31 + 1.0)
+		_sock_cone.rotation.z = lerpf(-0.42, -0.04, gust)
+
+
+## A little wooden rowboat tied up by the longest pier, bobbing at
+## its mooring with oars shipped inside.
+func _build_rowboat() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var end_pt: Vector2 = pier[pier.size() - 1]
+	var prev_pt: Vector2 = pier[pier.size() - 2]
+	var outward: Vector2 = (end_pt - prev_pt).normalized()
+	var sidev: Vector2 = Vector2(-outward.y, outward.x)
+	var spot2: Vector2 = end_pt + sidev * 5.0 + outward * 2.0
+	if not WorldData.is_water(spot2):
+		spot2 = end_pt - sidev * 5.0 + outward * 2.0
+	if not WorldData.is_water(spot2):
+		return
+	_rowboat = Node3D.new()
+	_rowboat.name = "Rowboat"
+	_rowboat.position = Vector3(spot2.x, 0.08, spot2.y)
+	_rowboat.rotation.y = atan2(-outward.x, -outward.y)
+	add_child(_rowboat)
+	var hull := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.5
+	hm.height = 1.0
+	hm.radial_segments = 12
+	hm.rings = 6
+	hull.mesh = hm
+	var hull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hull_mat.albedo_color = Color(0.45, 0.30, 0.17)
+	hull_mat.roughness = 0.8
+	hull.material_override = hull_mat
+	hull.scale = Vector3(1.7, 0.75, 5.4)
+	hull.position = Vector3(0.0, 0.12, 0.0)
+	_rowboat.add_child(hull)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.25, 0.09, 0.38), Vector3(0.0, 0.42, -0.7), Color(0.60, 0.44, 0.26))
+	kit.box(Vector3(1.05, 0.09, 0.34), Vector3(0.0, 0.40, 0.85), Color(0.60, 0.44, 0.26))
+	kit.cylinder(0.03, 2.6, Vector3(0.30, 0.38, 0.1), Color(0.55, 0.40, 0.24), 6, Vector3(PI * 0.42, 0.0, 0.35))
+	kit.cylinder(0.03, 2.6, Vector3(-0.30, 0.38, 0.1), Color(0.55, 0.40, 0.24), 6, Vector3(PI * 0.42, 0.0, -0.35))
+	kit.commit(_rowboat, 0.8, 0.0, true, "Fittings")
+	_update_rowboat(0.0)
+
+
+## Bob and slew gently at the mooring rope's end.
+func _update_rowboat(delta: float) -> void:
+	if _rowboat == null:
+		return
+	_rowboat_t += delta
+	_rowboat.position.y = 0.08 + sin(_rowboat_t * 1.6) * 0.09
+	_rowboat.rotation.x = sin(_rowboat_t * 1.25) * 0.025
+	_rowboat.rotation.z = cos(_rowboat_t * 1.05) * 0.03
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -7036,6 +7211,26 @@ func _selftest_tick(delta: float) -> void:
 					car.refresh_wet_paint()
 					wetpaint_ok = wp_r0 > 0.0 and wp_r1 < wp_r0 - 0.05
 				var ferrylight_ok: bool = _ferry_light_mats.size() >= 3
+				var regatta_ok: bool = _regatta.size() >= 3
+				if regatta_ok:
+					var rgbnode0: Node3D = (_regatta[0] as Dictionary)["node"] as Node3D
+					var rgbp0: Vector3 = rgbnode0.position
+					_update_regatta(20.0)
+					regatta_ok = rgbnode0.position.distance_to(rgbp0) > 80.0
+				var windsock_ok: bool = _sock_pivot != null and _sock_cone != null
+				if windsock_ok:
+					var wdy0: float = _sock_pivot.rotation.y
+					_update_windsock(3.0)
+					windsock_ok = absf(_sock_pivot.rotation.y - wdy0) > 0.03
+				var rowboat_ok: bool = _rowboat != null
+				if rowboat_ok:
+					var rby_min: float = _rowboat.position.y
+					var rby_max: float = _rowboat.position.y
+					for rb_step in range(6):
+						_update_rowboat(0.7)
+						rby_min = minf(rby_min, _rowboat.position.y)
+						rby_max = maxf(rby_max, _rowboat.position.y)
+					rowboat_ok = rby_max - rby_min > 0.03
 				var bow_ok: bool = _fountain_bow != null and _bow_mats.size() >= 3
 				if bow_ok:
 					_update_fountain(0.1)
@@ -7221,11 +7416,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s castles=%d lampglow=%s wetpaint=%s ferrylight=%s bow=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

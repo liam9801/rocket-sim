@@ -160,6 +160,13 @@ void sky() {
 			float thick = smoothstep(hi, hi + 0.24, n);
 			cloud_col *= 1.0 - 0.24 * thick;
 		}
+		// Silver lining: cloud edges facing the sun catch fire at low sun.
+		if (low_detail < 0.5 && LIGHT0_ENABLED) {
+			float edge: float = smoothstep(0.40, 0.60, n) * (1.0 - smoothstep(0.60, 0.84, n));
+			float sunface: float = pow(clamp(dot(dir, sun_dir), 0.0, 1.0), 3.0);
+			float low_sun: float = clamp(1.0 - sun_dir.y * 2.2, 0.0, 1.0);
+			cloud_col += sun_col * edge * sunface * low_sun * (1.0 - night) * 0.85;
+		}
 
 		// Thin, stretched high cirrus streaks (High only).
 		if (low_detail < 0.5) {
