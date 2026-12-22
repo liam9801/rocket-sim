@@ -1764,6 +1764,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(1.30, 0.09, 0.10), Vector3(0.0, roof_top + 0.10, cabin_z - cabin_len * 0.5 + 0.10), dark)
 		kit.box(Vector3(1.22, 0.05, 0.03), Vector3(0.0, roof_top + 0.10, cabin_z - cabin_len * 0.5 + 0.04), Color(0.92, 0.94, 0.96))
 		body.set_meta("light_bar", true)
+	if style == 9 and randf() < 0.35:
+		kit.cylinder(0.065, cabin_len - 0.9, Vector3(0.93, roof_top - 0.28, cabin_z), Color(0.78, 0.79, 0.80), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		kit.box(Vector3(0.03, 0.16, cabin_len - 1.0), Vector3(0.97, roof_top - 0.42, cabin_z), Color(0.60, 0.62, 0.65))
+		body.set_meta("side_awning", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
