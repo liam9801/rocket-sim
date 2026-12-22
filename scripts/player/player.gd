@@ -131,6 +131,7 @@ var _wheel_stick_latched: bool = false
 var _look_idle: float = 0.0
 var _look_auto: bool = false
 var _water_time: float = 0.0
+var _stuck_time: float = 0.0
 var swimming: bool = false
 var _walk_phase: float = 0.0
 var _step_timer: float = 0.0
@@ -385,6 +386,7 @@ func teleport_on_foot(pos: Vector3) -> void:
 	velocity = Vector3.ZERO
 	grounded = true
 	_water_time = 0.0
+	_stuck_time = 0.0
 	_cam_ready = false
 
 
@@ -864,8 +866,22 @@ func _update_movement(delta: float) -> void:
 		grounded = false
 		global_position = pos
 
+	# Wedged against geometry: pushing at full tilt but going nowhere
+	# for three seconds means climb back to the nearest road.
+	if move_in.length() > 0.5 and not aiming and not in_cover and (grounded or swimming) and planar_speed < 0.4:
+		_stuck_time += delta
+	else:
+		_stuck_time = 0.0
+	if _stuck_time > 3.0:
+		_stuck_time = 0.0
+		water_reset_requested.emit()
+
 	# overboard failsafe: never let a fall take Liam under the world
 	if pos.y < -8.0:
+		water_reset_requested.emit()
+	elif not swimming and pos.y < ground_y - 3.0 and pos.y < -2.0:
+		# Under the surface (fell through a gap, void in an interior):
+		# climb back to dry land instead of wandering the underside.
 		water_reset_requested.emit()
 
 	if mesh_rig != null:
