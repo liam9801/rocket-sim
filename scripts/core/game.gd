@@ -257,6 +257,11 @@ var _shack_flag: Node3D = null
 var _shack_t: float = 0.0
 var _shower_cone: MeshInstance3D = null
 var _shower_t: float = 0.0
+var _trawler: Node3D = null
+var _trawler_gulls: Array[Dictionary] = []
+var _trawler_t: float = 0.0
+var _glasshouse_t: float = 0.0
+var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
@@ -689,6 +694,8 @@ func _build_world_life() -> void:
 	_build_boardwalk()
 	_build_surf_shack()
 	_build_beach_shower()
+	_build_trawler()
+	_build_glasshouse()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -1030,6 +1037,8 @@ func _physics_process(_delta: float) -> void:
 	_update_boardwalk(_delta)
 	_update_surf_shack(_delta)
 	_update_beach_shower(_delta)
+	_update_trawler(_delta)
+	_update_glasshouse(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -6417,6 +6426,211 @@ func _update_beach_shower(delta: float) -> void:
 	_shower_cone.scale = Vector3(p, 1.0, p)
 
 
+## A fishing trawler working the bay on a slow haul: rusty hull,
+## wheelhouse, mast and boom trailing a wake — and the gulls who
+## know exactly what a working stern means.
+func _build_trawler() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_trawler = Node3D.new()
+	_trawler.name = "Trawler"
+	add_child(_trawler)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(3.4, 1.5, 11.5), Vector3(0.0, 0.95, 0.4), Color(0.62, 0.28, 0.16))
+	kit.box(Vector3(3.0, 0.5, 10.5), Vector3(0.0, 1.75, 0.4), Color(0.30, 0.28, 0.27))
+	kit.box(Vector3(2.5, 2.1, 2.6), Vector3(0.0, 2.9, -2.9), Color(0.90, 0.89, 0.86))
+	kit.box(Vector3(2.3, 0.8, 0.10), Vector3(0.0, 3.35, -4.22), Color(0.16, 0.24, 0.32))
+	kit.cylinder(0.07, 5.2, Vector3(0.0, 4.4, -3.2), Color(0.35, 0.33, 0.30), 7)
+	kit.cylinder(0.06, 4.6, Vector3(0.0, 3.6, 2.8), Color(0.35, 0.33, 0.30), 7, Vector3(0.5, 0.0, 0.0))
+	kit.box(Vector3(2.8, 0.5, 1.6), Vector3(0.0, 2.2, 3.6), Color(0.75, 0.62, 0.40))
+	kit.commit(_trawler, 0.65, 0.15, true, "TrawlerMesh")
+	var wake := MeshInstance3D.new()
+	var wm := BoxMesh.new()
+	wm.size = Vector3(3.0, 0.06, 16.0)
+	wake.mesh = wm
+	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wake_mat.albedo_color = Color(0.90, 0.94, 0.96, 0.30)
+	wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wake.material_override = wake_mat
+	wake.position = Vector3(0.0, 0.10, 13.5)
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_trawler.add_child(wake)
+	var gull_mesh := BoxMesh.new()
+	gull_mesh.size = Vector3(0.16, 0.13, 0.55)
+	var wing_mesh2 := BoxMesh.new()
+	wing_mesh2.size = Vector3(0.85, 0.03, 0.24)
+	var gull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	gull_mat.albedo_color = Color(0.93, 0.93, 0.94)
+	gull_mat.roughness = 0.9
+	var wing_mat2: StandardMaterial3D = StandardMaterial3D.new()
+	wing_mat2.albedo_color = Color(0.62, 0.64, 0.68)
+	wing_mat2.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in range(3):
+		var gull: Node3D = Node3D.new()
+		gull.name = "TrawlerGull"
+		add_child(gull)
+		var body := MeshInstance3D.new()
+		body.mesh = gull_mesh
+		body.material_override = gull_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gull.add_child(body)
+		var wl: Node3D = Node3D.new()
+		wl.position = Vector3(-0.07, 0.05, 0.0)
+		gull.add_child(wl)
+		var wli := MeshInstance3D.new()
+		wli.mesh = wing_mesh2
+		wli.material_override = wing_mat2
+		wli.position = Vector3(-0.44, 0.0, 0.02)
+		wli.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wli)
+		var wr: Node3D = Node3D.new()
+		wr.position = Vector3(0.07, 0.05, 0.0)
+		gull.add_child(wr)
+		var wri := MeshInstance3D.new()
+		wri.mesh = wing_mesh2
+		wri.material_override = wing_mat2
+		wri.position = Vector3(0.44, 0.0, 0.02)
+		wri.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wri)
+		_trawler_gulls.append({"node": gull, "wl": wl, "wr": wr, "phase": float(i) * 2.2, "rad": 7.0 + float(i) * 2.5, "h": 4.5 + float(i) * 1.6})
+	_update_trawler(0.0)
+
+
+## Haul slowly along the bay; gulls wheel and flap at the stern.
+func _update_trawler(delta: float) -> void:
+	if _trawler == null or _ferry_a == Vector3.ZERO:
+		return
+	_trawler_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 50.0:
+		return
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var out3: Vector3 = Vector3(out_dir.x, 0.0, out_dir.y)
+	var period: float = len * 2.0 / 4.2
+	var u: float = fmod(_trawler_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var pos: Vector3 = _ferry_a + route * f + out3 * 320.0
+	pos.y = 0.12 + sin(_trawler_t * 0.85) * 0.09
+	_trawler.position = pos
+	_trawler.rotation.y = atan2(-travel.x, -travel.z)
+	_trawler.rotation.z = sin(_trawler_t * 0.6) * 0.012
+	var stern: Vector3 = pos - travel * 6.0 + Vector3(0.0, 3.0, 0.0)
+	for gull_v: Variant in _trawler_gulls:
+		var gulld: Dictionary = gull_v as Dictionary
+		var node: Node3D = gulld["node"] as Node3D
+		var wl: Node3D = gulld["wl"] as Node3D
+		var wr: Node3D = gulld["wr"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(gulld["phase"])
+		var ang: float = _trawler_t * 0.55 + phase
+		var sidev: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+		var gp: Vector3 = stern + travel * (cos(ang) * float(gulld["rad"])) + sidev * (sin(ang) * float(gulld["rad"]) * 0.7) + Vector3(0.0, float(gulld["h"]) + sin(_trawler_t * 0.9 + phase) * 1.2, 0.0)
+		node.position = gp
+		var gt: Vector3 = (-travel * sin(ang) + sidev * cos(ang) * 0.7).normalized()
+		node.rotation.y = atan2(-gt.x, -gt.z)
+		var flap: float = sin(_trawler_t * 7.0 + phase * 3.0) * 0.5
+		if wl != null:
+			wl.rotation.z = -flap
+		if wr != null:
+			wr.rotation.z = flap
+
+
+## The glasshouse: cast-iron ribs over a botanical hall at the
+## park's edge — great glass dome glowing faintly at night, inside
+## which tropical fronds sway in the warm still air.
+func _build_glasshouse() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = _pigeon_home + Vector2(-9.0, 16.0)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Glasshouse"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = 0.5
+	add_child(root)
+	var glass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.62, 0.82, 0.86, 0.30)
+	glass_mat.roughness = 0.08
+	glass_mat.metallic = 0.25
+	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass_mat.metallic_specular = 0.9
+	var ribs: Array[Color] = [Color(0.24, 0.30, 0.27)]
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(8.6, 0.45, 6.6), Vector3(0.0, 0.22, 0.0), Color(0.55, 0.53, 0.49))
+	kit.box(Vector3(8.0, 0.18, 6.0), Vector3(0.0, 2.75, 0.0), Color(0.24, 0.30, 0.27))
+	kit.commit(root, 0.6, 0.3, true, "Base")
+	var hall := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 2.9
+	hm.height = 5.8
+	hm.radial_segments = 18
+	hm.rings = 10
+	hall.mesh = hm
+	hall.material_override = glass_mat
+	hall.scale = Vector3(1.35, 1.0, 1.02)
+	hall.position = Vector3(0.0, 2.85, 0.0)
+	hall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(hall)
+	var rkit: MeshKit = MeshKit.new()
+	for k in range(3):
+		var a: float = float(k) * PI / 3.0
+		for r2: float in [0.0, 1.4]:
+			var off: Vector3 = Vector3(sin(a) * r2, 0.0, cos(a) * r2)
+			var rib := MeshInstance3D.new()
+		var rm := TorusMesh.new()
+		rm.inner_radius = 2.83
+		rm.outer_radius = 2.92
+		rm.rings = 24
+		rm.ring_segments = 6
+		rib.mesh = rm
+		var rmat: StandardMaterial3D = StandardMaterial3D.new()
+		rmat.albedo_color = ribs[0]
+		rmat.roughness = 0.45
+		rmat.metallic = 0.5
+		rib.material_override = rmat
+		rib.rotation = Vector3(0.0, a, PI * 0.5)
+		rib.scale = Vector3(1.35, 1.02, 1.0)
+		rib.position = Vector3(0.0, 2.85, 0.0) + Vector3(off.x, 0.0, off.z * 0.99)
+		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(rib)
+	var plant_positions: Array[Vector3] = [Vector3(-2.2, 0.45, -1.4), Vector3(2.4, 0.45, 1.2), Vector3(0.4, 0.45, -2.0), Vector3(1.8, 0.45, -1.6)]
+	for pp: Vector3 in plant_positions:
+		var dial: Node3D = Node3D.new()
+		dial.name = "TropicalSway"
+		dial.position = pp
+		root.add_child(dial)
+		_glasshouse_dials.append(dial)
+		var pkit: MeshKit = MeshKit.new()
+		pkit.cylinder(0.32, 0.5, Vector3(0.0, 0.25, 0.0), Color(0.62, 0.38, 0.24), 9)
+		pkit.commit(dial, 0.8, 0.0, true, "Pot")
+		var lkit: MeshKit = MeshKit.new()
+		for fr in range(6):
+			var fa: float = float(fr) * TAU / 6.0
+			lkit.box(Vector3(0.10, 1.7, 0.30), Vector3(sin(fa) * 0.55, 1.15, cos(fa) * 0.55), Color(0.20, 0.52, 0.24), Vector3(cos(fa) * 0.55, fa, sin(fa) * 0.55))
+		lkit.commit(dial, 0.85, 0.0, false, "Fronds")
+
+
+## The fronds sway in the still glasshouse air.
+func _update_glasshouse(delta: float) -> void:
+	if _glasshouse_dials.is_empty():
+		return
+	_glasshouse_t += delta
+	for i in range(_glasshouse_dials.size()):
+		var dial: Node3D = _glasshouse_dials[i]
+		if dial != null:
+			dial.rotation.z = sin(_glasshouse_t * 0.9 + float(i) * 1.3) * 0.045
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -7794,6 +8008,18 @@ func _selftest_tick(delta: float) -> void:
 						sf_min = minf(sf_min, _shack_flag.rotation.y)
 						sf_max = maxf(sf_max, _shack_flag.rotation.y)
 					shack_ok = sf_max - sf_min > 0.1
+				var glasshouse_ok: bool = not _glasshouse_dials.is_empty()
+				if glasshouse_ok:
+					var ghdr0: float = (_glasshouse_dials[0] as Node3D).rotation.z
+					_update_glasshouse(1.6)
+					glasshouse_ok = absf((_glasshouse_dials[0] as Node3D).rotation.z - ghdr0) > 0.01
+				var trawler_ok: bool = _trawler != null and _trawler_gulls.size() >= 3
+				if trawler_ok:
+					var trp0: Vector3 = _trawler.position
+					var trg0: Node3D = (_trawler_gulls[0] as Dictionary)["node"] as Node3D
+					var trgp0: Vector3 = trg0.position
+					_update_trawler(15.0)
+					trawler_ok = _trawler.position.distance_to(trp0) > 30.0 and trg0.position.distance_to(trgp0) > 3.0
 				var shower_ok: bool = _shower_cone != null
 				if shower_ok:
 					var shs0: float = _shower_cone.scale.x
@@ -8003,11 +8229,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
