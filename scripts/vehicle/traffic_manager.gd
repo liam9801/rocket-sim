@@ -1788,6 +1788,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.cylinder(0.075, 0.28, Vector3(0.45, body_y - body_h * 0.28, half_len + 0.10), Color(0.72, 0.73, 0.75), 10, Vector3(PI * 0.5, 0.0, 0.0))
 		kit.cylinder(0.055, 0.03, Vector3(0.45, body_y - body_h * 0.28, half_len + 0.24), Color(0.12, 0.12, 0.13), 10, Vector3(PI * 0.5, 0.0, 0.0))
 		body.set_meta("sports_exhaust", true)
+	if style == 4 and randf() < 0.30:
+		kit.cylinder(0.34, 0.22, Vector3(0.0, body_y + 0.12, half_len + 0.24), dark, 14, Vector3(PI * 0.5, 0.0, 0.0))
+		kit.cylinder(0.15, 0.24, Vector3(0.0, body_y + 0.12, half_len + 0.24), Color(0.62, 0.63, 0.65), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		body.set_meta("rear_spare", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
