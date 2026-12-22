@@ -216,6 +216,9 @@ var lantern_count: int = 0
 ## Rooftop terraces and oriel windows.
 var apterrace_count: int = 0
 var oriel_count: int = 0
+## Power poles and sagging wires.
+var pole_count: int = 0
+var wire_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -331,6 +334,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 		_build_catseyes(pieces, road, half, lift, chunk_rect)
 		_build_roadworks(road, road_index, half, lift, chunk_rect)
 		_build_street_props(road, chunk_rect, road_index)
+		_build_power_lines(road, chunk_rect, road_index)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -2356,6 +2360,61 @@ func _build_street_props(road: RoadData, chunk_rect: Rect2, road_index: int) -> 
 				_prop_box(Vector3(base2.x, y + 0.60, base2.y), Vector3(0.34, 0.10, 0.34), yaw, Color(0.90, 0.72, 0.10))
 			_street_props += 1
 		offs += 40.0
+
+
+## Power poles with crossarms and sagging wires running down
+## one side of the street, wires tied between consecutive poles.
+func _build_power_lines(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
+	var walk: float = 2.4 if road.road_class >= 4 else 3.2
+	var lat: float = road.width * 0.5 + walk * 0.95
+	var side: float = 1.0 if _noise01(float(road_index) * 0.61, float(road_index) * 0.23) > 0.5 else -1.0
+	var phase: float = _noise01(float(road_index) * 0.37, float(road_index) * 0.91) * 24.0
+	var timber: Color = Color(0.36, 0.29, 0.22)
+	var wire_col: Color = Color(0.09, 0.09, 0.10)
+	var prev_attach: Array[Vector3] = []
+	var prev_base: Vector2 = Vector2.ZERO
+	var offs: float = phase
+	while offs < road.length:
+		var pt: Vector2 = road.point_at_offset(offs)
+		var dirv: Vector2 = road.direction_at_offset(offs)
+		var perp: Vector2 = Vector2(-dirv.y, dirv.x)
+		var base: Vector2 = pt + perp * lat * side
+		var y: float = road.height_at_offset(offs) + WALK_Y
+		var perp3: Vector3 = Vector3(perp.x, 0.0, perp.y)
+		var attach: Array[Vector3] = [
+			Vector3(base.x, y + 8.45, base.y),
+			Vector3(base.x, y + 8.05, base.y) + perp3 * 0.92,
+			Vector3(base.x, y + 8.05, base.y) - perp3 * 0.92,
+			Vector3(base.x, y + 7.25, base.y) + perp3 * 0.68,
+			Vector3(base.x, y + 7.25, base.y) - perp3 * 0.68,
+		]
+		if chunk_rect.grow(4.0).has_point(base):
+			var yaw_p: float = atan2(-perp.y, perp.x)
+			_prop_box(Vector3(base.x, y + 4.3, base.y), Vector3(0.28, 8.6, 0.28), yaw_p, timber)
+			_prop_box(Vector3(base.x, y + 8.05, base.y), Vector3(1.95, 0.15, 0.15), yaw_p, timber.darkened(0.1))
+			_prop_box(Vector3(base.x, y + 7.25, base.y), Vector3(1.45, 0.13, 0.13), yaw_p, timber.darkened(0.1))
+			if _noise01(pt.x * 0.13, pt.y * 0.13) < 0.30:
+				var tr_c: Vector3 = Vector3(base.x, y + 7.55, base.y) + perp3 * side * 0.42
+				_prop_box(tr_c, Vector3(0.52, 0.72, 0.52), yaw_p, Color(0.55, 0.56, 0.57))
+			pole_count += 1
+		if not prev_attach.is_empty():
+			var mid_w: Vector2 = (base + prev_base) * 0.5
+			if chunk_rect.grow(34.0).has_point(mid_w):
+				for wi in range(5):
+					var wa: Vector3 = prev_attach[wi]
+					var wb: Vector3 = attach[wi]
+					var sag: float = clampf(wa.distance_to(wb) * 0.035, 0.3, 1.7)
+					var seg_prev: Vector3 = wa
+					for sg in range(1, 5):
+						var tt: float = float(sg) / 4.0
+						var wp: Vector3 = wa.lerp(wb, tt)
+						wp.y -= sag * (1.0 - (2.0 * tt - 1.0) * (2.0 * tt - 1.0))
+						_flat_quad(seg_prev + Vector3(0.0, -0.03, 0.0), wp + Vector3(0.0, -0.03, 0.0), wp + Vector3(0.0, 0.03, 0.0), seg_prev + Vector3(0.0, 0.03, 0.0), wire_col, perp3)
+						seg_prev = wp
+				wire_count += 1
+		prev_attach = attach
+		prev_base = base
+		offs += 48.0
 
 
 ## Simple park benches (slatted seat + backrest) on larger green areas.
