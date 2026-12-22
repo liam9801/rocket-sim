@@ -128,6 +128,11 @@ var _volley_ball: MeshInstance3D = null
 var _volley_a: Vector3 = Vector3.ZERO
 var _volley_b: Vector3 = Vector3.ZERO
 var _volley_t: float = 0.0
+var _jets: Array[Dictionary] = []
+var _fountain_t: float = 0.0
+var _wheel_rim: Node3D = null
+var _wheel_cabins: Array[Node3D] = []
+var _wheel_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -519,6 +524,8 @@ func _build_world_life() -> void:
 	_build_kitesurfer()
 	_build_pedalos()
 	_build_volleyball()
+	_build_fountain()
+	_build_ferris_wheel()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -818,6 +825,8 @@ func _physics_process(_delta: float) -> void:
 	_update_kitesurfer(_delta)
 	_update_pedalos(_delta)
 	_update_volleyball(_delta)
+	_update_fountain(_delta)
+	_update_ferris_wheel(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3398,6 +3407,153 @@ func _update_volleyball(delta: float) -> void:
 	_volley_ball.rotation.x += delta * 3.0
 
 
+## The plaza fountain: a stone basin across from the pigeons with a
+## central jet and a ring of arcing sprays, all breathing in time.
+func _build_fountain() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x - 5.5, _pigeon_home.z - 4.5)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Fountain"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(2.3, 0.62, Vector3(0.0, 0.31, 0.0), Color(0.62, 0.60, 0.56), 14)
+	kit.cylinder(2.02, 0.10, Vector3(0.0, 0.60, 0.0), Color(0.20, 0.45, 0.55), 14)
+	kit.cylinder(0.30, 1.15, Vector3(0.0, 1.05, 0.0), Color(0.58, 0.56, 0.52), 10)
+	kit.sphere(0.34, Vector3(0.0, 1.72, 0.0), Color(0.66, 0.64, 0.60), 10, 6)
+	kit.commit(root, 0.7, 0.0, true, "Basin")
+	var spray_mat: StandardMaterial3D = StandardMaterial3D.new()
+	spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spray_mat.albedo_color = Color(0.75, 0.90, 0.98, 0.5)
+	spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	spray_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Central jet.
+	var jet := MeshInstance3D.new()
+	var jm := CylinderMesh.new()
+	jm.top_radius = 0.05
+	jm.bottom_radius = 0.30
+	jm.height = 1.7
+	jm.radial_segments = 10
+	jm.cap_top = false
+	jm.cap_bottom = false
+	jet.mesh = jm
+	jet.material_override = spray_mat
+	jet.position = Vector3(0.0, 2.75, 0.0)
+	jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(jet)
+	_jets.append({"node": jet, "phase": 0.0, "amp": 0.22, "y0": 2.75})
+	# Ring of angled overflow jets.
+	for i in range(6):
+		var a: float = TAU * float(i) / 6.0
+		var j := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.16
+		cm.bottom_radius = 0.035
+		cm.height = 1.35
+		cm.radial_segments = 8
+		cm.cap_top = false
+		cm.cap_bottom = false
+		j.mesh = cm
+		j.material_override = spray_mat
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "JetPivot"
+		pivot.position = Vector3(cos(a) * 0.28, 1.78, sin(a) * 0.28)
+		pivot.rotation.y = -a + PI * 0.5
+		pivot.rotation.x = 0.62
+		j.position = Vector3(0.0, 0.62, 0.0)
+		j.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(j)
+		root.add_child(pivot)
+		_jets.append({"node": j, "phase": float(i) * 1.05, "amp": 0.16, "y0": 0.62})
+
+
+## Fountain jets surge and settle out of phase with each other.
+func _update_fountain(delta: float) -> void:
+	if _jets.is_empty():
+		return
+	_fountain_t += delta
+	for jet_v: Variant in _jets:
+		var jetd: Dictionary = jet_v as Dictionary
+		var node: MeshInstance3D = jetd["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var phase: float = float(jetd["phase"])
+		var amp: float = float(jetd["amp"])
+		var sy: float = 1.0 + sin(_fountain_t * 2.7 + phase) * amp
+		node.scale = Vector3(2.0 - sy, sy, 2.0 - sy)
+
+
+## A little ferris wheel turning on a platform at the end of the longest
+## pier: bright rim, spokes and hanging cabins that stay upright.
+func _build_ferris_wheel() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var end_pt: Vector2 = pier[pier.size() - 1]
+	var prev_pt: Vector2 = pier[pier.size() - 2]
+	var outward: Vector2 = (end_pt - prev_pt).normalized()
+	var deck2: Vector2 = end_pt + outward * 3.0
+	var gy: float = WorldData.driving_surface_height(deck2)
+	if WorldData.is_water(deck2):
+		gy = 0.4
+	var root: Node3D = Node3D.new()
+	root.name = "FerrisWheel"
+	root.position = Vector3(deck2.x, gy, deck2.y)
+	root.rotation.y = atan2(outward.x, outward.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(13.0, 0.5, 9.0), Vector3(0.0, 0.25, 0.0), Color(0.45, 0.36, 0.26))
+	kit.box(Vector3(0.7, 9.0, 0.7), Vector3(-3.4, 4.5, 0.0), Color(0.75, 0.22, 0.20), Vector3(0.0, 0.0, 0.30))
+	kit.box(Vector3(0.7, 9.0, 0.7), Vector3(3.4, 4.5, 0.0), Color(0.75, 0.22, 0.20), Vector3(0.0, 0.0, -0.30))
+	kit.commit(root, 0.7, 0.1, true, "Platform")
+	_wheel_rim = Node3D.new()
+	_wheel_rim.name = "Rim"
+	_wheel_rim.position = Vector3(0.0, 8.6, 0.0)
+	root.add_child(_wheel_rim)
+	var radius: float = 6.8
+	var rkit: MeshKit = MeshKit.new()
+	var spokes: int = 12
+	for i in range(spokes):
+		var a0: float = TAU * float(i) / float(spokes)
+		var amid: float = a0 + PI / float(spokes)
+		var seg_len: float = 2.0 * radius * sin(PI / float(spokes))
+		rkit.box(Vector3(seg_len + 0.15, 0.28, 0.28), Vector3(cos(amid) * radius, sin(amid) * radius, 0.0), Color(0.92, 0.45, 0.15), Vector3(0.0, 0.0, amid))
+		rkit.box(Vector3(radius, 0.12, 0.12), Vector3(cos(a0) * radius * 0.5, sin(a0) * radius * 0.5, 0.0), Color(0.85, 0.86, 0.88), Vector3(0.0, 0.0, a0))
+	for i in range(8):
+		var a: float = TAU * float(i) / 8.0
+		rkit.cylinder(0.32, 0.9, Vector3(cos(a) * radius, sin(a) * radius, 0.0), Color(0.20, 0.55, 0.75), 10, Vector3(PI * 0.5, 0.0, 0.0))
+	rkit.commit(_wheel_rim, 0.5, 0.2, true, "RimMesh")
+	var cab_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.80, 0.20), Color(0.25, 0.65, 0.85), Color(0.30, 0.80, 0.45)]
+	for i in range(8):
+		var a: float = TAU * float(i) / 8.0
+		var cab: Node3D = Node3D.new()
+		cab.name = "Cabin"
+		cab.position = Vector3(cos(a) * radius, sin(a) * radius, 0.0)
+		_wheel_rim.add_child(cab)
+		var ckit: MeshKit = MeshKit.new()
+		ckit.box(Vector3(1.3, 0.15, 1.3), Vector3(0.0, -1.5, 0.0), cab_cols[i % cab_cols.size()])
+		ckit.box(Vector3(1.15, 0.85, 1.15), Vector3(0.0, -1.05, 0.0), cab_cols[i % cab_cols.size()].lightened(0.15))
+		ckit.box(Vector3(1.25, 0.12, 1.25), Vector3(0.0, -0.55, 0.0), Color(0.95, 0.95, 0.96))
+		ckit.commit(cab, 0.55, 0.05, true, "CabinMesh")
+		_wheel_cabins.append(cab)
+
+
+## Turn the wheel a notch at a time; cabins hang level as they ride.
+func _update_ferris_wheel(delta: float) -> void:
+	if _wheel_rim == null:
+		return
+	_wheel_t += delta
+	_wheel_rim.rotation.z = _wheel_t * 0.14
+	for cab: Node3D in _wheel_cabins:
+		if cab != null:
+			cab.rotation.z = -_wheel_rim.rotation.z
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4595,6 +4751,17 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var fountain_ok: bool = _jets.size() >= 5
+				if fountain_ok:
+					var fnode0: MeshInstance3D = (_jets[0] as Dictionary)["node"] as MeshInstance3D
+					var fsy0: float = fnode0.scale.y
+					_update_fountain(0.9)
+					fountain_ok = absf(fnode0.scale.y - fsy0) > 0.01
+				var wheel_ok: bool = _wheel_rim != null and _wheel_cabins.size() >= 6
+				if wheel_ok:
+					var wr0: float = _wheel_rim.rotation.z
+					_update_ferris_wheel(2.0)
+					wheel_ok = absf(_wheel_rim.rotation.z - wr0) > 0.02
 				var pedalo_ok: bool = _pedalos.size() >= 2
 				if pedalo_ok:
 					var pnode0: Node3D = (_pedalos[0] as Dictionary)["node"] as Node3D
@@ -4684,11 +4851,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and wheel_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s wheel=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(wheel_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
