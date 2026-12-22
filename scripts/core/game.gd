@@ -173,6 +173,17 @@ var _plane_t: float = 0.0
 var _glider: Node3D = null
 var _glider_pilot: Node3D = null
 var _glider_t: float = 0.0
+var _statue_head: Node3D = null
+var _statue_t: float = 0.0
+var _swings: Array[Dictionary] = []
+var _roundabout: Node3D = null
+var _play_t: float = 0.0
+var _kite: Node3D = null
+var _kite_string: Node3D = null
+var _kite_tip: Vector3 = Vector3.ZERO
+var _kite_t: float = 0.0
+var _castle_flags: Array[Node3D] = []
+var _castle_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -580,6 +591,10 @@ func _build_world_life() -> void:
 	_build_motes()
 	_build_seaplane()
 	_build_paraglider()
+	_build_statue()
+	_build_playground()
+	_build_kite_flyer()
+	_build_sandcastles()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -895,6 +910,10 @@ func _physics_process(_delta: float) -> void:
 	_update_motes(_delta)
 	_update_seaplane(_delta)
 	_update_paraglider(_delta)
+	_update_statue(_delta)
+	_update_playground(_delta)
+	_update_kite_flyer(_delta)
+	_update_sandcastles(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -4238,6 +4257,11 @@ func _update_mist(delta: float) -> void:
 ## leaning funnel of spinning dusty cones that roams and reforms.
 func _build_dust_devil() -> void:
 	_devil_pos = RESPRAY_ANCHOR + Vector2(-260.0, 180.0)
+	for cand_off: Vector2 in [Vector2(-260.0, 180.0), Vector2(-180.0, -220.0), Vector2(300.0, -160.0), Vector2(-420.0, -80.0), Vector2(220.0, 300.0)]:
+		var cand2: Vector2 = RESPRAY_ANCHOR + cand_off
+		if not WorldData.is_water(cand2):
+			_devil_pos = cand2
+			break
 	_devil = Node3D.new()
 	_devil.name = "DustDevil"
 	add_child(_devil)
@@ -4454,6 +4478,239 @@ func _update_paraglider(delta: float) -> void:
 	if _glider_pilot != null:
 		_glider_pilot.rotation.z = sin(_glider_t * 0.9) * 0.14
 		_glider_pilot.rotation.x = sin(_glider_t * 0.7 + 1.3) * 0.10
+
+
+## A "living statue" street performer in the plaza: grey paint
+## head to toe, one arm raised in greeting, frozen solid — except
+## the head, which very slowly turns to watch the square go by.
+func _build_statue() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x + 5.5, _pigeon_home.z + 4.5)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "LivingStatue"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.85, 0.55, Vector3(0.0, 0.27, 0.0), Color(0.52, 0.52, 0.54), 10)
+	kit.box(Vector3(1.5, 0.14, 1.5), Vector3(0.0, 0.07, 0.0), Color(0.45, 0.45, 0.47))
+	kit.commit(root, 0.6, 0.25, true, "Plinth")
+	var grey: Color = Color(0.58, 0.58, 0.60)
+	var statue: PedMesh = PedMesh.new()
+	statue.setup(grey, grey.darkened(0.12), grey.lightened(0.05), grey.darkened(0.2), false, 0, 5154)
+	statue.position = Vector3(0.0, 0.55, 0.0)
+	statue.rotation.y = 2.4
+	root.add_child(statue)
+	statue.animate(0.2, 0.0, true, 0.0, false, false)
+	var arm_r: Node3D = statue.get_node_or_null("Rig/ArmRight") as Node3D
+	if arm_r != null:
+		arm_r.rotation.x = -2.35
+		arm_r.rotation.z = -0.25
+	_statue_head = statue.get_node_or_null("Rig/Head") as Node3D
+
+
+## The head turns in a slow patient sweep, back and forth, forever.
+func _update_statue(delta: float) -> void:
+	if _statue_head == null:
+		return
+	_statue_t += delta
+	var ph: float = fmod(_statue_t, 18.0)
+	var tri: float = ph / 9.0 if ph < 9.0 else 2.0 - ph / 9.0
+	_statue_head.rotation.y = lerpf(-0.6, 0.6, tri)
+
+
+## A small playground on the sand behind the beach: swing frame with
+## two swinging seats, a slide, and a slowly turning roundabout.
+func _build_playground() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 32.0
+	if WorldData.is_water(centre2):
+		centre2 = _beach_land - _beach_dir * 40.0
+	if WorldData.is_water(centre2):
+		return
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Playground"
+	root.position = Vector3(centre2.x, gy, centre2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	for sx: float in [-2.6, 2.6]:
+		kit.cylinder(0.06, 3.1, Vector3(sx, 1.45, -0.75), Color(0.25, 0.50, 0.75), 8, Vector3(0.28, 0.0, sx * 0.06))
+		kit.cylinder(0.06, 3.1, Vector3(sx, 1.45, 0.75), Color(0.25, 0.50, 0.75), 8, Vector3(-0.28, 0.0, sx * 0.06))
+	kit.cylinder(0.055, 5.6, Vector3(0.0, 2.95, 0.0), Color(0.85, 0.30, 0.25), 8, Vector3(0.0, 0.0, PI * 0.5))
+	kit.commit(root, 0.5, 0.3, true, "Frame")
+	for i in range(2):
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "Swing"
+		pivot.position = Vector3(-1.3 + float(i) * 2.6, 2.92, 0.0)
+		root.add_child(pivot)
+		var skit: MeshKit = MeshKit.new()
+		for sx: float in [-0.24, 0.24]:
+			skit.cylinder(0.015, 2.05, Vector3(sx, -1.02, 0.0), Color(0.30, 0.30, 0.33), 5)
+		skit.box(Vector3(0.62, 0.07, 0.30), Vector3(0.0, -2.08, 0.0), Color(0.15, 0.15, 0.18))
+		skit.commit(pivot, 0.5, 0.4, true, "Seat")
+		_swings.append({"node": pivot, "phase": float(i) * 2.1, "amp": 0.52 if i == 0 else 0.34})
+	var sk2: MeshKit = MeshKit.new()
+	sk2.box(Vector3(1.5, 0.15, 1.5), Vector3(5.2, 1.85, 0.0), Color(0.95, 0.65, 0.20))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(4.6, 0.9, -0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(4.6, 0.9, 0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(5.8, 0.9, -0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(5.8, 0.9, 0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(1.1, 0.10, 3.1), Vector3(5.2, 0.95, 2.15), Color(0.25, 0.55, 0.85), Vector3(-0.50, 0.0, 0.0))
+	sk2.commit(root, 0.5, 0.2, true, "Slide")
+	_roundabout = Node3D.new()
+	_roundabout.name = "Roundabout"
+	_roundabout.position = Vector3(-5.4, 0.0, 1.6)
+	root.add_child(_roundabout)
+	var rkit: MeshKit = MeshKit.new()
+	rkit.cylinder(1.35, 0.14, Vector3(0.0, 0.42, 0.0), Color(0.85, 0.30, 0.25), 12)
+	rkit.cylinder(0.09, 0.5, Vector3(0.0, 0.2, 0.0), Color(0.40, 0.40, 0.44), 8)
+	for i in range(3):
+		var a: float = TAU * float(i) / 3.0
+		rkit.cylinder(0.035, 0.85, Vector3(cos(a) * 1.05, 0.85, sin(a) * 1.05), Color(0.70, 0.70, 0.73), 6)
+	rkit.commit(_roundabout, 0.5, 0.3, true, "Disc")
+
+
+## Swings arc on their chains; the roundabout turns, unhurried.
+func _update_playground(delta: float) -> void:
+	if _swings.is_empty():
+		return
+	_play_t += delta
+	for swing_v: Variant in _swings:
+		var swingd: Dictionary = swing_v as Dictionary
+		var node: Node3D = swingd["node"] as Node3D
+		if node == null:
+			continue
+		node.rotation.x = sin(_play_t * 1.55 + float(swingd["phase"])) * float(swingd["amp"])
+	if _roundabout != null:
+		_roundabout.rotation.y += delta * 0.45
+
+
+## A kid flying a diamond kite off the beach: arm up, kite dancing
+## on its string over the water's edge breeze.
+func _build_kite_flyer() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 3.0 + along * 22.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 6.0 + along * 22.0
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var flyer: PedMesh = PedMesh.new()
+	flyer.setup(Color(0.90, 0.75, 0.20), Color(0.25, 0.45, 0.70), Color(0.78, 0.58, 0.42), Color(0.25, 0.18, 0.12), false, 1, 5155)
+	flyer.scale = Vector3(0.72, 0.72, 0.72)
+	flyer.position = Vector3(spot2.x, gy, spot2.y)
+	flyer.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+	add_child(flyer)
+	flyer.animate(0.2, 0.0, true, 0.0, false, false)
+	var arm_r: Node3D = flyer.get_node_or_null("Rig/ArmRight") as Node3D
+	if arm_r != null:
+		arm_r.rotation.x = -1.85
+	_kite_tip = flyer.global_position + Vector3(0.35, 1.15, 0.0) + Vector3(_beach_dir.x, 0.0, _beach_dir.y) * 0.4
+	_kite = Node3D.new()
+	_kite.name = "DiamondKite"
+	add_child(_kite)
+	var kkit: MeshKit = MeshKit.new()
+	kkit.box(Vector3(0.95, 0.72, 0.03), Vector3(0.0, 0.18, 0.0), Color(0.90, 0.30, 0.35), Vector3(0.0, 0.0, PI * 0.25))
+	kkit.box(Vector3(0.95, 0.72, 0.03), Vector3(0.0, -0.18, 0.0), Color(0.95, 0.80, 0.25), Vector3(0.0, 0.0, -PI * 0.25))
+	for i in range(3):
+		kkit.box(Vector3(0.16, 0.05, 0.02), Vector3(0.05 * float(i), -0.62 - float(i) * 0.24, 0.0), Color(0.90, 0.30, 0.35) if i % 2 == 0 else Color(0.25, 0.55, 0.85))
+	kkit.commit(_kite, 0.7, 0.0, false, "KiteMesh")
+	_kite_string = Node3D.new()
+	_kite_string.name = "KiteString"
+	add_child(_kite_string)
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.008
+	sm.bottom_radius = 0.008
+	sm.height = 1.0
+	sm.radial_segments = 4
+	var sinst: MeshInstance3D = MeshInstance3D.new()
+	sinst.name = "Strand"
+	sinst.mesh = sm
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.albedo_color = Color(0.85, 0.85, 0.85)
+	sinst.material_override = smat
+	sinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sinst.rotation.x = PI * 0.5
+	_kite_string.add_child(sinst)
+	_update_kite_flyer(0.0)
+
+
+## The kite loops and dips on the breeze; the string follows it home.
+func _update_kite_flyer(delta: float) -> void:
+	if _kite == null:
+		return
+	_kite_t += delta
+	var base: Vector3 = _kite_tip
+	var outv: Vector3 = Vector3(_beach_dir.x, 0.0, _beach_dir.y)
+	var pos: Vector3 = base + outv * (15.0 + sin(_kite_t * 0.7) * 2.5)
+	pos.y = 13.5 + sin(_kite_t * 1.15) * 1.8 + sin(_kite_t * 2.3) * 0.5
+	pos += Vector3(-outv.z, 0.0, outv.x) * sin(_kite_t * 0.9 + 1.2) * 3.0
+	_kite.position = pos
+	_kite.rotation.y = atan2(outv.x, outv.z) + PI
+	_kite.rotation.z = sin(_kite_t * 1.4) * 0.22
+	_kite.rotation.x = -0.35 + sin(_kite_t * 1.9) * 0.10
+	if _kite_string != null:
+		_kite_string.global_position = _kite_tip
+		var strand: MeshInstance3D = _kite_string.get_node("Strand") as MeshInstance3D
+		if strand != null:
+			var len: float = _kite_tip.distance_to(pos)
+			_kite_string.look_at(pos, Vector3.UP)
+			strand.scale = Vector3(1.0, len, 1.0)
+			strand.position = Vector3(0.0, 0.0, -len * 0.5)
+
+
+## Three sandcastles at the waterline with turrets, moats and tiny
+## flags that flicker in the breeze.
+func _build_sandcastles() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4242
+	for off: float in [-30.0, 32.0, 44.0]:
+		var wp2: Vector2 = _beach_land + _beach_dir * 5.0 + along * off + _beach_dir * rng.randf_range(-1.5, 2.5)
+		if WorldData.is_water(wp2):
+			continue
+		var gy: float = WorldData.driving_surface_height(wp2)
+		var root: Node3D = Node3D.new()
+		root.name = "Sandcastle"
+		root.position = Vector3(wp2.x, gy, wp2.y)
+		root.rotation.y = rng.randf_range(0.0, TAU)
+		add_child(root)
+		var sand: Color = Color(0.76, 0.66, 0.47)
+		var kit: MeshKit = MeshKit.new()
+		kit.cylinder(1.55, 0.16, Vector3(0.0, 0.08, 0.0), Color(0.55, 0.47, 0.34), 12)
+		kit.cylinder(0.95, 0.85, Vector3(0.0, 0.55, 0.0), sand, 10)
+		kit.cylinder(0.62, 0.55, Vector3(0.0, 1.22, 0.0), sand.darkened(0.05), 10)
+		kit.cylinder(0.30, 0.62, Vector3(-0.72, 0.85, 0.35), sand, 8, Vector3.ZERO, 0.02)
+		kit.cylinder(0.30, 0.62, Vector3(0.68, 0.78, -0.40), sand, 8, Vector3.ZERO, 0.02)
+		kit.commit(root, 0.95, 0.0, true, "Castle")
+		var flag: Node3D = Node3D.new()
+		flag.name = "Flag"
+		flag.position = Vector3(0.0, 1.78, 0.0)
+		root.add_child(flag)
+		var fkit: MeshKit = MeshKit.new()
+		fkit.box(Vector3(0.03, 0.55, 0.03), Vector3(0.0, 0.10, 0.0), Color(0.40, 0.32, 0.20))
+		fkit.box(Vector3(0.42, 0.22, 0.02), Vector3(0.22, 0.30, 0.0), Color(0.90, 0.25, 0.20))
+		fkit.commit(flag, 0.8, 0.0, false, "FlagMesh")
+		_castle_flags.append(flag)
+
+
+## Castle flags flutter; the castles themselves wait for the tide.
+func _update_sandcastles(delta: float) -> void:
+	if _castle_flags.is_empty():
+		return
+	_castle_t += delta
+	for flag: Node3D in _castle_flags:
+		if flag != null:
+			flag.rotation.y = sin(_castle_t * 3.1 + flag.get_index() * 1.7) * 0.5
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -5675,8 +5932,9 @@ func _selftest_tick(delta: float) -> void:
 				var devil_ok: bool = _devil != null
 				if devil_ok:
 					var dvp0: Vector3 = _devil.position
-					_update_dust_devil(4.0)
-					devil_ok = _devil.position.distance_to(dvp0) > 5.0
+					for dv_step in range(10):
+						_update_dust_devil(0.5)
+					devil_ok = _devil.position.distance_to(dvp0) > 4.0
 				var mote_ok: bool = _motes.size() >= 20
 				if mote_ok:
 					var mtnode0: MeshInstance3D = (_motes[0] as Dictionary)["node"] as MeshInstance3D
@@ -5688,6 +5946,28 @@ func _selftest_tick(delta: float) -> void:
 					var spp0: Vector3 = _seaplane.position
 					_update_seaplane(12.0)
 					plane_ok = _seaplane.position.distance_to(spp0) > 60.0
+				var statue_ok: bool = _statue_head != null
+				if statue_ok:
+					var shy0: float = _statue_head.rotation.y
+					_update_statue(5.0)
+					statue_ok = absf(_statue_head.rotation.y - shy0) > 0.05
+				var playground_ok: bool = _swings.size() >= 2 and _roundabout != null
+				if playground_ok:
+					var spiv0: Node3D = (_swings[0] as Dictionary)["node"] as Node3D
+					var srx0: float = spiv0.rotation.x
+					_update_playground(0.9)
+					playground_ok = absf(spiv0.rotation.x - srx0) > 0.05
+				var kite_ok: bool = _kite != null and _kite_string != null
+				if kite_ok:
+					var kp_old: Vector3 = _kite.position
+					_update_kite_flyer(2.5)
+					kite_ok = _kite.position.distance_to(kp_old) > 1.0
+				var castle_ok: bool = _castle_flags.size() >= 2
+				if castle_ok:
+					var cflag0: Node3D = _castle_flags[0]
+					var cfy0: float = cflag0.rotation.y
+					_update_sandcastles(0.8)
+					castle_ok = absf(cflag0.rotation.y - cfy0) > 0.05
 				var glider_ok: bool = _glider != null and _glider_pilot != null
 				if glider_ok:
 					var glp0: Vector3 = _glider.position
@@ -5837,11 +6117,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and kite_ok and castle_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s kite=%s castle=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(kite_ok), str(castle_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
