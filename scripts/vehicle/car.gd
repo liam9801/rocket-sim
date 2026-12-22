@@ -1172,7 +1172,7 @@ func refresh_wet_paint() -> void:
 		return
 	var w: float = clampf(road_wetness, 0.0, 1.0)
 	var base_r: float = _paint_base_roughness()
-	pm.roughness = lerpf(base_r, base_r * 0.38, w)
+	pm.roughness = lerpf(base_r, base_r * 0.25, w)
 	pm.albedo_color = paint_color.darkened(0.18 * w)
 	pm.clearcoat_roughness = lerpf(0.08, 0.03, w)
 
