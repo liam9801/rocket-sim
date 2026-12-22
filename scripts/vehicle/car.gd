@@ -222,6 +222,13 @@ var _exhaust_flip: bool = false
 var _wiper_pivot: Node3D = null
 var _steer_wheel_spin: Node3D = null
 var _pool_mat: StandardMaterial3D = null
+var _shard_pool: Array[Dictionary] = []
+var _hazard_t: float = 0.0
+var _settle_x: float = 0.0
+var _settle_v: float = 0.0
+var _lamp_broken: bool = false
+var _cracked_mat: StandardMaterial3D = null
+var _steam_mat: StandardMaterial3D = null
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -523,6 +530,9 @@ func respawn() -> void:
 	_episode_time = 0.0
 	_recent_lifts = 0
 	_recent_lift_time = 99.0
+	_settle_x = 0.0
+	_settle_v = 0.0
+	_hazard_t = 0.0
 	_shift_timer = 0.0
 	_manual_timer = 0.0
 	_axle_torque = 0.0
@@ -620,6 +630,7 @@ func _physics_process(delta: float) -> void:
 	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
+	_update_crash_detail(delta)
 	_apply_traffic_shove()
 	_update_blob_shadow()
 	_update_floor_scrape(delta)
@@ -734,12 +745,131 @@ func _update_crash(delta: float) -> void:
 	damage = clampf(damage + strength * 0.85 * mod_factor("armor"), 0.0, 100.0)
 	_refresh_damage_state()
 	_spawn_crash_fx(hit_point, hit_normal, strength)
+	_spawn_crash_detail(hit_point, hit_normal, strength)
 	crashed.emit(strength)
 	if _crash_player != null and strength > 4.5:
 		_crash_player.stream = Sfx.stream("crash")
 		_crash_player.volume_db = clampf(-15.0 + strength * 1.1, -14.0, -2.0)
 		_crash_player.pitch_scale = randf_range(0.86, 1.12)
 		_crash_player.play()
+
+
+## Loose glass shards and bodywork debris: a small pooled set of
+## world-space tumbling fragments with simple ballistic motion.
+func _ensure_shard_pool() -> void:
+	if not _shard_pool.is_empty():
+		return
+	var glass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.62, 0.82, 0.90, 0.75)
+	glass_mat.roughness = 0.12
+	glass_mat.metallic = 0.1
+	var glass_mesh := PrismMesh.new()
+	glass_mesh.size = Vector3(0.10, 0.02, 0.14)
+	glass_mesh.left_to_right = 0.3
+	var debris_mat: StandardMaterial3D = StandardMaterial3D.new()
+	debris_mat.albedo_color = Color(0.16, 0.16, 0.18)
+	debris_mat.roughness = 0.9
+	var debris_mesh := BoxMesh.new()
+	debris_mesh.size = Vector3(0.16, 0.09, 0.22)
+	for i in range(18):
+		var mi := MeshInstance3D.new()
+		mi.mesh = glass_mesh if i < 12 else debris_mesh
+		mi.material_override = glass_mat if i < 12 else debris_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.top_level = true
+		mi.visible = false
+		add_child(mi)
+		var ax: Vector3 = Vector3(float(randi() % 10 - 5), float(randi() % 10 - 5), float(randi() % 10 - 5))
+		if ax.length_squared() < 0.01:
+			ax = Vector3.UP
+		_shard_pool.append({"node": mi, "vel": Vector3.ZERO, "axis": ax.normalized(), "spin": 0.0, "life": 0.0, "max_life": 1.0, "active": false, "glass": i < 12})
+
+
+## Crash detail spray: shards and debris fly, the door pops on a side
+## hit, hazards blink after a hard shunt, the body settles on its
+## springs, and a frontal smash vents steam and throws up dust.
+func _spawn_crash_detail(point: Vector3, _normal: Vector3, strength: float) -> void:
+	var local_p: Vector3 = global_transform.affine_inverse() * point
+	if strength > 10.0 and local_p.x > 0.7:
+		open_door(999.0)
+		_door_open = 0.92
+	if strength > 9.0:
+		_hazard_t = 6.0
+		Sfx.play(self, "alarm", -11.0, 1.0)
+	_settle_v += (-1.0 if local_p.z < 0.0 else 1.0) * clampf(strength * 0.06, 0.0, 1.4)
+	if strength > 12.0 and local_p.z < -1.0:
+		if _steam_mat == null:
+			_steam_mat = _fx_material(Color(0.90, 0.95, 1.0), 0.5)
+		for si in range(5):
+			var sp: Vector3 = global_transform * Vector3(randf_range(-0.5, 0.5), 0.85, -1.85)
+			_spawn_smoke_puff(sp, Vector3(randf_range(-0.6, 0.6), randf_range(1.2, 2.2), randf_range(-1.2, -0.4)), randf_range(0.16, 0.24), _steam_mat, randf_range(0.8, 1.3), 2.2)
+	if strength > 6.0:
+		_ensure_shard_pool()
+		var out_dir: Vector3 = Vector3(point.x - global_position.x, 0.0, point.z - global_position.z).normalized()
+		if out_dir.length_squared() < 0.01:
+			out_dir = -global_transform.basis.z
+		var want: int = clampi(int(strength * 0.55), 3, 12)
+		var spawned: int = 0
+		for entry: Dictionary in _shard_pool:
+			if spawned >= want:
+				break
+			if bool(entry["active"]):
+				continue
+			var is_glass: bool = bool(entry["glass"])
+			if not is_glass and strength < 11.0:
+				continue
+			var node: MeshInstance3D = entry["node"] as MeshInstance3D
+			node.visible = true
+			node.global_position = point + Vector3(randf_range(-0.25, 0.25), randf_range(0.0, 0.3), randf_range(-0.25, 0.25))
+			node.scale = Vector3.ONE
+			entry["vel"] = out_dir * randf_range(1.8, 4.2) + Vector3.UP * randf_range(1.8, 4.2) + Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+			entry["spin"] = randf_range(6.0, 14.0)
+			entry["life"] = 0.0
+			entry["max_life"] = 0.95 if is_glass else 1.35
+			entry["active"] = true
+			spawned += 1
+		for di in range(4):
+			var dp: Vector3 = point + out_dir * randf_range(0.3, 1.0)
+			dp.y = maxf(dp.y, WorldData.driving_surface_height(Vector2(dp.x, dp.z)) + 0.25)
+			_spawn_smoke_puff(dp, out_dir * randf_range(0.6, 1.6) + Vector3.UP * randf_range(0.3, 0.8), 0.22, _fx_dust_mat, 0.9, 2.0)
+
+
+func _update_crash_detail(delta: float) -> void:
+	if _shard_pool.is_empty():
+		return
+	for entry: Dictionary in _shard_pool:
+		if not bool(entry["active"]):
+			continue
+		var node: MeshInstance3D = entry["node"] as MeshInstance3D
+		if node == null or not is_instance_valid(node):
+			entry["active"] = false
+			continue
+		var life: float = float(entry["life"]) + delta
+		var max_life: float = float(entry["max_life"])
+		if life >= max_life:
+			entry["active"] = false
+			node.visible = false
+			continue
+		entry["life"] = life
+		var vel: Vector3 = entry["vel"] as Vector3
+		vel.y -= 6.5 * delta
+		var pos: Vector3 = node.global_position + vel * delta
+		var floor_y: float = WorldData.driving_surface_height(Vector2(pos.x, pos.z)) + 0.05
+		if pos.y < floor_y:
+			pos.y = floor_y
+			vel.y = -vel.y * 0.35
+			vel.x = vel.x * 0.6
+			vel.z = vel.z * 0.6
+			entry["spin"] = float(entry["spin"]) * 0.5
+		entry["vel"] = vel
+		node.global_position = pos
+		var axis: Vector3 = entry["axis"] as Vector3
+		if axis.length_squared() > 0.01:
+			node.rotate_object_local(axis, float(entry["spin"]) * delta)
+		var remain: float = 1.0 - life / max_life
+		var sc: float = clampf(remain * 3.0, 0.15, 1.0)
+		node.scale = Vector3.ONE * sc
 
 
 ## Place the physics road floor under the car at the surface height (road,
@@ -1312,13 +1442,37 @@ func _update_lamps(delta: float) -> void:
 		left_on = blink_on
 	elif steer_input > 0.55:
 		right_on = blink_on
-	if handbrake and absf(speed_mps) < 0.4:
+	if _hazard_t > 0.0:
+		_hazard_t = maxf(0.0, _hazard_t - delta)
+		left_on = blink_on
+		right_on = blink_on
+	elif handbrake and absf(speed_mps) < 0.4:
 		left_on = blink_on
 		right_on = blink_on
 	if _ind_left_mat != null:
 		_ind_left_mat.emission_energy_multiplier = 2.6 if left_on else 0.0
 	if _ind_right_mat != null:
 		_ind_right_mat.emission_energy_multiplier = 2.6 if right_on else 0.0
+	if _body_instance != null and is_instance_valid(_body_instance):
+		if damage > 35.0 and not _lamp_broken:
+			_lamp_broken = true
+			_cracked_mat = StandardMaterial3D.new()
+			_cracked_mat.albedo_color = Color(0.15, 0.16, 0.17, 0.88)
+			_cracked_mat.metallic = 0.05
+			_cracked_mat.roughness = 0.3
+			_cracked_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_cracked_mat.emission_enabled = true
+			_cracked_mat.emission = Color(1.0, 0.92, 0.72)
+			_cracked_mat.emission_energy_multiplier = 0.0
+			_body_instance.set_surface_override_material(4, _cracked_mat)
+		elif damage <= 35.0 and _lamp_broken:
+			_lamp_broken = false
+			_body_instance.set_surface_override_material(4, null)
+	if _lamp_broken and _cracked_mat != null:
+		var flick: float = 0.0
+		if headlights_on:
+			flick = 1.4 if sin(_ind_t * 23.0) * sin(_ind_t * 7.7) > 0.25 else 0.15
+		_cracked_mat.emission_energy_multiplier = flick
 
 
 ## Next gear for the automatic from the pedal, road speed and engine rpm, or
@@ -1682,6 +1836,8 @@ func _update_wheel_visuals() -> void:
 		var spin: Node3D = _wheel_spins[i]
 		# Positive wheel speed rolls the car toward -Z, which is a negative X rotation.
 		spin.rotation.x = -_wheel_spin[i]
+		var squash: float = clampf((damage - 65.0) / 35.0, 0.0, 1.0) * 0.18
+		spin.scale = Vector3(1.0, 1.0 - squash, 1.0)
 
 
 func set_headlights(enabled: bool) -> void:
@@ -2222,7 +2378,9 @@ func _update_car_dressing(delta: float) -> void:
 	if _steer_wheel_spin != null:
 		_steer_wheel_spin.rotation.z = _steer_angle * 2.1
 	if _body_instance != null:
-		var pitch_target: float = throttle * 0.016 - brake_input * 0.020
+		_settle_v += (-38.0 * _settle_x - 6.0 * _settle_v) * delta
+		_settle_x += _settle_v * delta
+		var pitch_target: float = throttle * 0.016 - brake_input * 0.020 + _settle_x * 0.12
 		var roll_target: float = clampf(-steer_input * clampf(absf(speed_mps) / 18.0, 0.0, 1.0) * 0.030, -0.035, 0.035)
 		var blend: float = clampf(delta * 7.0, 0.0, 1.0)
 		_body_instance.rotation.x = lerpf(_body_instance.rotation.x, pitch_target, blend)
