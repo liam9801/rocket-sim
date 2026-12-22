@@ -115,6 +115,11 @@ var _bobber: MeshInstance3D = null
 var _fish_t: float = 0.0
 var _buoys: Array[Dictionary] = []
 var _buoy_t: float = 0.0
+var _yacht: Node3D = null
+var _yacht_t: float = 0.0
+var _kiter: Node3D = null
+var _kiter_kite: Node3D = null
+var _kiter_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -502,6 +507,8 @@ func _build_world_life() -> void:
 	_build_perched_gulls()
 	_build_fisherman()
 	_build_buoys()
+	_build_yacht()
+	_build_kitesurfer()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -797,6 +804,8 @@ func _physics_process(_delta: float) -> void:
 	_update_perched_gulls(_delta)
 	_update_fisherman(_delta)
 	_update_buoys(_delta)
+	_update_yacht(_delta)
+	_update_kitesurfer(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3128,6 +3137,132 @@ func _update_buoys(delta: float) -> void:
 			mat.emission_energy_multiplier = 0.15 + 2.8 * pow(maxf(sin(_buoy_t * 2.2 + phase), 0.0), 4.0)
 
 
+## A white sailing yacht beating back and forth across the ferry
+## route: heel, spray bow-wave and twin jib triangles.
+func _build_yacht() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, 0.45)
+	centre.y = 0.15
+	_yacht = Node3D.new()
+	_yacht.name = "Yacht"
+	_yacht.position = centre
+	add_child(_yacht)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.9, 0.75, 6.2), Vector3(0.0, 0.55, 0.0), Color(0.92, 0.92, 0.90))
+	kit.box(Vector3(1.6, 0.30, 2.4), Vector3(0.0, 1.05, 0.5), Color(0.16, 0.34, 0.48))
+	kit.cylinder(0.05, 6.4, Vector3(0.0, 4.0, 0.2), Color(0.35, 0.35, 0.37), 8)
+	kit.commit(_yacht, 0.5, 0.1, true, "Hull")
+	for sgn: float in [1.0, -1.0]:
+		var verts: PackedVector3Array = PackedVector3Array()
+		verts.append(Vector3(0.0, 1.2, 0.2))
+		verts.append(Vector3(0.05, 6.9, 0.2))
+		verts.append(Vector3(0.05, 1.3, 0.2 + sgn * 2.2))
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(1, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 0)])
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var sail_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sail_mat.albedo_color = Color(0.95, 0.94, 0.90)
+		sail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sail_mat.roughness = 0.7
+		var sail: MeshInstance3D = MeshInstance3D.new()
+		sail.mesh = am
+		sail.material_override = sail_mat
+		sail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_yacht.add_child(sail)
+
+
+## Beat the yacht across the bay: long legs, banking at each turn.
+func _update_yacht(delta: float) -> void:
+	if _yacht == null:
+		return
+	_yacht_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 10.0:
+		return
+	var period: float = len * 2.0 / 3.2
+	var u: float = fmod(_yacht_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var cross: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+	var pos: Vector3 = _ferry_a + route * f + cross * 35.0
+	pos.y = 0.15 + sin(_yacht_t * 1.15) * 0.08
+	_yacht.position = pos
+	_yacht.rotation.y = atan2(-travel.x, -travel.z)
+	_yacht.rotation.z = 0.16 * dir_sign + sin(_yacht_t * 0.9) * 0.02
+	_yacht.rotation.x = sin(_yacht_t * 1.3) * 0.015
+
+
+## A kite surfer carving off the shore: board, rider leaning back, bright
+## kite arcing overhead on the wind.
+func _build_kitesurfer() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_kiter = Node3D.new()
+	_kiter.name = "Kitesurfer"
+	var start: Vector3 = _ferry_a.lerp(_ferry_b, 0.62) + Vector3(0, 0, 0)
+	start.y = 0.15
+	_kiter.position = start
+	add_child(_kiter)
+	var rider: PedMesh = PedMesh.new()
+	rider.setup(Color(0.85, 0.35, 0.12), Color(0.15, 0.15, 0.18), Color(0.72, 0.52, 0.38), Color(0.12, 0.10, 0.08), false, 2, 5151)
+	rider.scale = Vector3(0.85, 0.85, 0.85)
+	_kiter.add_child(rider)
+	var board: MeshInstance3D = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.45, 0.05, 1.35)
+	board.mesh = bm
+	var board_mat: StandardMaterial3D = StandardMaterial3D.new()
+	board_mat.albedo_color = Color(0.12, 0.30, 0.55)
+	board_mat.roughness = 0.4
+	board.material_override = board_mat
+	board.position = Vector3(0.0, 0.06, 0.0)
+	_kiter.add_child(board)
+	_kiter_kite = Node3D.new()
+	_kiter_kite.name = "Kite"
+	_kiter_kite.position = Vector3(1.5, 9.0, 4.0)
+	add_child(_kiter_kite)
+	var kkit: MeshKit = MeshKit.new()
+	kkit.box(Vector3(3.4, 0.04, 1.05), Vector3.ZERO, Color(0.90, 0.55, 0.12), Vector3(0.55, 0.2, 0.0))
+	kkit.commit(_kiter_kite, 0.6, 0.0, false, "KiteMesh")
+	var spray_kit: MeshKit = MeshKit.new()
+	spray_kit.box(Vector3(0.5, 0.12, 2.2), Vector3(0.0, 0.16, 1.0), Color(0.92, 0.95, 0.97, 0.8), Vector3(0.18, 0.0, 0.0))
+	spray_kit.commit(_kiter, 0.5, 0.0, false, "Spray")
+
+
+## Carve the kite surfer along the shore beside the ferry route.
+func _update_kitesurfer(delta: float) -> void:
+	if _kiter == null:
+		return
+	_kiter_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 10.0:
+		return
+	var period: float = len * 2.0 / 7.5
+	var u: float = fmod(_kiter_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var cross: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+	var pos: Vector3 = _ferry_a + route * f + cross * (-55.0)
+	pos.y = 0.15 + sin(_kiter_t * 2.6) * 0.05
+	_kiter.position = pos
+	_kiter.rotation.y = atan2(-travel.x, -travel.z)
+	_kiter.rotation.z = 0.35 * dir_sign
+	if _kiter_kite != null:
+		_kiter_kite.position = pos + Vector3(travel.x * 1.5 + cross.x * 1.5 * dir_sign, 9.0 + sin(_kiter_t * 1.4) * 0.5, travel.z * 1.5 + cross.z * 1.5 * dir_sign)
+		_kiter_kite.rotation.y = atan2(-travel.x, -travel.z)
+		_kiter_kite.rotation.z = 0.3 * dir_sign
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4325,6 +4460,16 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var yacht_ok: bool = _yacht != null
+				if yacht_ok:
+					var yp0: Vector3 = _yacht.position
+					_update_yacht(8.0)
+					yacht_ok = _yacht.position.distance_to(yp0) > 5.0
+				var kite_ok: bool = _kiter != null and _kiter_kite != null
+				if kite_ok:
+					var kp0: Vector3 = _kiter.position
+					_update_kitesurfer(3.0)
+					kite_ok = _kiter.position.distance_to(kp0) > 5.0
 				var buoy_ok: bool = _buoys.size() >= 3
 				if buoy_ok:
 					var bnode0: Node3D = (_buoys[0] as Dictionary)["node"] as Node3D
@@ -4393,11 +4538,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
