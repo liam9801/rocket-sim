@@ -654,8 +654,9 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   streaks, thicker grey fog, darker light, wet-road puddles, expanding
   raindrop rings on the harbour, a procedural rain sound and less tyre grip
   on wet asphalt. Heavy rain brings lightning flashes with a distant
-  thunder rumble, pedestrians put up umbrellas, and when the rain clears
-  over still-wet roads a rainbow arcs opposite the sun.
+  thunder rumble, pedestrians put up umbrellas, rain picks out drip trails
+  streaking down the walls and the verges sheen like the roads, and when
+  the rain clears over still-wet roads a rainbow arcs opposite the sun.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
   full day/night cycle, a cool moon light at night (no shadows), fog, ACES
   tonemapping, glow, and a speed-reactive post pass with radial blur and
@@ -731,14 +732,22 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   straw, dirt and gravel. Building glass gets sky reflection. The desktop look
   pass adds a gentle filmic grade, cool shadows, warm highlights, fine grain
   and a soft vignette. Every shader keeps a cheap Low path for iPad.
-- **A living port** - a hot-air balloon circles the bay, wind turbines spin
-  west of Bay Street (faster in the rain), a lighthouse sweeps its beam
-  after dark and a ferry runs the shore route sounding its foghorn at each
-  turn. On the ground: pigeons scatter in the plaza (beside a busker, a
-  hotdog cart and a ginger cat on the wall), shoppers carry bags, steam
-  breathes from street grates, roadworks cone tapers close off lanes, and
-  the beach fills with umbrellas, towels and sunbathers. At night a
-  foghorn rolls over the water; at noon and six the church bell strikes.
+- **A living port** - a hot-air balloon circles the bay, a blimp drifts the
+  ferry lane far overhead, wind turbines spin west of Bay Street (faster in
+  the rain), a lighthouse sweeps its beam after dark and a ferry runs the
+  shore route sounding its foghorn at each turn, past blinking channel
+  buoys. On the water: a sailing yacht beats across the bay, a kite surfer
+  carves the shore face, and a duck leads her ducklings in a slow circle
+  off the beach. On the ground: pigeons scatter in the plaza (beside a
+  busker, a hotdog cart, a fountain and a ginger cat on the wall),
+  shoppers carry bags, steam breathes from street grates, roadworks cone
+  tapers close off lanes, and the beach fills with umbrellas, towels and
+  sunbathers - plus paddle boats moored in the shallows, a volleyball net
+  with an endless rally, swaying palms, an ice-cream cart, a lifeguard
+  tower, a turning carousel and a ferris wheel at the pier head. Gulls
+  perch on the pier posts beside a fisherman with his bobber out. At
+  night a foghorn rolls over the water and fireworks burst over the bay;
+  at noon and six the church bell strikes.
 
 ## Project layout
 

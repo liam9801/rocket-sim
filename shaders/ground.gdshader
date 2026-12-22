@@ -21,6 +21,8 @@ uniform float sdf_range = 200.0;
 uniform vec3 sand_color : source_color = vec3(0.73, 0.66, 0.50);
 uniform vec3 wet_sand_color : source_color = vec3(0.38, 0.33, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float rain_rings : hint_range(0.0, 1.0) = 0.0;
 uniform float cloud_shadow : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
@@ -30,6 +32,27 @@ varying vec3 world_pos;
 // `p / 32.0` gives one texture tap with four scales at once: R is the finest
 // (as fine as the old hash noise at the same input), B is half that scale, G a
 // quarter and A about a sixth.
+float hash21(vec2 p) {
+	p = fract(p * vec2(234.34, 435.345));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+// Expanding raindrop ring in a hashed cell (same field as the water).
+float ring_height(vec2 p, float t) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	float h = hash21(cell);
+	if (h < 0.45) {
+		return 0.0;
+	}
+	float life = fract(t * (0.55 + h * 0.5) + h * 17.0);
+	vec2 c = vec2(hash21(cell + 19.19), hash21(cell + 7.31)) * 0.6 + 0.2;
+	float d = length(f - c);
+	float ring = 1.0 - smoothstep(0.0, 0.10 + life * 0.12, abs(d - life * 0.48));
+	return ring * (1.0 - life) * smoothstep(0.45, 0.8, h);
+}
+
 vec4 ntex(vec2 p) {
 	return texture(noise_tex, p * (1.0 / 32.0));
 }
@@ -134,8 +157,24 @@ void fragment() {
 		col *= 1.0 - 0.34 * cshade * cloud_shadow;
 	}
 
+	// Wet ground: broad damp darkening, puddle sheen patches, and
+	// raindrop rings while it rains.
+	if (wetness > 0.01) {
+		float damp: float = smoothstep(0.35, 0.75, mid) * wetness;
+		col *= 1.0 - 0.22 * damp;
+		if (rain_rings > 0.01 && low_detail < 0.5) {
+			float rr: float = ring_height(wp * 1.35, TIME) * rain_rings;
+			col *= 1.0 - 0.10 * clamp(rr, 0.0, 1.0) * wetness;
+		}
+	}
+
 	ALBEDO = col;
-	ROUGHNESS = mix(0.96, 0.80, hard);
+	float rough_g: float = mix(0.96, 0.80, hard);
+	if (wetness > 0.01 && low_detail < 0.5) {
+		float pud: float = smoothstep(0.55, 0.80, mid) * wetness;
+		rough_g = mix(rough_g, 0.35, pud * 0.7);
+	}
+	ROUGHNESS = rough_g;
 	SPECULAR = 0.22;
 	METALLIC = 0.0;
 }

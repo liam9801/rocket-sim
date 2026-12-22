@@ -15,6 +15,7 @@ uniform vec3 glass_reflect_color : source_color = vec3(0.42, 0.55, 0.70);
 uniform vec3 roof_color : source_color = vec3(0.26, 0.26, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float rain_drips : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
@@ -347,6 +348,18 @@ void fragment() {
 	final_col = mix(final_col, final_col * vec3(0.82, 0.90, 1.05), roof_wet * 0.35);
 	ALBEDO = final_col;
 	ROUGHNESS = mix(mix(facade_rough, 0.92, roof_mask), 0.14, roof_wet);
+	if (rain_drips > 0.01 && low_detail < 0.5) {
+		vec2 dcoord: vec2 = vec2(world_pos.x + world_pos.z, world_pos.y);
+		float col_i: float = floor(dcoord.x * 2.3);
+		float h1: float = hash21(vec2(col_i, 3.7));
+		float speed: float = 0.25 + h1 * 0.75;
+		float drop_y: float = fract(dcoord.y * (0.10 + h1 * 0.10) - TIME * speed * 0.35 + h1 * 9.0);
+		float lane: float = smoothstep(0.10, 0.0, abs(fract(dcoord.x * 2.3) - 0.15 - h1 * 0.7));
+		float trail: float = smoothstep(0.0, 0.10, drop_y) * step(drop_y, 0.55);
+		float drip: float = lane * trail * rain_drips;
+		ALBEDO *= 1.0 - 0.16 * drip;
+		ROUGHNESS = mix(ROUGHNESS, 0.25, drip * 0.7);
+	}
 	SPECULAR = mix(facade_spec, mix(0.25, 0.85, roof_wet), roof_mask);
 	METALLIC = mix(facade_metal, is_ind * 0.35, roof_mask);
 	EMISSION = facade_emission * (1.0 - roof_mask);

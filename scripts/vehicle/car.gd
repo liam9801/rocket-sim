@@ -210,6 +210,7 @@ var _contact_offset: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO,
 var _wheel_pivots: Array[Node3D] = []
 var _wheel_spins: Array[Node3D] = []
 var _headlights: Array[SpotLight3D] = []
+var _beam_pivots: Array[Node3D] = []
 var _brake_material: StandardMaterial3D = null
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
@@ -375,6 +376,34 @@ func _ready() -> void:
 		light.visible = false
 		add_child(light)
 		_headlights.append(light)
+
+	for side: float in [-1.0, 1.0]:
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "BeamPivot"
+		pivot.position = Vector3(0.52 * side, 0.60, -2.05)
+		pivot.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
+		add_child(pivot)
+		var cone := CylinderMesh.new()
+		cone.top_radius = 1.15
+		cone.bottom_radius = 0.10
+		cone.height = 11.0
+		cone.radial_segments = 12
+		cone.cap_top = false
+		cone.cap_bottom = false
+		var inst: MeshInstance3D = MeshInstance3D.new()
+		inst.mesh = cone
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.albedo_color = Color(1.0, 0.92, 0.72, 0.045)
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		inst.material_override = mat
+		inst.position = Vector3(0.0, -5.5, 0.0)
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(inst)
+		_beam_pivots.append(pivot)
 
 	_audio = CarAudio.new()
 	_audio.name = "Audio"
@@ -1450,6 +1479,8 @@ func set_headlights(enabled: bool) -> void:
 		light.light_energy = 6.5 * dim
 	if _headlight_pool != null and is_instance_valid(_headlight_pool):
 		_headlight_pool.visible = enabled
+	for beam: Node3D in _beam_pivots:
+		beam.visible = enabled
 
 
 func toggle_headlights() -> void:
