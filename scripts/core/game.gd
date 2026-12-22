@@ -226,6 +226,12 @@ var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
 var _lighthouse_mat: StandardMaterial3D = null
+var _lamp_glow_mat: StandardMaterial3D = null
+var _lamp_glow: MeshInstance3D = null
+var _lh_t: float = 0.0
+var _ferry_light_mats: Array[StandardMaterial3D] = []
+var _fountain_bow: Node3D = null
+var _bow_mats: Array[StandardMaterial3D] = []
 var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
@@ -2569,6 +2575,24 @@ func _build_lighthouse() -> void:
 		cone.position = Vector3(sgn * 30.0, 0.0, 0.0)
 		cone.rotation.z = PI * 0.5 * sgn
 		_lighthouse_beam.add_child(cone)
+	_lamp_glow_mat = StandardMaterial3D.new()
+	_lamp_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lamp_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_lamp_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_lamp_glow_mat.albedo_color = Color(1.0, 0.88, 0.66, 0.05)
+	_lamp_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_lamp_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_lamp_glow = MeshInstance3D.new()
+	var gm := SphereMesh.new()
+	gm.radius = 1.6
+	gm.height = 3.2
+	gm.radial_segments = 12
+	gm.rings = 8
+	_lamp_glow.mesh = gm
+	_lamp_glow.material_override = _lamp_glow_mat
+	_lamp_glow.position = Vector3(0.0, y + 1.45, 0.0)
+	_lamp_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	base.add_child(_lamp_glow)
 
 
 ## Sweep the beam around; it brightens as night falls.
@@ -2580,6 +2604,12 @@ func _update_lighthouse(delta: float) -> void:
 		var a: float = lerpf(0.015, 0.13, clampf(sky_controller.night_factor, 0.0, 1.0))
 		var c: Color = _lighthouse_mat.albedo_color
 		_lighthouse_mat.albedo_color = Color(c.r, c.g, c.b, a)
+	_lh_t += delta
+	if _lamp_glow != null and _lamp_glow_mat != null and sky_controller != null:
+		var nf: float = clampf(sky_controller.night_factor, 0.0, 1.0)
+		_lamp_glow_mat.albedo_color.a = lerpf(0.05, 0.42, nf)
+		var gs: float = 1.0 + sin(_lh_t * 2.2) * 0.13
+		_lamp_glow.scale = Vector3(gs, gs, gs)
 
 
 ## Steam vents in the back streets: a dark grate with a slow billboard
@@ -3051,6 +3081,22 @@ func _build_ferry() -> void:
 	kit.cylinder(0.53, 0.5, Vector3(0.0, 6.55, 3.6), Color(0.12, 0.12, 0.13), 10)
 	kit.cylinder(0.09, 3.0, Vector3(0.0, 4.6, -6.6), Color(0.35, 0.36, 0.38), 8)
 	kit.commit(_ferry, 0.5, 0.1, true, "Hull")
+	var light_specs: Array = [[Color(1.0, 0.97, 0.90), Vector3(0.0, 5.1, -1.6)], [Color(1.0, 0.22, 0.18), Vector3(-1.85, 2.7, -3.4)], [Color(0.25, 1.0, 0.45), Vector3(1.85, 2.7, -3.4)]]
+	for lspec_v: Variant in light_specs:
+		var lspec: Array = lspec_v as Array
+		var lmat: StandardMaterial3D = MeshKit.glow_material(lspec[0] as Color, 0.4)
+		_ferry_light_mats.append(lmat)
+		var lamp := MeshInstance3D.new()
+		var lm := SphereMesh.new()
+		lm.radius = 0.17
+		lm.height = 0.34
+		lm.radial_segments = 8
+		lm.rings = 5
+		lamp.mesh = lm
+		lamp.material_override = lmat
+		lamp.position = lspec[1] as Vector3
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ferry.add_child(lamp)
 	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
 	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -3105,6 +3151,12 @@ func _update_ferry(delta: float) -> void:
 	if leg != _ferry_leg:
 		_ferry_leg = leg
 		Sfx.play(self, "foghorn", -14.0, 0.8)
+
+
+	if sky_controller != null:
+		var fnf: float = clampf(sky_controller.night_factor, 0.0, 1.0)
+		for lmat2: StandardMaterial3D in _ferry_light_mats:
+			lmat2.emission_energy_multiplier = lerpf(0.25, 2.8, fnf)
 
 
 ## Longest pier polyline + a point/direction partway along it.
@@ -3621,6 +3673,34 @@ func _build_fountain() -> void:
 		pivot.add_child(j)
 		root.add_child(pivot)
 		_jets.append({"node": j, "phase": float(i) * 1.05, "amp": 0.16, "y0": 0.62})
+	# A small spray rainbow hanging over the basin on sunny days.
+	_fountain_bow = Node3D.new()
+	_fountain_bow.name = "SprayRainbow"
+	_fountain_bow.position = Vector3(0.0, 0.55, 0.0)
+	_fountain_bow.rotation.y = 0.7
+	root.add_child(_fountain_bow)
+	var bow_cols: Array[Color] = [Color(1.0, 0.42, 0.30), Color(1.0, 0.80, 0.30), Color(0.45, 0.80, 1.0)]
+	for b in range(3):
+		var bmat: StandardMaterial3D = StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bmat.albedo_color = Color(bow_cols[b].r, bow_cols[b].g, bow_cols[b].b, 0.0)
+		bmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bow_mats.append(bmat)
+		var brad: float = 2.45 + float(b) * 0.24
+		for si in range(13):
+			var sa: float = lerpf(0.22, PI - 0.22, float(si) / 12.0)
+			var seg: MeshInstance3D = MeshInstance3D.new()
+			var sbm := BoxMesh.new()
+			sbm.size = Vector3(0.30, 0.15, 0.03)
+			seg.mesh = sbm
+			seg.material_override = bmat
+			seg.position = Vector3(cos(sa) * brad, sin(sa) * brad * 0.72, 0.0)
+			seg.rotation.z = sa + PI * 0.5
+			seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_fountain_bow.add_child(seg)
 
 
 ## Fountain jets surge and settle out of phase with each other.
@@ -3637,6 +3717,11 @@ func _update_fountain(delta: float) -> void:
 		var amp: float = float(jetd["amp"])
 		var sy: float = 1.0 + sin(_fountain_t * 2.7 + phase) * amp
 		node.scale = Vector3(2.0 - sy, sy, 2.0 - sy)
+	if sky_controller != null:
+		var bamt: float = clampf(1.0 - sky_controller.night_factor, 0.0, 1.0) * clampf(1.0 - sky_controller.rain_amount * 1.4, 0.0, 1.0)
+		for bmat2: StandardMaterial3D in _bow_mats:
+			var bc: Color = bmat2.albedo_color
+			bmat2.albedo_color = Color(bc.r, bc.g, bc.b, 0.30 * bamt)
 
 
 ## A little ferris wheel turning on a platform at the end of the longest
@@ -4739,7 +4824,7 @@ func _build_sandcastles() -> void:
 	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 4242
-	for off: float in [-19.0, 7.0, 20.0]:
+	for off: float in [-13.0, 0.0, 13.0]:
 		var wp2: Vector2 = _beach_land - _beach_dir * 4.0 + along * off + _beach_dir * rng.randf_range(-1.0, 2.0)
 		var guard: int = 0
 		while WorldData.is_water(wp2) and guard < 3:
@@ -6914,8 +6999,8 @@ func _selftest_tick(delta: float) -> void:
 				if gust_ok:
 					var gr_min: float = 99.0
 					var gr_max: float = -99.0
-					for gr_step in range(14):
-						_update_gusty_umbrella(2.6)
+					for gr_step in range(80):
+						_update_gusty_umbrella(0.5)
 						gr_min = minf(gr_min, _gust_canopy.rotation.x)
 						gr_max = maxf(gr_max, _gust_canopy.rotation.x)
 					gust_ok = gr_max - gr_min > 0.5
@@ -6933,6 +7018,28 @@ func _selftest_tick(delta: float) -> void:
 					var dwp0: Vector3 = _walker.position
 					_update_dog_walker(6.0)
 					dogwalk_ok = _walker.position.distance_to(dwp0) > 4.0 and _walker.position.distance_to(_walker_dog.position) < 10.0
+				var lampglow_ok: bool = _lamp_glow != null and _lamp_glow_mat != null
+				if lampglow_ok:
+					var lgs0: float = _lamp_glow.scale.x
+					_update_lighthouse(1.1)
+					lampglow_ok = absf(_lamp_glow.scale.x - lgs0) > 0.005
+				var wetpaint_ok: bool = car != null and is_instance_valid(car)
+				if wetpaint_ok:
+					var wp_saved: float = car.road_wetness
+					car.road_wetness = 0.0
+					car.refresh_wet_paint()
+					var wp_r0: float = car.paint_roughness()
+					car.road_wetness = 1.0
+					car.refresh_wet_paint()
+					var wp_r1: float = car.paint_roughness()
+					car.road_wetness = wp_saved
+					car.refresh_wet_paint()
+					wetpaint_ok = wp_r0 > 0.0 and wp_r1 < wp_r0 - 0.05
+				var ferrylight_ok: bool = _ferry_light_mats.size() >= 3
+				var bow_ok: bool = _fountain_bow != null and _bow_mats.size() >= 3
+				if bow_ok:
+					_update_fountain(0.1)
+					bow_ok = _bow_mats[0].albedo_color.a > 0.05
 				var taichi_ok: bool = _taichi_arms.size() >= 3
 				if taichi_ok:
 					var tcarm: Node3D = (_taichi_arms[0] as Dictionary)["r"] as Node3D
@@ -7114,11 +7221,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s castles=%d lampglow=%s wetpaint=%s ferrylight=%s bow=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

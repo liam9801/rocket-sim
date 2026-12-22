@@ -174,6 +174,7 @@ var driver_inside: bool = true
 var water_time: float = 0.0
 var flooded: bool = false
 var road_wetness: float = 0.0
+var _last_wet_paint: float = -1.0
 var damage: float = 0.0
 
 var _prev_velocity: Vector3 = Vector3.ZERO
@@ -541,6 +542,9 @@ func _physics_process(delta: float) -> void:
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, maxf(slip_amount, wheelspin * 0.9), speed_mps, gear)
 		_audio.set_rain(road_wetness)
+	if absf(road_wetness - _last_wet_paint) > 0.02:
+		_last_wet_paint = road_wetness
+		refresh_wet_paint()
 
 
 ## Read real physics contacts for crash reporting. Collision forces still run
@@ -728,6 +732,7 @@ func _refresh_body_damage(force: bool = false) -> void:
 		_damage_bucket = bucket
 		if _body_instance != null and is_instance_valid(_body_instance):
 			_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+			refresh_wet_paint()
 		return
 	if bucket == _damage_bucket and _pending_damage_bucket < 0:
 		return
@@ -748,6 +753,7 @@ func _update_damage_rebuild(delta: float) -> void:
 	_pending_damage_bucket = -1
 	if _body_instance != null and is_instance_valid(_body_instance):
 		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+		refresh_wet_paint()
 
 
 func _steering_pull() -> float:
@@ -808,6 +814,28 @@ func _update_door(delta: float) -> void:
 		_door_pivot.rotation.y = _door_open * 1.0
 	if _door_cavity != null:
 		_door_cavity.visible = _door_open > 0.06
+
+
+## Wet-look paint: as the road wets, the clearcoat tightens and
+## the colour deepens a touch, like rain beading on fresh wax.
+func refresh_wet_paint() -> void:
+	if _body_instance == null or not is_instance_valid(_body_instance) or _body_instance.mesh == null:
+		return
+	var pm: StandardMaterial3D = _body_instance.mesh.surface_get_material(0) as StandardMaterial3D
+	if pm == null:
+		return
+	var w: float = clampf(road_wetness, 0.0, 1.0)
+	pm.roughness = lerpf(0.26, 0.10, w)
+	pm.albedo_color = paint_color.darkened(0.18 * w)
+	pm.clearcoat_roughness = lerpf(0.08, 0.03, w)
+
+
+## Current paint roughness (-1 when unavailable) — for checks/tools.
+func paint_roughness() -> float:
+	if _body_instance == null or not is_instance_valid(_body_instance) or _body_instance.mesh == null:
+		return -1.0
+	var pm: StandardMaterial3D = _body_instance.mesh.surface_get_material(0) as StandardMaterial3D
+	return pm.roughness if pm != null else -1.0
 
 
 func set_paint(color: Color) -> void:
