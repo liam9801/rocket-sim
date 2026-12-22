@@ -1670,6 +1670,13 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		# Green P plate showing in the rear window.
 		kit.box(Vector3(0.24, 0.30, 0.025), Vector3(-0.42, cabin_y + cabin_h * 0.12, cabin_z + cabin_len * 0.5 + 0.045), Color(0.75, 0.90, 0.55))
 		body.set_meta("p_plate", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.10:
+		# Bike on a trunk rack: two wheels and a frame across the rear.
+		for wx_r: float in [-0.35, 0.35]:
+			kit.cylinder(0.32, 0.045, Vector3(wx_r, top_y + 0.05, half_len + 0.30), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+		kit.box(Vector3(0.85, 0.05, 0.05), Vector3(0.0, top_y + 0.30, half_len + 0.30), paint.darkened(0.2))
+		kit.box(Vector3(0.05, 0.30, 0.05), Vector3(0.0, top_y + 0.18, half_len + 0.28), dark)
+		body.set_meta("bike_rack", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
