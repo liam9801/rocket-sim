@@ -1796,6 +1796,11 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.55, 0.13, 0.85), Vector3(0.0, top_y + 0.12, -half_len + 1.15), paint.darkened(0.25), Vector3(0.06, 0.0, 0.0))
 		kit.box(Vector3(0.45, 0.04, 0.10), Vector3(0.0, top_y + 0.16, -half_len + 0.78), dark, Vector3(0.06, 0.0, 0.0))
 		body.set_meta("bonnet_scoop", true)
+	if style == 12 and not body.has_meta("ute_canopy") and randf() < 0.40:
+		kit.box(Vector3(0.34, 0.42, 0.17), Vector3(0.0, top_y + 0.22, half_len - 0.38), Color(0.38, 0.42, 0.28))
+		kit.box(Vector3(0.26, 0.07, 0.05), Vector3(0.0, top_y + 0.47, half_len - 0.38), Color(0.30, 0.34, 0.22))
+		kit.cylinder(0.04, 0.07, Vector3(-0.12, top_y + 0.46, half_len - 0.38), Color(0.22, 0.24, 0.18), 8)
+		body.set_meta("jerry_can", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
