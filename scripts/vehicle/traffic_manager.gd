@@ -1658,6 +1658,11 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			for hx2_h: float in [-0.39, 0.39]:
 				kit.box(Vector3(0.05, 0.95, 0.05), Vector3(hx2_h, top_y + 0.55, tray_z - 0.98), dark)
 			body.set_meta("headache_rack", true)
+		if not body.has_meta("ute_canopy") and randf() < 0.5:
+			for tb_x: float in [-0.68, 0.68]:
+				kit.box(Vector3(0.30, 0.48, 1.70), Vector3(tb_x, top_y + 0.28, tray_z), Color(0.72, 0.73, 0.74))
+				kit.box(Vector3(0.32, 0.08, 1.72), Vector3(tb_x, top_y + 0.55, tray_z), Color(0.50, 0.51, 0.53))
+			body.set_meta("toolboxes", true)
 		body.set_meta("ute_tray", true)
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
 		# Roof load heading to the beach or the highway: surfboards on
