@@ -192,6 +192,9 @@ var lean_count: int = 0
 ## Skillion roofs and backyard pools.
 var skill_count: int = 0
 var pool_count: int = 0
+## Conical roofs and shopfront awnings.
+var cone_count: int = 0
+var shopawn_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1206,6 +1209,31 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_prop_box(Vector3(dpost.x, 1.55, dpost.y), Vector3(0.12, 3.1, 0.12), fyaw_d, Color(0.30, 0.31, 0.33))
 			dock_count += 1
 			front_detail_count += 1
+	# Fixed shopfront awnings: sloped canvas over the shop bays
+	# on commercial frontages, with a valance drop, skipping
+	# the centre entrance bay.
+	if f_found and (b.kind == 3 or b.kind == 4) and f_len >= 9.0 and _hash01(b.center + Vector2(18.4, 66.6)) < 0.55:
+		var fdir_s: Vector2 = (f_b - f_a).normalized()
+		var shop_cols_s: Array[Color] = [Color(0.62, 0.22, 0.18), Color(0.18, 0.38, 0.55), Color(0.20, 0.48, 0.32), Color(0.85, 0.78, 0.62)]
+		var pitch_s: float = 4.2
+		var n_sb: int = maxi(2, int(round(f_len / pitch_s)))
+		var rem_s: float = f_len - float(n_sb) * pitch_s
+		for sb in range(n_sb):
+			var s_sc: float = (float(sb) + 0.5) * pitch_s + rem_s * 0.5
+			if absf(s_sc - f_len * 0.5) < 1.7:
+				continue
+			if _hash01(b.center + Vector2(float(sb) * 5.9, 8.8)) < 0.25:
+				continue
+			var sc_s: Color = shop_cols_s[sb % shop_cols_s.size()]
+			_flat_quad(
+				_edge_pt(f_a, fdir_s, f_nrm, s_sc - pitch_s * 0.44, 0.06, 3.42), _edge_pt(f_a, fdir_s, f_nrm, s_sc + pitch_s * 0.44, 0.06, 3.42),
+				_edge_pt(f_a, fdir_s, f_nrm, s_sc + pitch_s * 0.44, 1.05, 3.08), _edge_pt(f_a, fdir_s, f_nrm, s_sc - pitch_s * 0.44, 1.05, 3.08),
+				sc_s, Vector3.UP)
+			_flat_quad(
+				_edge_pt(f_a, fdir_s, f_nrm, s_sc - pitch_s * 0.44, 1.05, 3.08), _edge_pt(f_a, fdir_s, f_nrm, s_sc + pitch_s * 0.44, 1.05, 3.08),
+				_edge_pt(f_a, fdir_s, f_nrm, s_sc + pitch_s * 0.44, 1.05, 2.90), _edge_pt(f_a, fdir_s, f_nrm, s_sc - pitch_s * 0.44, 1.05, 2.90),
+				sc_s.darkened(0.18), Vector3(f_nrm.x, 0.0, f_nrm.y))
+			shopawn_count += 1
 	# Fire escape down the front of older tall warehouses: landing
 	# balcony at each floor with a tread stair zigzagging between.
 	if f_found and b.kind == 2 and height >= 7.0 and f_len >= 9.0 and _hash01(b.center + Vector2(73.7, 39.7)) < 0.55:
@@ -1358,6 +1386,19 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_flat_tri(sa0, sb0, sp0, end_col, Vector3(-u.x, 0.0, -u.y))
 				_flat_tri(sa1, sp1, sb1, end_col, Vector3(u.x, 0.0, u.y))
 			saw_count += 1
+		elif b.roof_shape == 7 and span_u >= 2.5 and span_v >= 2.5:
+			# Round / conical roof: ring of slopes from the wall
+			# head up to a central apex with a finial spike.
+			var rise_cn: float = clampf(minf(span_u, span_v) * 0.45, 1.0, 4.5)
+			var apex_cn: Vector3 = Vector3(b.center.x, height + rise_cn, b.center.y)
+			for ei_cn in range(poly.size()):
+				var pa_cn: Vector2 = poly[ei_cn]
+				var pb_cn: Vector2 = poly[(ei_cn + 1) % poly.size()]
+				var mid_cn: Vector2 = (pa_cn + pb_cn) * 0.5
+				var out_cn: Vector2 = (mid_cn - b.center).normalized()
+				_flat_tri(Vector3(pa_cn.x, height - 0.05, pa_cn.y), Vector3(pb_cn.x, height - 0.05, pb_cn.y), apex_cn, color, Vector3(out_cn.x, 0.4, out_cn.y))
+			_roof_cyl(u, v, (min_u + max_u) * 0.5, (min_v + max_v) * 0.5, 0.09, height + rise_cn - 0.2, height + rise_cn + 0.35, 6, Color(0.30, 0.31, 0.33), Color(0.30, 0.31, 0.33))
+			cone_count += 1
 		elif b.roof_shape == 6 and b.kind != 5 and fill >= 0.85 and span_u >= 3.0 and span_v >= 3.0:
 			# Skillion roof: one mono-pitch slope from the low eave
 			# to the high rear wall, triangular gable ends.
