@@ -331,6 +331,8 @@ var _pothole_count: int = 0
 var _picnic_root: Node3D = null
 var _joggers: Array[Dictionary] = []
 var _surfer_walker: Dictionary = {}
+var _pram_walker: Dictionary = {}
+var _wheelchair: Dictionary = {}
 var _glasshouse_t: float = 0.0
 var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
@@ -795,6 +797,8 @@ func _build_world_life() -> void:
 	_build_potholes()
 	_build_joggers()
 	_build_surfer_walker()
+	_build_pram_walker()
+	_build_wheelchair_user()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -1151,6 +1155,8 @@ func _physics_process(_delta: float) -> void:
 	_update_skaters(_delta)
 	_update_joggers(_delta)
 	_update_surfer_walker(_delta)
+	_update_pram_walker(_delta)
+	_update_wheelchair(_delta)
 	_update_wrong_way(_delta)
 
 
@@ -9102,6 +9108,184 @@ func _update_surfer_walker(delta: float) -> void:
 	node5.rotation = Vector3(0.0, atan2(-move_dir.x, -move_dir.y), sin(_crowd_t * 5.4 + ph_w * 40.0) * 0.03)
 
 
+## A parent strolling the footpath pushing a pram: bassinet box
+## on four little wheels with a hood, both arms to the handle,
+## ambling along their road and back.
+func _build_pram_walker() -> void:
+	var road_ids6: Array[int] = WorldData.roads_in_radius(RESPRAY_ANCHOR, 420.0, 40)
+	for ri6: int in road_ids6:
+		var rdw: RoadData = WorldData.roads[ri6]
+		if not rdw.is_drivable() or rdw.length < 80.0:
+			continue
+		var root: Node3D = Node3D.new()
+		root.name = "PramWalker"
+		add_child(root)
+		var parent_ped: PedMesh = _make_figure(Color(0.55, 0.45, 0.65), Color(0.25, 0.28, 0.35), Color(0.92, 0.76, 0.62), Color(0.35, 0.22, 0.12), 2)
+		root.add_child(parent_ped)
+		if parent_ped._leg_l != null:
+			parent_ped._leg_l.rotation.x = -0.30
+		if parent_ped._leg_r != null:
+			parent_ped._leg_r.rotation.x = 0.26
+		if parent_ped._arm_l != null:
+			parent_ped._arm_l.rotation.x = -0.72
+		if parent_ped._arm_r != null:
+			parent_ped._arm_r.rotation.x = -0.72
+		var pkit: MeshKit = MeshKit.new()
+		var pram_col: Color = Color(0.35, 0.55, 0.75)
+		pkit.box(Vector3(0.56, 0.34, 0.88), Vector3(0.0, 0.72, -0.78), pram_col)
+		pkit.box(Vector3(0.50, 0.10, 0.80), Vector3(0.0, 0.93, -0.78), Color(0.92, 0.90, 0.86))
+		pkit.box(Vector3(0.54, 0.30, 0.06), Vector3(0.0, 1.02, -1.08), pram_col.darkened(0.12), Vector3(-0.35, 0.0, 0.0))
+		pkit.box(Vector3(0.05, 0.05, 0.55), Vector3(-0.24, 0.92, -0.42), Color(0.30, 0.30, 0.32), Vector3(0.5, 0.0, 0.0))
+		pkit.box(Vector3(0.05, 0.05, 0.55), Vector3(0.24, 0.92, -0.42), Color(0.30, 0.30, 0.32), Vector3(0.5, 0.0, 0.0))
+		pkit.box(Vector3(0.52, 0.05, 0.05), Vector3(0.0, 1.05, -0.30), Color(0.30, 0.30, 0.32))
+		for wx6: float in [-0.24, 0.24]:
+			for wz6: float in [-1.05, -0.52]:
+				pkit.cylinder(0.11, 0.05, Vector3(wx6, 0.11, wz6), Color(0.10, 0.10, 0.11), 8, Vector3(0.0, 0.0, PI * 0.5))
+		pkit.commit(root, 0.7, 0.1, false, "Pram")
+		_pram_walker = {"node": root, "road": rdw, "offset": rdw.length * 0.4, "dir": 1.0, "speed": 1.35, "phase": 0.0}
+		return
+
+
+func _place_pram_walker(t: float) -> void:
+	if _pram_walker.is_empty():
+		return
+	var node6: Node3D = _pram_walker["node"] as Node3D
+	var rdw2: RoadData = _pram_walker["road"] as RoadData
+	if node6 == null or rdw2 == null:
+		return
+	var off_p2: float = clampf(float(_pram_walker["offset"]), 4.0, rdw2.length - 4.0)
+	var dirv6: Vector2 = rdw2.direction_at_offset(off_p2) * signf(float(_pram_walker["dir"]))
+	var perp_w: Vector2 = Vector2(-dirv6.y, dirv6.x)
+	var p_w: Vector2 = rdw2.point_at_offset(off_p2) + perp_w * (rdw2.width * 0.5 + 1.25)
+	var gy_w: float = WorldData.driving_surface_height(p_w)
+	node6.global_position = Vector3(p_w.x, gy_w + absf(sin(t * 4.6)) * 0.025, p_w.y)
+	node6.rotation = Vector3(0.0, atan2(-dirv6.x, -dirv6.y), sin(t * 4.6) * 0.02)
+
+
+func _update_pram_walker(delta: float) -> void:
+	if _pram_walker.is_empty():
+		return
+	var rdw3: RoadData = _pram_walker["road"] as RoadData
+	if rdw3 == null:
+		return
+	var off_q: float = float(_pram_walker["offset"]) + float(_pram_walker["dir"]) * float(_pram_walker["speed"]) * delta
+	if off_q > rdw3.length - 4.0:
+		off_q = rdw3.length - 4.0
+		_pram_walker["dir"] = -1.0
+	elif off_q < 4.0:
+		off_q = 4.0
+		_pram_walker["dir"] = 1.0
+	_pram_walker["offset"] = off_q
+	_place_pram_walker(_crowd_t)
+
+
+## A wheelchair user rolling the footpaths near Bay Street:
+## seated figure, big spoked-feel wheels, small casters, seat
+## and push handles, cruising their road at a steady pace.
+func _build_wheelchair_user() -> void:
+	var road_ids7: Array[int] = WorldData.roads_in_radius(RESPRAY_ANCHOR, 420.0, 40)
+	for ri7: int in road_ids7:
+		var rdc: RoadData = WorldData.roads[ri7]
+		if not rdc.is_drivable() or rdc.length < 80.0:
+			continue
+		var root2: Node3D = Node3D.new()
+		root2.name = "WheelchairUser"
+		add_child(root2)
+		var rider_w: PedMesh = _make_figure(Color(0.20, 0.45, 0.60), Color(0.22, 0.22, 0.26), Color(0.55, 0.38, 0.26), Color(0.12, 0.10, 0.09), 3)
+		root2.add_child(rider_w)
+		rider_w.position = Vector3(0.0, -0.52, 0.05)
+		if rider_w._leg_l != null:
+			rider_w._leg_l.rotation = Vector3(-1.45, 0.0, 0.08)
+		if rider_w._leg_r != null:
+			rider_w._leg_r.rotation = Vector3(-1.45, 0.0, -0.08)
+		if rider_w._arm_l != null:
+			rider_w._arm_l.rotation.x = -0.35
+		if rider_w._arm_r != null:
+			rider_w._arm_r.rotation.x = -0.35
+		var wkit: MeshKit = MeshKit.new()
+		var frame_w: Color = Color(0.18, 0.19, 0.22)
+		wkit.box(Vector3(0.46, 0.07, 0.44), Vector3(0.0, 0.52, 0.02), Color(0.14, 0.14, 0.18))
+		wkit.box(Vector3(0.46, 0.52, 0.06), Vector3(0.0, 0.82, 0.26), Color(0.14, 0.14, 0.18))
+		wkit.box(Vector3(0.40, 0.05, 0.20), Vector3(0.0, 0.22, -0.28), frame_w)
+		wkit.box(Vector3(0.05, 0.05, 0.42), Vector3(-0.24, 1.02, 0.34), frame_w, Vector3(-0.5, 0.0, 0.0))
+		wkit.box(Vector3(0.05, 0.05, 0.42), Vector3(0.24, 1.02, 0.34), frame_w, Vector3(-0.5, 0.0, 0.0))
+		wkit.commit(root2, 0.5, 0.5, false, "WheelchairFrame")
+		var tyre_m: StandardMaterial3D = StandardMaterial3D.new()
+		tyre_m.albedo_color = Color(0.10, 0.10, 0.11)
+		tyre_m.roughness = 0.8
+		for wx7: float in [-0.33, 0.33]:
+			var wheel_big := MeshInstance3D.new()
+			var tor_m := TorusMesh.new()
+			tor_m.inner_radius = 0.26
+			tor_m.outer_radius = 0.33
+			tor_m.rings = 16
+			tor_m.ring_segments = 8
+			wheel_big.mesh = tor_m
+			wheel_big.material_override = tyre_m
+			wheel_big.rotation.z = PI * 0.5
+			wheel_big.position = Vector3(wx7, 0.33, 0.08)
+			wheel_big.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root2.add_child(wheel_big)
+			var hub_c := MeshInstance3D.new()
+			var hub_m := CylinderMesh.new()
+			hub_m.top_radius = 0.045
+			hub_m.bottom_radius = 0.045
+			hub_m.height = 0.06
+			hub_m.radial_segments = 8
+			hub_c.mesh = hub_m
+			hub_c.material_override = tyre_m
+			hub_c.rotation.z = PI * 0.5
+			hub_c.position = Vector3(wx7, 0.33, 0.08)
+			hub_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root2.add_child(hub_c)
+			var caster := MeshInstance3D.new()
+			var cas_m := SphereMesh.new()
+			cas_m.radius = 0.085
+			cas_m.height = 0.17
+			cas_m.radial_segments = 8
+			cas_m.rings = 5
+			caster.mesh = cas_m
+			caster.material_override = tyre_m
+			caster.position = Vector3(wx7 * 0.8, 0.085, -0.34)
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root2.add_child(caster)
+		_wheelchair = {"node": root2, "road": rdc, "offset": rdc.length * 0.55, "dir": -1.0, "speed": 1.7, "phase": 1.3}
+		return
+
+
+func _place_wheelchair(t: float) -> void:
+	if _wheelchair.is_empty():
+		return
+	var node7: Node3D = _wheelchair["node"] as Node3D
+	var rdc2: RoadData = _wheelchair["road"] as RoadData
+	if node7 == null or rdc2 == null:
+		return
+	var off_c2: float = clampf(float(_wheelchair["offset"]), 4.0, rdc2.length - 4.0)
+	var dirv7: Vector2 = rdc2.direction_at_offset(off_c2) * signf(float(_wheelchair["dir"]))
+	var perp_c2: Vector2 = Vector2(-dirv7.y, dirv7.x)
+	var p_c2: Vector2 = rdc2.point_at_offset(off_c2) + perp_c2 * (-(rdc2.width * 0.5 + 1.25))
+	var gy_c2: float = WorldData.driving_surface_height(p_c2)
+	node7.global_position = Vector3(p_c2.x, gy_c2, p_c2.y)
+	node7.rotation = Vector3(0.0, atan2(-dirv7.x, -dirv7.y), sin(t * 3.1 + float(_wheelchair["phase"])) * 0.012)
+
+
+func _update_wheelchair(delta: float) -> void:
+	if _wheelchair.is_empty():
+		return
+	var rdc3: RoadData = _wheelchair["road"] as RoadData
+	if rdc3 == null:
+		return
+	var off_d2: float = float(_wheelchair["offset"]) + float(_wheelchair["dir"]) * float(_wheelchair["speed"]) * delta
+	if off_d2 > rdc3.length - 4.0:
+		off_d2 = rdc3.length - 4.0
+		_wheelchair["dir"] = -1.0
+	elif off_d2 < 4.0:
+		off_d2 = 4.0
+		_wheelchair["dir"] = 1.0
+	_wheelchair["offset"] = off_d2
+	_place_wheelchair(_crowd_t)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -10988,6 +11172,22 @@ func _selftest_tick(delta: float) -> void:
 					cb_t33._build_building(bd_t33, Rect2(RESPRAY_ANCHOR + b33_off - Vector2(60.0, 60.0), Vector2(120.0, 120.0)))
 					tank_ok2 = tank_ok2 or cb_t33.tank_count > 0
 				b33_ok = aframe_ok2 and tank_ok2
+				var pram_ok: bool = not _pram_walker.is_empty()
+				var prammove_ok: bool = false
+				var wheel_ok: bool = not _wheelchair.is_empty()
+				var wheelmove_ok: bool = false
+				if pram_ok:
+					_place_pram_walker(_crowd_t)
+					var prn0: Node3D = _pram_walker["node"] as Node3D
+					var prp0: Vector3 = prn0.global_position
+					_update_pram_walker(2.0)
+					prammove_ok = prn0.global_position.distance_to(prp0) > 1.0
+				if wheel_ok:
+					_place_wheelchair(_crowd_t)
+					var whn0: Node3D = _wheelchair["node"] as Node3D
+					var whp0: Vector3 = whn0.global_position
+					_update_wheelchair(2.0)
+					wheelmove_ok = whn0.global_position.distance_to(whp0) > 1.0
 				var crashdetail_ok: bool = false
 				var doorpop_ok: bool = false
 				var lampdmg_ok: bool = false
@@ -11369,11 +11569,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok and dive_ok and twirl_ok and busqueue_ok and cross_ok and photo_ok and zombie_ok and kid_ok and foodqueue_ok and shelter_ok and temper_ok and rush_ok and overtake_ok and wetlive_ok and driftsmoke_ok and backfire_ok and furniture_ok and beam_ok and glare_ok and bundles_ok and bundlecol_ok and ramps_ok and shopfront_ok and npcfx_ok and npcsmoke_ok and gunpanic_ok and brakeheat_ok and cafe_ok and driftcam_ok and driftamt_ok and paintpat_ok and festoon_ok and tramlamp_ok and ripple_ok and site_ok and delivery_ok and flashlight_ok and flame_ok and brakedust_ok and limiter_ok and brakepool_ok and works_ok and cyclist_ok and cycmove_ok and wrongway_ok and sweeper_ok and photofilter_ok and taxi_ok and jetty_ok and swimmer_ok and swimove_ok and tower_ok and volley_ok and ute_ok and dog_ok and dogmove_ok and skate_ok and picnic_ok and pothole_ok and skatemove_ok and matpack_ok and frontdetail_ok and realism2_ok and yarddetail_ok and aptdock_ok and b30_ok and b31_ok and jogger_ok and jogmove_ok and surfer_ok and surfermove_ok and b33_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s dive=%s twirl=%s busqueue=%s cross=%s photo=%s zombie=%s kid=%s foodqueue=%s shelter=%s temper=%s rush=%s overtake=%s wetlive=%s driftsmoke=%s backfire=%s furniture=%s beam=%s glare=%s bundles=%s bundlecol=%s ramps=%s shops=%s npcfx=%s npcsmoke=%s gunpanic=%s brakeheat=%s cafe=%s driftcam=%s driftamt=%s paintpat=%s festoon=%s tramlamp=%s ripple=%s site=%s delivery=%s flashlight=%s flame=%s brakedust=%s limiter=%s brakepool=%s works=%s cyclist=%s cycmove=%s wrongway=%s sweeper=%s photofilter=%s taxi=%s jetty=%s swimmer=%s swimove=%s tower=%s volley=%s ute=%s dog=%s dogmove=%s skate=%s picnic=%s pothole=%s skatemove=%s matpack=%s frontdetail=%s realism2=%s yarddetail=%s aptdock=%s b30=%s b31=%s jogger=%s jogmove=%s surfer=%s surfermove=%s b33=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok and dive_ok and twirl_ok and busqueue_ok and cross_ok and photo_ok and zombie_ok and kid_ok and foodqueue_ok and shelter_ok and temper_ok and rush_ok and overtake_ok and wetlive_ok and driftsmoke_ok and backfire_ok and furniture_ok and beam_ok and glare_ok and bundles_ok and bundlecol_ok and ramps_ok and shopfront_ok and npcfx_ok and npcsmoke_ok and gunpanic_ok and brakeheat_ok and cafe_ok and driftcam_ok and driftamt_ok and paintpat_ok and festoon_ok and tramlamp_ok and ripple_ok and site_ok and delivery_ok and flashlight_ok and flame_ok and brakedust_ok and limiter_ok and brakepool_ok and works_ok and cyclist_ok and cycmove_ok and wrongway_ok and sweeper_ok and photofilter_ok and taxi_ok and jetty_ok and swimmer_ok and swimove_ok and tower_ok and volley_ok and ute_ok and dog_ok and dogmove_ok and skate_ok and picnic_ok and pothole_ok and skatemove_ok and matpack_ok and frontdetail_ok and realism2_ok and yarddetail_ok and aptdock_ok and b30_ok and b31_ok and jogger_ok and jogmove_ok and surfer_ok and surfermove_ok and b33_ok and pram_ok and prammove_ok and wheel_ok and wheelmove_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s dive=%s twirl=%s busqueue=%s cross=%s photo=%s zombie=%s kid=%s foodqueue=%s shelter=%s temper=%s rush=%s overtake=%s wetlive=%s driftsmoke=%s backfire=%s furniture=%s beam=%s glare=%s bundles=%s bundlecol=%s ramps=%s shops=%s npcfx=%s npcsmoke=%s gunpanic=%s brakeheat=%s cafe=%s driftcam=%s driftamt=%s paintpat=%s festoon=%s tramlamp=%s ripple=%s site=%s delivery=%s flashlight=%s flame=%s brakedust=%s limiter=%s brakepool=%s works=%s cyclist=%s cycmove=%s wrongway=%s sweeper=%s photofilter=%s taxi=%s jetty=%s swimmer=%s swimove=%s tower=%s volley=%s ute=%s dog=%s dogmove=%s skate=%s picnic=%s pothole=%s skatemove=%s matpack=%s frontdetail=%s realism2=%s yarddetail=%s aptdock=%s b30=%s b31=%s jogger=%s jogmove=%s surfer=%s surfermove=%s b33=%s pram=%s prammove=%s wheel=%s wheelmove=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), str(dive_ok), str(twirl_ok), str(busqueue_ok), str(cross_ok), str(photo_ok), str(zombie_ok), str(kid_ok), str(foodqueue_ok), str(shelter_ok), str(temper_ok), str(rush_ok), str(overtake_ok), str(wetlive_ok), str(driftsmoke_ok), str(backfire_ok), str(furniture_ok), str(beam_ok), str(glare_ok), str(bundles_ok), str(bundlecol_ok), str(ramps_ok), str(shopfront_ok), str(npcfx_ok), str(npcsmoke_ok), str(gunpanic_ok), str(brakeheat_ok), str(cafe_ok), str(driftcam_ok), str(driftamt_ok), str(paintpat_ok), str(festoon_ok), str(tramlamp_ok), str(ripple_ok), str(site_ok), str(delivery_ok), str(flashlight_ok), str(flame_ok), str(brakedust_ok), str(limiter_ok), str(brakepool_ok), str(works_ok), str(cyclist_ok), str(cycmove_ok), str(wrongway_ok), str(sweeper_ok), str(photofilter_ok), str(taxi_ok), str(jetty_ok), str(swimmer_ok), str(swimove_ok), str(tower_ok), str(volley_ok), str(ute_ok), str(dog_ok), str(dogmove_ok), str(skate_ok), str(picnic_ok), str(pothole_ok), str(skatemove_ok), str(matpack_ok), str(frontdetail_ok), str(realism2_ok), str(yarddetail_ok), str(aptdock_ok), str(b30_ok), str(b31_ok), str(jogger_ok), str(jogmove_ok), str(surfer_ok), str(surfermove_ok), str(b33_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), str(dive_ok), str(twirl_ok), str(busqueue_ok), str(cross_ok), str(photo_ok), str(zombie_ok), str(kid_ok), str(foodqueue_ok), str(shelter_ok), str(temper_ok), str(rush_ok), str(overtake_ok), str(wetlive_ok), str(driftsmoke_ok), str(backfire_ok), str(furniture_ok), str(beam_ok), str(glare_ok), str(bundles_ok), str(bundlecol_ok), str(ramps_ok), str(shopfront_ok), str(npcfx_ok), str(npcsmoke_ok), str(gunpanic_ok), str(brakeheat_ok), str(cafe_ok), str(driftcam_ok), str(driftamt_ok), str(paintpat_ok), str(festoon_ok), str(tramlamp_ok), str(ripple_ok), str(site_ok), str(delivery_ok), str(flashlight_ok), str(flame_ok), str(brakedust_ok), str(limiter_ok), str(brakepool_ok), str(works_ok), str(cyclist_ok), str(cycmove_ok), str(wrongway_ok), str(sweeper_ok), str(photofilter_ok), str(taxi_ok), str(jetty_ok), str(swimmer_ok), str(swimove_ok), str(tower_ok), str(volley_ok), str(ute_ok), str(dog_ok), str(dogmove_ok), str(skate_ok), str(picnic_ok), str(pothole_ok), str(skatemove_ok), str(matpack_ok), str(frontdetail_ok), str(realism2_ok), str(yarddetail_ok), str(aptdock_ok), str(b30_ok), str(b31_ok), str(jogger_ok), str(jogmove_ok), str(surfer_ok), str(surfermove_ok), str(b33_ok), str(pram_ok), str(prammove_ok), str(wheel_ok), str(wheelmove_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
