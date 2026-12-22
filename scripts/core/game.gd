@@ -138,6 +138,14 @@ var _blimp_t: float = 0.0
 var _carousel_top: Node3D = null
 var _carousel_horses: Array[Dictionary] = []
 var _carousel_t: float = 0.0
+var _palm_crowns: Array[Dictionary] = []
+var _palm_t: float = 0.0
+var _fw_root: Node3D = null
+var _fw_frags: Array[Dictionary] = []
+var _fw_mat: StandardMaterial3D = null
+var _fw_active: float = -1.0
+var _fw_next: float = 18.0
+var _fw_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -533,6 +541,8 @@ func _build_world_life() -> void:
 	_build_ferris_wheel()
 	_build_blimp()
 	_build_carousel()
+	_build_palms()
+	_build_fireworks()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -836,6 +846,8 @@ func _physics_process(_delta: float) -> void:
 	_update_ferris_wheel(_delta)
 	_update_blimp(_delta)
 	_update_carousel(_delta)
+	_update_palms(_delta)
+	_update_fireworks(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3680,6 +3692,150 @@ func _update_carousel(delta: float) -> void:
 		node.position.y = float(horsed["y0"]) + sin(_carousel_t * 3.2 + float(horsed["phase"])) * 0.28
 
 
+## Palm trees along the back of the beach: leaning segmented trunks
+## with drooping frond crowns that sway in the sea breeze.
+func _build_palms() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 60606
+	for off: float in [-24.0, -8.0, 10.0, 26.0]:
+		var wp2: Vector2 = _beach_land - _beach_dir * 7.0 + along * off
+		if WorldData.is_water(wp2):
+			continue
+		var gy: float = WorldData.driving_surface_height(wp2)
+		var yaw: float = rng.randf_range(0.0, TAU)
+		var lean: float = rng.randf_range(0.10, 0.24)
+		var root: Node3D = Node3D.new()
+		root.name = "Palm"
+		root.position = Vector3(wp2.x, gy, wp2.y)
+		root.rotation.y = yaw
+		add_child(root)
+		var kit: MeshKit = MeshKit.new()
+		var top: Vector3 = Vector3.ZERO
+		var seg_h: float = 1.15
+		for i in range(5):
+			var f: float = float(i) / 5.0
+			var cpos: Vector3 = Vector3(lean * f * f * 5.0, seg_h * (float(i) + 0.5), 0.0)
+			var rad: float = lerpf(0.20, 0.11, f)
+			kit.cylinder(rad, seg_h + 0.08, cpos, Color(0.45, 0.36, 0.24), 7, Vector3(0.0, 0.0, -lean * f * 1.4))
+			top = Vector3(lean * (f + 0.2) * (f + 0.2) * 5.0, seg_h * (float(i) + 1.0), 0.0)
+		kit.commit(root, 0.85, 0.0, true, "Trunk")
+		var crown: Node3D = Node3D.new()
+		crown.name = "Crown"
+		crown.position = top
+		root.add_child(crown)
+		var ckit: MeshKit = MeshKit.new()
+		ckit.sphere(0.20, Vector3(0.12, -0.12, 0.08), Color(0.40, 0.30, 0.18), 7, 5)
+		ckit.sphere(0.17, Vector3(-0.14, -0.16, -0.06), Color(0.36, 0.27, 0.16), 7, 5)
+		for i in range(7):
+			var a: float = TAU * float(i) / 7.0 + rng.randf_range(-0.15, 0.15)
+			var dirv: Vector3 = Vector3(cos(a), 0.0, sin(a))
+			var fpos: Vector3 = dirv * 1.25 + Vector3(0.0, 0.35, 0.0)
+			ckit.box(Vector3(0.16, 0.045, 2.6), fpos, Color(0.22, 0.48, 0.22), Vector3(0.55, -a + PI * 0.5, 0.0))
+		ckit.commit(crown, 0.8, 0.0, true, "Fronds")
+		_palm_crowns.append({"node": crown, "phase": rng.randf_range(0.0, TAU)})
+
+
+## Palms sway with the breeze coming off the water.
+func _update_palms(delta: float) -> void:
+	if _palm_crowns.is_empty():
+		return
+	_palm_t += delta
+	for crown_v: Variant in _palm_crowns:
+		var crownd: Dictionary = crown_v as Dictionary
+		var node: Node3D = crownd["node"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(crownd["phase"])
+		node.rotation.x = sin(_palm_t * 0.9 + phase) * 0.045
+		node.rotation.z = cos(_palm_t * 0.7 + phase) * 0.05
+
+
+## Fireworks over the bay on clear nights: a shell bursts into a ring
+## of falling sparks that fade as they droop.
+func _build_fireworks() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_fw_rng.seed = 2026
+	_fw_root = Node3D.new()
+	_fw_root.name = "Fireworks"
+	_fw_root.position = _ferry_a.lerp(_ferry_b, 0.5) + Vector3(0.0, 135.0, 0.0)
+	_fw_root.visible = false
+	add_child(_fw_root)
+	_fw_mat = StandardMaterial3D.new()
+	_fw_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fw_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fw_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_fw_mat.albedo_color = Color(1.0, 0.6, 0.3, 1.0)
+	_fw_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var frag_mesh := SphereMesh.new()
+	frag_mesh.radius = 0.85
+	frag_mesh.height = 1.7
+	frag_mesh.radial_segments = 6
+	frag_mesh.rings = 4
+	for i in range(26):
+		var frag: MeshInstance3D = MeshInstance3D.new()
+		frag.mesh = frag_mesh
+		frag.material_override = _fw_mat
+		frag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fw_root.add_child(frag)
+		_fw_frags.append({"node": frag, "vel": Vector3.ZERO})
+
+
+## Launch one shell: new colour, fresh radial velocities.
+func _launch_firework() -> void:
+	if _fw_root == null or _ferry_a == Vector3.ZERO:
+		return
+	var cols: Array[Color] = [Color(1.0, 0.55, 0.25), Color(0.45, 0.75, 1.0), Color(0.55, 1.0, 0.65), Color(1.0, 0.45, 0.75), Color(1.0, 0.9, 0.45)]
+	var col: Color = cols[_fw_rng.randi_range(0, cols.size() - 1)]
+	_fw_mat.albedo_color = Color(col.r, col.g, col.b, 1.0)
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, _fw_rng.randf_range(0.25, 0.75))
+	centre.y = _fw_rng.randf_range(115.0, 155.0)
+	_fw_root.position = centre
+	for frag_v: Variant in _fw_frags:
+		var fragd: Dictionary = frag_v as Dictionary
+		var node: MeshInstance3D = fragd["node"] as MeshInstance3D
+		var dirv: Vector3 = Vector3(_fw_rng.randf_range(-1.0, 1.0), _fw_rng.randf_range(-1.0, 1.0), _fw_rng.randf_range(-1.0, 1.0))
+		if dirv.length_squared() < 0.01:
+			dirv = Vector3.UP
+		dirv = dirv.normalized()
+		var speed: float = _fw_rng.randf_range(13.0, 21.0)
+		fragd["vel"] = dirv * speed
+		node.position = Vector3.ZERO
+	_fw_active = 0.0
+	_fw_root.visible = true
+
+
+## Firework clock: launch on dark nights, sparks fly, droop and fade.
+func _update_fireworks(delta: float) -> void:
+	if _fw_root == null:
+		return
+	_fw_next -= delta
+	if _fw_next <= 0.0:
+		_fw_next = _fw_rng.randf_range(22.0, 48.0)
+		if sky_controller != null and sky_controller.night_factor > 0.45:
+			_launch_firework()
+	if _fw_active < 0.0:
+		return
+	_fw_active += delta
+	var life: float = 1.9
+	for frag_v: Variant in _fw_frags:
+		var fragd: Dictionary = frag_v as Dictionary
+		var node: MeshInstance3D = fragd["node"] as MeshInstance3D
+		var vel: Vector3 = fragd["vel"] as Vector3
+		vel.y -= 3.2 * delta
+		fragd["vel"] = vel
+		if node != null:
+			node.position += vel * delta
+	var a: float = clampf(1.0 - _fw_active / life, 0.0, 1.0)
+	_fw_mat.albedo_color.a = a
+	if _fw_active >= life:
+		_fw_active = -1.0
+		_fw_root.visible = false
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4883,6 +5039,20 @@ func _selftest_tick(delta: float) -> void:
 					var fsy0: float = fnode0.scale.y
 					_update_fountain(0.9)
 					fountain_ok = absf(fnode0.scale.y - fsy0) > 0.01
+				var palm_ok: bool = _palm_crowns.size() >= 2
+				if palm_ok:
+					var pcrown0: Node3D = (_palm_crowns[0] as Dictionary)["node"] as Node3D
+					var prz0: float = pcrown0.rotation.z
+					_update_palms(0.9)
+					palm_ok = absf(pcrown0.rotation.z - prz0) > 0.002
+				var fw_ok: bool = _fw_root != null and _fw_frags.size() >= 12
+				if fw_ok:
+					_launch_firework()
+					_update_fireworks(0.45)
+					var fnode: MeshInstance3D = (_fw_frags[0] as Dictionary)["node"] as MeshInstance3D
+					fw_ok = _fw_active >= 0.0 and fnode.position.length() > 3.0
+					_fw_active = -1.0
+					_fw_root.visible = false
 				var blimp_ok: bool = _blimp != null
 				if blimp_ok:
 					var bp0: Vector3 = _blimp.position
@@ -4987,11 +5157,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
