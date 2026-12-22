@@ -198,6 +198,9 @@ var shopawn_count: int = 0
 ## Ridge caps and eave fascias.
 var ridge_count: int = 0
 var fascia_count: int = 0
+## Gambrel roofs and Velux windows.
+var gambrel_count: int = 0
+var velux_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1302,7 +1305,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		if b.roof_color >= 0:
 			style = _roof_color_style(_int_color(b.roof_color), false)
 		roof_uv = Vector2(-(style + 1.0), 0.0)
-		_hip_roof(u, v, min_u, max_u, min_v, max_v, height, color, roof_uv, b.center, gabled, color, pyramidal)
+		_hip_roof(u, v, min_u, max_u, min_v, max_v, height, color, roof_uv, b.center, gabled, color, pyramidal, b.roof_shape == 5)
 		# Dormer windows punching out of the front slope, and a gutter
 		# with downpipe along the front eave, as on the real houses.
 		if not pyramidal and span_v >= 5.5 and _hash01(b.center + Vector2(39.1, 7.7)) < 0.7:
@@ -1867,7 +1870,7 @@ func _roof_cyl(
 func _hip_roof(
 	u: Vector2, v: Vector2, min_u: float, max_u: float, min_v: float, max_v: float,
 	height: float, color: Color, roof_uv: Vector2, seed_pos: Vector2,
-	gabled: bool = false, wall_col: Color = Color.WHITE, pyramidal: bool = false
+	gabled: bool = false, wall_col: Color = Color.WHITE, pyramidal: bool = false, gambrel: bool = false
 ) -> void:
 	const OVERHANG: float = 0.30
 	var u0: float = min_u - OVERHANG
@@ -1887,6 +1890,30 @@ func _hip_roof(
 	var b0: Vector3 = _roof_point(u, v, u0, v1, y_eave)
 	var b1: Vector3 = _roof_point(u, v, u1, v1, y_eave)
 	var has_ridge: bool = gabled or (not pyramidal and span_u > span_v + 0.05)
+	if gambrel:
+		# Gambrel roof: steep lower slope breaking to a shallow
+		# upper slope at a kink line, pentagon gable ends.
+		var yb_gb: float = y_eave + rise * 0.62
+		var vb0_gb: float = v0 + span_v * 0.20
+		var vb1_gb: float = v1 - span_v * 0.20
+		_roof_quad(a0, a1, _roof_point(u, v, u1, vb0_gb, yb_gb), _roof_point(u, v, u0, vb0_gb, yb_gb), color, roof_uv)
+		_roof_quad(_roof_point(u, v, u0, vb0_gb, yb_gb), _roof_point(u, v, u1, vb0_gb, yb_gb), _roof_point(u, v, u1, vm, y_ridge), _roof_point(u, v, u0, vm, y_ridge), color, roof_uv)
+		_roof_quad(b1, b0, _roof_point(u, v, u0, vb1_gb, yb_gb), _roof_point(u, v, u1, vb1_gb, yb_gb), color, roof_uv)
+		_roof_quad(_roof_point(u, v, u1, vb1_gb, yb_gb), _roof_point(u, v, u0, vb1_gb, yb_gb), _roof_point(u, v, u0, vm, y_ridge), _roof_point(u, v, u1, vm, y_ridge), color, roof_uv)
+		var gable_col_gb: Color = wall_col.darkened(0.05)
+		var e0_gb: Array[Vector3] = [_roof_point(u, v, u0, v0, y_eave), _roof_point(u, v, u0, v1, y_eave), _roof_point(u, v, u0, vb1_gb, yb_gb), _roof_point(u, v, u0, vm, y_ridge), _roof_point(u, v, u0, vb0_gb, yb_gb)]
+		var e1_gb: Array[Vector3] = [_roof_point(u, v, u1, v1, y_eave), _roof_point(u, v, u1, v0, y_eave), _roof_point(u, v, u1, vb0_gb, yb_gb), _roof_point(u, v, u1, vm, y_ridge), _roof_point(u, v, u1, vb1_gb, yb_gb)]
+		for fi_gb in range(1, 4):
+			_flat_tri(e0_gb[0], e0_gb[fi_gb], e0_gb[fi_gb + 1], gable_col_gb, Vector3(-u.x, 0.0, -u.y))
+			_flat_tri(e1_gb[0], e1_gb[fi_gb], e1_gb[fi_gb + 1], gable_col_gb, Vector3(u.x, 0.0, u.y))
+		var chin_gb: float = _hash01(seed_pos + Vector2(53.1, 29.7))
+		if chin_gb < 0.42 and span_u > 5.0:
+			var tgb: float = 0.25 + _hash01(seed_pos + Vector2(7.2, 91.4)) * 0.5
+			var cugb: float = lerpf(u0 + hs, u1 - hs, tgb)
+			var cvgb: float = vm + (0.16 if chin_gb < 0.21 else -0.16)
+			var chimney_col_gb: Color = Color(0.42, 0.26, 0.20).lerp(Color(0.52, 0.35, 0.26), _noise01(cugb, cvgb))
+			_chimney(u, v, cugb, cvgb, y_ridge - rise * 0.45, y_ridge + 0.55, chimney_col_gb)
+		gambrel_count += 1
 	if gabled:
 		# Gabled roof: the ridge runs the full length and both ends close with a
 		# wall-coloured gable triangle.
@@ -1942,7 +1969,7 @@ func _hip_roof(
 	# Rooftop solar on one slope of ridge/gable roofs, panel array
 	# hugging the pitch like on half the real rooftops in town.
 	var sol_h: float = _hash01(seed_pos + Vector2(71.7, 13.9))
-	if (gabled or has_ridge) and sol_h < 0.38 and span_u > 6.5 and span_v > 5.0:
+	if (gabled or has_ridge) and not gambrel and sol_h < 0.38 and span_u > 6.5 and span_v > 5.0:
 		var side_s: float = 1.0 if sol_h < 0.19 else -1.0
 		var pv_e: float = (v0 + 0.55) if side_s < 0.0 else (v1 - 0.55)
 		var pv_t: float = (vm - 0.55) if side_s < 0.0 else (vm + 0.55)
@@ -1973,6 +2000,31 @@ func _hip_roof(
 				var tone_s: float = 0.9 + _hash01(seed_pos + Vector2(float(cx * 3 + cy * 7), 4.4)) * 0.25
 				_quad(flat_st, p00, p10, p12, p02, n_s, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.10 * tone_s, 0.14 * tone_s, 0.30 * tone_s))
 		solar_count += 1
+	# Velux-style roof window flush in one pitch: pale frame
+	# with a dark glass pane, on a third of ridge roofs.
+	var vel_h: float = _hash01(seed_pos + Vector2(88.6, 47.2))
+	if (gabled or has_ridge) and not gambrel and vel_h < 0.35 and span_u > 5.5 and span_v > 4.5:
+		var vside: float = 1.0 if vel_h < 0.175 else -1.0
+		var ve_v: float = (v0 + 0.7) if vside < 0.0 else (v1 - 0.7)
+		var vt_v: float = (vm - 0.7) if vside < 0.0 else (vm + 0.7)
+		var vu0_v: float = um - 1.15
+		var vu1_v: float = um + 1.15
+		var ye_v: float = lerpf(y_eave, y_ridge, clampf(1.0 - absf(ve_v - vm) / maxf(hs, 0.01), 0.0, 1.0))
+		var yt_v: float = lerpf(y_eave, y_ridge, clampf(1.0 - absf(vt_v - vm) / maxf(hs, 0.01), 0.0, 1.0))
+		var vp00: Vector3 = _roof_point(u, v, vu0_v - 0.10, ve_v, ye_v + 0.05)
+		var vp10: Vector3 = _roof_point(u, v, vu1_v + 0.10, ve_v, ye_v + 0.05)
+		var vp11: Vector3 = _roof_point(u, v, vu1_v + 0.10, vt_v, yt_v + 0.05)
+		var vp01: Vector3 = _roof_point(u, v, vu0_v - 0.10, vt_v, yt_v + 0.05)
+		var nv_v: Vector3 = (vp10 - vp00).cross(vp01 - vp00)
+		if nv_v.length_squared() > 0.0001:
+			nv_v = nv_v.normalized()
+			if nv_v.y < 0.0:
+				nv_v = -nv_v
+		else:
+			nv_v = Vector3.UP
+		_quad(flat_st, vp00, vp10, vp11, vp01, nv_v, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.72, 0.71, 0.68))
+		_quad(flat_st, _roof_point(u, v, vu0_v, ve_v, ye_v + 0.075), _roof_point(u, v, vu1_v, ve_v, ye_v + 0.075), _roof_point(u, v, vu1_v, vt_v, yt_v + 0.075), _roof_point(u, v, vu0_v, vt_v, yt_v + 0.075), nv_v, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.09, 0.12, 0.17))
+		velux_count += 1
 	# TV aerial sprouting from the ridge on many houses.
 	var ant_h: float = _hash01(seed_pos + Vector2(33.3, 77.7))
 	if ant_h < 0.45 and span_u > 5.0:
