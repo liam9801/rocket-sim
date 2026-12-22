@@ -103,6 +103,11 @@ var _bell_timer: float = 0.0
 var _bells_played: int = 0
 var _hotdog_cart: Node3D = null
 var _cart_vendor: PedMesh = null
+var _ferry: Node3D = null
+var _ferry_a: Vector3 = Vector3.ZERO
+var _ferry_b: Vector3 = Vector3.ZERO
+var _ferry_t: float = 0.0
+var _ferry_leg: int = 0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -486,6 +491,7 @@ func _build_world_life() -> void:
 	_build_beach_props()
 	_build_cat()
 	_build_hotdog_cart()
+	_build_ferry()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -777,6 +783,7 @@ func _physics_process(_delta: float) -> void:
 	_update_busker(_delta)
 	_update_cat(_delta)
 	_update_bells(_delta)
+	_update_ferry(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2800,6 +2807,110 @@ func _build_hotdog_cart() -> void:
 		"rate": 0.55, "max_scale": 1.15, "base_y": 1.25, "rise": 0.85, "alpha": 0.40})
 
 
+## The bay ferry: a white-and-teal passenger boat running a slow route
+## along the shore off Bay Street, wake trailing, foghorn at each turn.
+func _build_ferry() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var water_pt: Vector2 = anchor
+	var found: bool = false
+	for ring in range(12):
+		var radius: float = 400.0 + float(ring) * 150.0
+		for ai in range(24):
+			var ang: float = TAU * float(ai) / 24.0
+			var cand: Vector2 = anchor + Vector2(cos(ang), sin(ang)) * radius
+			if WorldData.is_water(cand):
+				water_pt = cand
+				found = true
+				break
+		if found:
+			break
+	if not found:
+		return
+	var out_dir: Vector2 = (water_pt - anchor).normalized()
+	var a2: Vector2 = water_pt + out_dir * 120.0
+	var along: Vector2 = Vector2(-out_dir.y, out_dir.x)
+	var b2: Vector2 = a2 + along * 1100.0
+	var guard: int = 0
+	while not WorldData.is_water(b2) and guard < 6:
+		b2 = a2 + (b2 - a2) * 0.7
+		guard += 1
+	if not WorldData.is_water(b2):
+		return
+	_ferry_a = Vector3(a2.x, 0.12, a2.y)
+	_ferry_b = Vector3(b2.x, 0.12, b2.y)
+	_ferry = Node3D.new()
+	_ferry.name = "Ferry"
+	add_child(_ferry)
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.92, 0.93, 0.95)
+	var teal: Color = Color(0.10, 0.45, 0.52)
+	var navy: Color = Color(0.10, 0.22, 0.42)
+	kit.box(Vector3(4.4, 1.1, 15.5), Vector3(0.0, 0.15, 0.0), navy)
+	kit.box(Vector3(5.2, 2.0, 17.0), Vector3(0.0, 0.95, 0.0), white)
+	kit.box(Vector3(5.3, 0.5, 17.05), Vector3(0.0, 1.55, 0.0), teal)
+	kit.box(Vector3(4.4, 2.3, 10.0), Vector3(0.0, 3.05, -0.5), white)
+	kit.box(Vector3(4.5, 0.9, 10.05), Vector3(0.0, 3.50, -0.5), Color(0.08, 0.12, 0.16))
+	kit.box(Vector3(4.7, 0.25, 10.6), Vector3(0.0, 4.30, -0.5), Color(0.80, 0.81, 0.83))
+	kit.cylinder(0.5, 2.2, Vector3(0.0, 5.3, 3.6), Color(0.75, 0.18, 0.12), 10)
+	kit.cylinder(0.53, 0.5, Vector3(0.0, 6.55, 3.6), Color(0.12, 0.12, 0.13), 10)
+	kit.cylinder(0.09, 3.0, Vector3(0.0, 4.6, -6.6), Color(0.35, 0.36, 0.38), 8)
+	kit.commit(_ferry, 0.5, 0.1, true, "Hull")
+	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wake_mat.albedo_color = Color(0.90, 0.95, 0.98, 0.16)
+	var wake: MeshInstance3D = MeshInstance3D.new()
+	var wq := QuadMesh.new()
+	wq.size = Vector2(5.5, 20.0)
+	wake.mesh = wq
+	wake.material_override = wake_mat
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wake.position = Vector3(0.0, 0.05, 17.0)
+	wake.rotation.x = -PI * 0.5
+	_ferry.add_child(wake)
+	var bow: MeshInstance3D = MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(4.5, 5.0)
+	bow.mesh = bq
+	bow.material_override = wake_mat
+	bow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bow.position = Vector3(0.0, 0.04, -9.8)
+	bow.rotation.x = -PI * 0.5
+	_ferry.add_child(bow)
+	_ferry.position = _ferry_a
+	var dirv: Vector3 = (_ferry_b - _ferry_a).normalized()
+	_ferry.rotation.y = atan2(-dirv.x, -dirv.z)
+
+
+## Sail the route: out along B, back along A, a foghorn at each turn,
+## bobbing and rolling gently the whole way.
+func _update_ferry(delta: float) -> void:
+	if _ferry == null:
+		return
+	_ferry_t += delta
+	var period: float = 360.0
+	var ph: float = fmod(_ferry_t, period) / period
+	var u: float = ph * 2.0
+	var leg: int = 0
+	if u > 1.0:
+		leg = 1
+		u = 2.0 - u
+	var pos: Vector3 = _ferry_a.lerp(_ferry_b, u)
+	pos.y = 0.12 + sin(_ferry_t * 0.9) * 0.10
+	_ferry.position = pos
+	var dirv: Vector3 = (_ferry_b - _ferry_a).normalized()
+	if leg == 1:
+		dirv = -dirv
+	var target_yaw: float = atan2(-dirv.x, -dirv.z)
+	_ferry.rotation.y = lerp_angle(_ferry.rotation.y, target_yaw, clampf(1.5 * delta, 0.0, 1.0))
+	_ferry.rotation.z = sin(_ferry_t * 0.7) * 0.015
+	if leg != _ferry_leg:
+		_ferry_leg = leg
+		Sfx.play(self, "foghorn", -14.0, 0.8)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -3997,6 +4108,11 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var ferry_ok: bool = _ferry != null
+				if ferry_ok:
+					var fp0: Vector3 = _ferry.position
+					_update_ferry(2.0)
+					ferry_ok = _ferry.position.distance_squared_to(fp0) > 0.04
 				var cart_ok: bool = _hotdog_cart != null and _cart_vendor != null
 				var cat_ok: bool = _cat != null and _cat_tail != null
 				if cat_ok:
@@ -4043,11 +4159,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
