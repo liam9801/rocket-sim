@@ -133,6 +133,11 @@ var _fountain_t: float = 0.0
 var _wheel_rim: Node3D = null
 var _wheel_cabins: Array[Node3D] = []
 var _wheel_t: float = 0.0
+var _blimp: Node3D = null
+var _blimp_t: float = 0.0
+var _carousel_top: Node3D = null
+var _carousel_horses: Array[Dictionary] = []
+var _carousel_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -526,6 +531,8 @@ func _build_world_life() -> void:
 	_build_volleyball()
 	_build_fountain()
 	_build_ferris_wheel()
+	_build_blimp()
+	_build_carousel()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -827,6 +834,8 @@ func _physics_process(_delta: float) -> void:
 	_update_volleyball(_delta)
 	_update_fountain(_delta)
 	_update_ferris_wheel(_delta)
+	_update_blimp(_delta)
+	_update_carousel(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -3554,6 +3563,123 @@ func _update_ferris_wheel(delta: float) -> void:
 			cab.rotation.z = -_wheel_rim.rotation.z
 
 
+## A silver blimp drifting the length of the bay high overhead:
+## fat envelope, gondola, tail fins, slow and unbothered.
+func _build_blimp() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_blimp = Node3D.new()
+	_blimp.name = "Blimp"
+	_blimp.position = _ferry_a + Vector3(0.0, 118.0, 0.0)
+	add_child(_blimp)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(4.2, Vector3.ZERO, Color(0.82, 0.83, 0.86), 14, 9)
+	var env: MeshInstance3D = kit.commit(_blimp, 0.45, 0.15, false, "Envelope")
+	env.scale = Vector3(1.0, 1.0, 2.6)
+	var parts: MeshKit = MeshKit.new()
+	parts.box(Vector3(2.2, 1.4, 4.6), Vector3(0.0, -4.6, 1.2), Color(0.30, 0.32, 0.38))
+	parts.box(Vector3(0.25, 3.4, 2.4), Vector3(0.0, 1.2, -9.8), Color(0.78, 0.30, 0.22), Vector3(-0.25, 0.0, 0.0))
+	parts.box(Vector3(5.0, 0.25, 2.4), Vector3(0.0, 0.0, -9.8), Color(0.78, 0.30, 0.22), Vector3(-0.25, 0.0, 0.0))
+	parts.commit(_blimp, 0.5, 0.1, false, "Parts")
+
+
+## Cross the bay along the blimp lane, turning at each end.
+func _update_blimp(delta: float) -> void:
+	if _blimp == null:
+		return
+	_blimp_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 10.0:
+		return
+	var period: float = len * 2.0 / 5.0
+	var u: float = fmod(_blimp_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var pos: Vector3 = _ferry_a + route * f
+	pos.y = 118.0 + sin(_blimp_t * 0.35) * 2.5
+	_blimp.position = pos
+	_blimp.rotation.y = atan2(-travel.x, -travel.z)
+	_blimp.rotation.z = sin(_blimp_t * 0.5) * 0.02
+
+
+## A merry-go-round on the sand behind the beach: striped canopy,
+## bobbing horses, turning at a gentle pace.
+func _build_carousel() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 20.0 - along * 15.0
+	if WorldData.is_water(centre2):
+		centre2 = _beach_land - _beach_dir * 26.0 - along * 15.0
+	if WorldData.is_water(centre2):
+		return
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Carousel"
+	root.position = Vector3(centre2.x, gy, centre2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(4.6, 0.45, Vector3(0.0, 0.22, 0.0), Color(0.85, 0.80, 0.70), 16)
+	kit.commit(root, 0.7, 0.0, true, "Deck")
+	_carousel_top = Node3D.new()
+	_carousel_top.name = "Top"
+	root.add_child(_carousel_top)
+	var tkit: MeshKit = MeshKit.new()
+	tkit.cylinder(0.55, 3.4, Vector3(0.0, 1.9, 0.0), Color(0.80, 0.28, 0.25), 10)
+	tkit.cylinder(5.3, 1.1, Vector3(0.0, 3.9, 0.0), Color(0.88, 0.32, 0.26), 16, Vector3.ZERO, 0.35)
+	tkit.sphere(0.42, Vector3(0.0, 4.75, 0.0), Color(0.95, 0.80, 0.25), 10, 6)
+	tkit.commit(_carousel_top, 0.6, 0.05, true, "Canopy")
+	var horse_cols: Array[Color] = [Color(0.92, 0.90, 0.86), Color(0.80, 0.60, 0.40), Color(0.55, 0.40, 0.30), Color(0.90, 0.85, 0.80)]
+	for i in range(6):
+		var a: float = TAU * float(i) / 6.0
+		var hp: Vector3 = Vector3(cos(a) * 3.4, 0.0, sin(a) * 3.4)
+		var pole: MeshInstance3D = MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.045
+		pm.bottom_radius = 0.045
+		pm.height = 3.4
+		pm.radial_segments = 6
+		pole.mesh = pm
+		var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
+		pole_mat.albedo_color = Color(0.75, 0.75, 0.78)
+		pole_mat.metallic = 0.6
+		pole_mat.roughness = 0.35
+		pole.material_override = pole_mat
+		pole.position = hp + Vector3(0.0, 1.9, 0.0)
+		_carousel_top.add_child(pole)
+		var horse: Node3D = Node3D.new()
+		horse.name = "Horse"
+		horse.position = hp + Vector3(0.0, 1.15, 0.0)
+		horse.rotation.y = -a + PI * 0.5
+		_carousel_top.add_child(horse)
+		var hkit: MeshKit = MeshKit.new()
+		hkit.box(Vector3(0.42, 0.5, 1.15), Vector3.ZERO, horse_cols[i % horse_cols.size()], Vector3(-0.15, 0.0, 0.0))
+		hkit.box(Vector3(0.30, 0.55, 0.38), Vector3(0.0, 0.42, -0.68), horse_cols[i % horse_cols.size()], Vector3(0.5, 0.0, 0.0))
+		hkit.box(Vector3(0.12, 0.30, 0.12), Vector3(-0.13, -0.38, 0.42), horse_cols[i % horse_cols.size()])
+		hkit.box(Vector3(0.12, 0.30, 0.12), Vector3(0.13, -0.38, 0.42), horse_cols[i % horse_cols.size()])
+		hkit.box(Vector3(0.12, 0.30, 0.12), Vector3(-0.13, -0.38, -0.42), horse_cols[i % horse_cols.size()])
+		hkit.box(Vector3(0.12, 0.30, 0.12), Vector3(0.13, -0.38, -0.42), horse_cols[i % horse_cols.size()])
+		hkit.commit(horse, 0.6, 0.0, true, "HorseMesh")
+		_carousel_horses.append({"node": horse, "phase": float(i) * 1.05, "y0": horse.position.y})
+
+
+## Spin the carousel; horses gallop up and down past each other.
+func _update_carousel(delta: float) -> void:
+	if _carousel_top == null:
+		return
+	_carousel_t += delta
+	_carousel_top.rotation.y = _carousel_t * 0.55
+	for horse_v: Variant in _carousel_horses:
+		var horsed: Dictionary = horse_v as Dictionary
+		var node: Node3D = horsed["node"] as Node3D
+		if node == null:
+			continue
+		node.position.y = float(horsed["y0"]) + sin(_carousel_t * 3.2 + float(horsed["phase"])) * 0.28
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -4757,11 +4883,21 @@ func _selftest_tick(delta: float) -> void:
 					var fsy0: float = fnode0.scale.y
 					_update_fountain(0.9)
 					fountain_ok = absf(fnode0.scale.y - fsy0) > 0.01
-				var wheel_ok: bool = _wheel_rim != null and _wheel_cabins.size() >= 6
-				if wheel_ok:
+				var blimp_ok: bool = _blimp != null
+				if blimp_ok:
+					var bp0: Vector3 = _blimp.position
+					_update_blimp(15.0)
+					blimp_ok = _blimp.position.distance_to(bp0) > 20.0
+				var carousel_ok: bool = _carousel_top != null and _carousel_horses.size() >= 4
+				if carousel_ok:
+					var cr0: float = _carousel_top.rotation.y
+					_update_carousel(0.8)
+					carousel_ok = absf(_carousel_top.rotation.y - cr0) > 0.05
+				var ferris_ok: bool = _wheel_rim != null and _wheel_cabins.size() >= 6
+				if ferris_ok:
 					var wr0: float = _wheel_rim.rotation.z
 					_update_ferris_wheel(2.0)
-					wheel_ok = absf(_wheel_rim.rotation.z - wr0) > 0.02
+					ferris_ok = absf(_wheel_rim.rotation.z - wr0) > 0.02
 				var pedalo_ok: bool = _pedalos.size() >= 2
 				if pedalo_ok:
 					var pnode0: Node3D = (_pedalos[0] as Dictionary)["node"] as Node3D
@@ -4851,11 +4987,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and wheel_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s wheel=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(wheel_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
