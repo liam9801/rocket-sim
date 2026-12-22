@@ -185,6 +185,10 @@ var dish_count: int = 0
 ## Sawtooth factory roofs and church spires.
 var saw_count: int = 0
 var spire_count: int = 0
+## Mansard roofs, stair bulkheads and rear sunrooms.
+var mansard_count: int = 0
+var bulk_count: int = 0
+var lean_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1102,6 +1106,29 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_prop_box(sh3 + Vector3(0.0, 2.12, 0.0), Vector3(2.55, 0.14, 2.15), fyaw, Color(0.32, 0.33, 0.34))
 			_prop_box(sh3 + fout3 * 0.98 + Vector3(0.0, 0.85, 0.0), Vector3(0.82, 1.62, 0.06), fyaw, shed_col.darkened(0.25))
 			shed_count += 1
+		# Glass lean-to sunroom along the back wall: sloped glass
+		# roof, glazed ends and a concrete slab floor.
+		if _hash01(b.center + Vector2(77.7, 29.9)) < 0.32:
+			var lt_c: Vector2 = rear_pt - fdir * 1.8
+			var lt_w: float = 3.4
+			var lt_d: float = 1.9
+			var glass_lt: Color = Color(0.55, 0.68, 0.74)
+			var wl_l: Vector3 = Vector3(lt_c.x - fdir.x * lt_w * 0.5 - f_nrm.x * 0.06, 2.55, lt_c.y - fdir.y * lt_w * 0.5 - f_nrm.y * 0.06)
+			var wl_r: Vector3 = Vector3(lt_c.x + fdir.x * lt_w * 0.5 - f_nrm.x * 0.06, 2.55, lt_c.y + fdir.y * lt_w * 0.5 - f_nrm.y * 0.06)
+			var ol_l: Vector3 = Vector3(lt_c.x - fdir.x * lt_w * 0.5 - f_nrm.x * (0.06 + lt_d), 1.98, lt_c.y - fdir.y * lt_w * 0.5 - f_nrm.y * (0.06 + lt_d))
+			var ol_r: Vector3 = Vector3(lt_c.x + fdir.x * lt_w * 0.5 - f_nrm.x * (0.06 + lt_d), 1.98, lt_c.y + fdir.y * lt_w * 0.5 - f_nrm.y * (0.06 + lt_d))
+			_flat_quad(wl_l, wl_r, ol_r, ol_l, glass_lt, Vector3.UP)
+			var ob_l: Vector3 = Vector3(ol_l.x, 0.10, ol_l.z)
+			var ob_r: Vector3 = Vector3(ol_r.x, 0.10, ol_r.z)
+			var wb_l: Vector3 = Vector3(wl_l.x, 0.10, wl_l.z)
+			var wb_r: Vector3 = Vector3(wl_r.x, 0.10, wl_r.z)
+			_flat_quad(wb_l, ob_l, ol_l, wl_l, glass_lt, Vector3(-fdir.x, 0.0, -fdir.y))
+			_flat_quad(ob_r, wb_r, wl_r, ol_r, glass_lt, Vector3(fdir.x, 0.0, fdir.y))
+			_quad(flat_st, wb_l + Vector3(0.0, 0.035, 0.0), ob_l + Vector3(0.0, 0.035, 0.0), ob_r + Vector3(0.0, 0.035, 0.0), wb_r + Vector3(0.0, 0.035, 0.0), Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc)
+			for post_lt in [-1.0, 1.0]:
+				var pp_lt: Vector3 = ol_l.lerp(ol_r, 0.5 + post_lt * 0.48)
+				_prop_box(Vector3(pp_lt.x, 1.0, pp_lt.z), Vector3(0.09, 2.0, 0.09), fyaw, Color(0.36, 0.37, 0.38))
+			lean_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -1306,6 +1333,33 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_flat_tri(sa0, sb0, sp0, end_col, Vector3(-u.x, 0.0, -u.y))
 				_flat_tri(sa1, sp1, sb1, end_col, Vector3(u.x, 0.0, u.y))
 			saw_count += 1
+		elif b.kind != 5 and height >= 9.0 and fill >= 0.85 and _hash01(b.center + Vector2(63.2, 18.9)) < 0.45:
+			# Mansard roof: steep sloped skirt rising on every edge
+			# from the parapet line to a flat gravel cap.
+			var inset_m: float = 1.15
+			var y_top_m: float = height + 1.55
+			var top_pts_m: PackedVector2Array = PackedVector2Array()
+			for mp in poly:
+				var to_c: Vector2 = b.center - mp
+				var q_m: Vector2 = mp
+				if to_c.length() > inset_m:
+					q_m = mp + to_c.normalized() * inset_m
+				elif to_c.length() > 0.01:
+					q_m = b.center
+				top_pts_m.append(q_m)
+			for ei_m in range(poly.size()):
+				var pa_m: Vector2 = poly[ei_m]
+				var pb_m: Vector2 = poly[(ei_m + 1) % poly.size()]
+				var qa_m: Vector2 = top_pts_m[ei_m]
+				var qb_m: Vector2 = top_pts_m[(ei_m + 1) % poly.size()]
+				_roof_quad(Vector3(pa_m.x, height - 0.05, pa_m.y), Vector3(pb_m.x, height - 0.05, pb_m.y), Vector3(qb_m.x, y_top_m, qb_m.y), Vector3(qa_m.x, y_top_m, qa_m.y), color, roof_uv)
+			var tris_m: PackedInt32Array = Geometry2D.triangulate_polygon(top_pts_m)
+			for i_m in range(0, tris_m.size() - 2, 3):
+				var mp0: Vector2 = top_pts_m[tris_m[i_m]]
+				var mp1: Vector2 = top_pts_m[tris_m[i_m + 1]]
+				var mp2: Vector2 = top_pts_m[tris_m[i_m + 2]]
+				_tri(building_st, Vector3(mp0.x, y_top_m, mp0.y), Vector3(mp1.x, y_top_m, mp1.y), Vector3(mp2.x, y_top_m, mp2.y), Vector3.UP, roof_uv, roof_uv, roof_uv, color.darkened(0.18))
+			mansard_count += 1
 		else:
 			var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
 			for i in range(0, tris.size() - 2, 3):
@@ -1592,6 +1646,7 @@ func _build_roof_clutter(
 					_flat_tri(dc_c, Vector3(dp0.x, dy0, dp0.y), Vector3(dp1.x, dy1, dp1.y), dish_col, Vector3.UP)
 				dish_count += 1
 			continue
+		var is_bulk: bool = false
 		var s: float = _hash01(b.center + seed_v + Vector2(0.7, 3.3))
 		var cu2: float = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
 		var cv2: float = lerpf(min_v + hv + 0.6, max_v - hv - 0.6, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
@@ -1627,17 +1682,26 @@ func _build_roof_clutter(
 			cu2 = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
 			cv2 = lerpf(min_v + hv + 0.6, max_v - hv - 0.6, _hash01(b.center + seed_v + Vector2(5.9, 1.1)))
 		else:
-			# small roof hatch
-			hu = 0.60
-			hv = 0.60
-			top = 0.45
-			hull = Color(0.50, 0.50, 0.49)
-			cap = Color(0.58, 0.58, 0.56)
+			# stair bulkhead hut with a door onto the roof
+			hu = 0.85
+			hv = 1.05
+			top = 2.15
+			hull = Color(0.62, 0.60, 0.57)
+			cap = Color(0.40, 0.40, 0.41)
+			is_bulk = true
 		if cu2 - hu < min_u + 0.4 or cu2 + hu > max_u - 0.4 or cv2 - hv < min_v + 0.4 or cv2 + hv > max_v - 0.4:
 			continue
 		if not _roof_spot_ok(poly, u, v, cu2, cv2, hu, hv):
 			continue
 		_roof_box(u, v, cu2, cv2, hu, hv, height, height + top, hull, cap)
+		if is_bulk:
+			_flat_quad(
+				_roof_point(u, v, cu2 - 0.38, cv2 - hv - 0.03, height + 0.12),
+				_roof_point(u, v, cu2 + 0.38, cv2 - hv - 0.03, height + 0.12),
+				_roof_point(u, v, cu2 + 0.38, cv2 - hv - 0.03, height + 1.30),
+				_roof_point(u, v, cu2 - 0.38, cv2 - hv - 0.03, height + 1.30),
+				Color(0.30, 0.31, 0.33), Vector3(-v.x, 0.0, -v.y))
+			bulk_count += 1
 	# Antenna mast on tall buildings.
 	if height >= 24.0 and _hash01(b.center + Vector2(3.3, 44.4)) < 0.5 and span_u > 4.0 and span_v > 4.0:
 		var cu3: float = lerpf(min_u + 1.2, max_u - 1.2, _hash01(b.center + Vector2(11.1, 21.3)))
