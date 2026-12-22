@@ -243,6 +243,9 @@ var balscreen_count: int = 0
 ## Rooftop billboards and elevated tanks.
 var billboard_count: int = 0
 var elevtank_count: int = 0
+## Garden gnomes and kerbside bins.
+var gnome_count: int = 0
+var kerbbin_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1371,6 +1374,14 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				var st_off: Vector2 = dk_c - f_nrm * (1.32 + float(st_dk) * 0.30)
 				_prop_box(Vector3(st_off.x, 0.16 - float(st_dk) * 0.07, st_off.y), Vector3(1.5, 0.10, 0.30), fyaw, dk_col.lightened(0.05))
 			deck_count += 1
+		# Garden gnome sentry by the front path: blue coat,
+		# red conical hat (diamond-reading box at this scale).
+		if _hash01(b.center + Vector2(27.3, 88.8)) < 0.25:
+			var gn_c: Vector2 = fmid + fdir * (path_side * f_len * 0.16 + 1.1) + f_nrm * 1.25
+			var gn3: Vector3 = Vector3(gn_c.x, 0.0, gn_c.y)
+			_prop_box(gn3 + Vector3(0.0, 0.14, 0.0), Vector3(0.20, 0.28, 0.20), fyaw, Color(0.20, 0.30, 0.62))
+			_prop_box(gn3 + Vector3(0.0, 0.38, 0.0), Vector3(0.24, 0.20, 0.24), fyaw + 0.78, Color(0.75, 0.18, 0.14))
+			gnome_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -2668,6 +2679,12 @@ func _build_parked_cars(road: RoadData, chunk_rect: Rect2, road_index: int) -> v
 				_prop_box(cen + Vector3(0.0, 0.42, 0.0), Vector3(4.3, 0.55, 1.75), yaw_c, body_col)
 				var gh_off: Vector3 = Vector3(dirv.x, 0.0, dirv.y) * -0.15
 				_prop_box(cen + gh_off + Vector3(0.0, 0.88, 0.0), Vector3(2.1, 0.48, 1.60), yaw_c, Color(0.13, 0.16, 0.20))
+				if _noise01(pt.x * 0.31 + 5.0, pt.y * 0.31) < 0.35:
+					var bn_off: Vector3 = Vector3(dirv.x, 0.0, dirv.y) * 2.45
+					var bn_c: Vector3 = cen + bn_off + Vector3(perp.x, 0.0, perp.y) * side * 1.05
+					_prop_box(bn_c + Vector3(0.0, 0.48, 0.0), Vector3(0.55, 0.95, 0.60), yaw_c, Color(0.16, 0.38, 0.18))
+					_prop_box(bn_c + Vector3(0.0, 1.0, 0.0), Vector3(0.60, 0.10, 0.65), yaw_c, Color(0.85, 0.70, 0.12))
+					kerbbin_count += 1
 				parkedcar_count += 1
 		offs += 26.0
 
