@@ -213,6 +213,9 @@ var deck_count: int = 0
 ## Arched windows and door lanterns.
 var archwin_count: int = 0
 var lantern_count: int = 0
+## Rooftop terraces and oriel windows.
+var apterrace_count: int = 0
+var oriel_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1241,6 +1244,37 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				var post_c: Vector2 = fmid_a + fdir_a * ps_a + f_nrm * 1.35
 				_prop_box(Vector3(post_c.x, 1.45, post_c.y), Vector3(0.09, 2.9, 0.09), fyaw_a, Color(0.25, 0.26, 0.28))
 			front_detail_count += 1
+	# Oriel windows: projecting glazed boxes on the first floor
+	# of apartment frontages, capped with a little sloped lid.
+	if f_found and b.kind == 1 and height >= 7.0 and f_len >= 9.0 and _hash01(b.center + Vector2(93.4, 47.9)) < 0.35:
+		var fdir_o: Vector2 = (f_b - f_a).normalized()
+		var falong3_o: Vector3 = Vector3(fdir_o.x, 0.0, fdir_o.y)
+		var fout3_o: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
+		var s_or: float = f_len * (0.28 if _hash01(b.center + Vector2(11.1, 71.7)) < 0.5 else 0.72)
+		var oc_o: Vector2 = f_a + fdir_o * s_or + f_nrm * 0.30
+		var hw_o: float = 1.15
+		var oy0: float = 3.55
+		var oyt: float = 6.35
+		var s_co: float = (oc_o - f_a).dot(fdir_o)
+		var ou_l: float = f_u0 + s_co - hw_o
+		var ou_r: float = f_u0 + s_co + hw_o
+		var ob3: Vector3 = Vector3(oc_o.x, 0.0, oc_o.y)
+		var oobl: Vector3 = ob3 - falong3_o * hw_o + Vector3(0.0, oy0, 0.0)
+		var oobr: Vector3 = ob3 + falong3_o * hw_o + Vector3(0.0, oy0, 0.0)
+		var ootl: Vector3 = ob3 - falong3_o * hw_o + Vector3(0.0, oyt, 0.0)
+		var ootr: Vector3 = ob3 + falong3_o * hw_o + Vector3(0.0, oyt, 0.0)
+		var owbl: Vector3 = ob3 - falong3_o * hw_o - fout3_o * 0.42 + Vector3(0.0, oy0, 0.0)
+		var owbr: Vector3 = ob3 + falong3_o * hw_o - fout3_o * 0.42 + Vector3(0.0, oy0, 0.0)
+		var owtl: Vector3 = ob3 - falong3_o * hw_o - fout3_o * 0.42 + Vector3(0.0, oyt, 0.0)
+		var owtr: Vector3 = ob3 + falong3_o * hw_o - fout3_o * 0.42 + Vector3(0.0, oyt, 0.0)
+		_quad(building_st, oobl, oobr, ootr, ootl, fout3_o, Vector2(ou_l, oy0), Vector2(ou_r, oy0), Vector2(ou_r, oyt), Vector2(ou_l, oyt), color)
+		_quad(building_st, owbl, oobl, ootl, owtl, -falong3_o, Vector2(ou_l, oy0), Vector2(ou_l, oy0), Vector2(ou_l, oyt), Vector2(ou_l, oyt), color)
+		_quad(building_st, oobr, owbr, owtr, ootr, falong3_o, Vector2(ou_r, oy0), Vector2(ou_r, oy0), Vector2(ou_r, oyt), Vector2(ou_r, oyt), color.darkened(0.06))
+		var oroof_n: Vector3 = (fout3_o * 0.55 + Vector3.UP).normalized()
+		var owtl2: Vector3 = owtl + Vector3(0.0, 0.24, 0.0)
+		var owtr2: Vector3 = owtr + Vector3(0.0, 0.24, 0.0)
+		_quad(building_st, owtl2, owtr2, ootr, ootl, oroof_n, Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), color)
+		oriel_count += 1
 	# Warehouses and sheds: raised loading dock with a canopy on the
 	# street face, yellow edge line, roller doors above it.
 	if f_found and (b.kind == 2 or b.kind == 5) and f_len >= 8.0:
@@ -1549,6 +1583,21 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 					Vector3(p0.x, height, p0.y), Vector3(p1.x, height, p1.y), Vector3(p2.x, height, p2.y),
 					Vector3.UP, roof_uv, roof_uv, roof_uv, color)
 		_build_roof_clutter(b, poly, height, area, color, u, v, min_u, max_u, min_v, max_v, wall_hash)
+		if b.kind == 1 and area >= 150.0 and span_u >= 7.0 and span_v >= 6.0 and _hash01(b.center + Vector2(52.8, 34.7)) < 0.30:
+			# Rooftop terrace: pergola corner with planter boxes on
+			# roomy apartment roofs.
+			var tc_u: float = min_u + 2.6
+			var tc_v: float = min_v + 2.4
+			var yaw_t: float = atan2(-u.y, u.x)
+			var timb_t: Color = Color(0.55, 0.42, 0.30)
+			for px_t in [-1.6, 1.6]:
+				for pz_t in [-1.25, 1.25]:
+					_prop_box(_roof_point(u, v, tc_u + px_t, tc_v + pz_t, height + 1.15), Vector3(0.12, 2.3, 0.12), yaw_t, timb_t.darkened(0.1))
+			for sl_t in range(5):
+				_prop_box(_roof_point(u, v, tc_u, tc_v - 1.5 + float(sl_t) * 0.75, height + 2.36), Vector3(3.6, 0.08, 0.20), yaw_t, timb_t)
+			for pb_t in range(2):
+				_prop_box(_roof_point(u, v, tc_u + 2.6, tc_v - 0.9 + float(pb_t) * 1.8, height + 0.30), Vector3(0.55, 0.60, 1.5), yaw_t, Color(0.45, 0.33, 0.24))
+			apterrace_count += 1
 
 	# oriented collision box
 	var center_xz: Vector2 = u * ((min_u + max_u) * 0.5) + v * ((min_v + max_v) * 0.5)
