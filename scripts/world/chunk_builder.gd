@@ -231,6 +231,9 @@ var buslane_count: int = 0
 var median_count: int = 0
 ## Highway sound walls.
 var soundwall_count: int = 0
+## Guardrails and kerb grates.
+var guardrail_count: int = 0
+var grate_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -386,6 +389,56 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 					next_post_s += 16.0
 				trav_s += seg_s
 			soundwall_count += 1
+		if road.road_class >= 5 and road.width >= 11.0 and not road.is_bridge and _noise01(float(road_index) * 0.83, float(road_index) * 0.37) >= 0.55:
+			var rail_col_g: Color = Color(0.62, 0.63, 0.65)
+			var lat_g: float = half + 1.15
+			_wall(flat_st, pts, ys, lat_g, lift + 0.32, lift + 0.60, rail_col_g, false)
+			_wall(flat_st, pts, ys, -lat_g, lift + 0.32, lift + 0.60, rail_col_g, true)
+			var trav_g: float = 0.0
+			var next_post_g: float = 4.0
+			for gi in range(pts.size() - 1):
+				var ga_g: Vector2 = pts[gi]
+				var gb_g: Vector2 = pts[gi + 1]
+				var seg_g: float = ga_g.distance_to(gb_g)
+				if seg_g < 0.01:
+					continue
+				var gdir_g: Vector2 = (gb_g - ga_g) / seg_g
+				var gperp_g: Vector2 = Vector2(-gdir_g.y, gdir_g.x)
+				var ya_g: float = (ys[gi] if ys.size() == pts.size() else 0.0)
+				var yb_g: float = (ys[gi + 1] if ys.size() == pts.size() else 0.0)
+				while next_post_g < trav_g + seg_g:
+					var tt_g: float = (next_post_g - trav_g) / seg_g
+					var gp_g: Vector2 = ga_g.lerp(gb_g, tt_g)
+					var gy_g: float = lerpf(ya_g, yb_g, tt_g) + lift + 0.30
+					for gd_g in [-1.0, 1.0]:
+						var gpp_g: Vector2 = gp_g + gperp_g * (lat_g + 0.07) * gd_g
+						_prop_box(Vector3(gpp_g.x, gy_g, gpp_g.y), Vector3(0.14, 0.62, 0.14), atan2(-gdir_g.y, gdir_g.x), Color(0.42, 0.43, 0.45))
+					next_post_g += 8.0
+				trav_g += seg_g
+			guardrail_count += 1
+		if road.road_class >= 3 and not road.is_bridge:
+			var trav_gr: float = 0.0
+			var next_grate: float = 17.0
+			var grate_side: float = 1.0
+			for gri in range(pts.size() - 1):
+				var gra: Vector2 = pts[gri]
+				var grb: Vector2 = pts[gri + 1]
+				var seg_gr: float = gra.distance_to(grb)
+				if seg_gr < 0.01:
+					continue
+				var gdir_gr: Vector2 = (grb - gra) / seg_gr
+				var gperp_gr: Vector2 = Vector2(-gdir_gr.y, gdir_gr.x)
+				var ya_gr: float = (ys[gri] if ys.size() == pts.size() else 0.0)
+				var yb_gr: float = (ys[gri + 1] if ys.size() == pts.size() else 0.0)
+				while next_grate < trav_gr + seg_gr:
+					var tt_gr: float = (next_grate - trav_gr) / seg_gr
+					var gp_gr: Vector2 = gra.lerp(grb, tt_gr) + gperp_gr * (half - 0.30) * grate_side
+					var gy_gr: float = lerpf(ya_gr, yb_gr, tt_gr) + lift + 0.02
+					_prop_box(Vector3(gp_gr.x, gy_gr, gp_gr.y), Vector3(0.55, 0.05, 0.38), atan2(-gdir_gr.y, gdir_gr.x), Color(0.16, 0.16, 0.17))
+					grate_count += 1
+					grate_side = -grate_side
+					next_grate += 35.0
+				trav_gr += seg_gr
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
