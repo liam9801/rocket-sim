@@ -273,6 +273,23 @@ var _intro_swoop_t: float = 0.0
 var _intro_centre: Vector3 = Vector3.ZERO
 var _intro_start_xf: Transform3D = Transform3D.IDENTITY
 var _intro_end_xf: Transform3D = Transform3D.IDENTITY
+var _roof_t: float = 0.0
+var _beacon_nodes: Array[MeshInstance3D] = []
+var _beacon_mesh: SphereMesh = null
+var _chimney_puffs: Array[Dictionary] = []
+var _sign_mats: Array[StandardMaterial3D] = []
+var _helipad_mat: StandardMaterial3D = null
+var _crane_pivot: Node3D = null
+var _crane_beacon_mat: StandardMaterial3D = null
+var _ac_count: int = 0
+var _tower_count: int = 0
+var _chimney_count: int = 0
+var _garden_count: int = 0
+var _sign_count: int = 0
+var _billboard_count: int = 0
+var _escape_count: int = 0
+var _skyline_boxes: int = 0
+var _mountain_count: int = 0
 var _glasshouse_t: float = 0.0
 var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
@@ -713,6 +730,9 @@ func _build_world_life() -> void:
 	_build_beach_shower()
 	_build_trawler()
 	_build_glasshouse()
+	_build_rooftop_clutter()
+	_build_crane()
+	_build_skyline()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -1057,6 +1077,7 @@ func _physics_process(_delta: float) -> void:
 	_update_beach_shower(_delta)
 	_update_trawler(_delta)
 	_update_glasshouse(_delta)
+	_update_rooftops(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -6854,6 +6875,436 @@ func _update_intro(delta: float) -> void:
 		_begin_intro_swoop()
 
 
+## Rooftop clutter across the city: AC units humming, water towers,
+## smoking chimneys, roof gardens, fire escapes, neon blade signs,
+## billboards, a scaffolding-clad renovation, antenna beacons that
+## chase each other in a pulse wave, and a helipad on the tallest
+## tower. Almost everything merges into a handful of draw calls.
+func _roof_hash(i: int, salt: float) -> float:
+	return fposmod(sin(float(i) * 12.9898 + salt * 78.233) * 43758.5453, 1.0)
+
+
+func _poster_texture(variant: int) -> ImageTexture:
+	var img: Image = Image.create(256, 128, false, Image.FORMAT_RGB8)
+	var bgs: Array[Color] = [Color(0.92, 0.45, 0.25), Color(0.20, 0.55, 0.75), Color(0.87, 0.76, 0.32)]
+	var bands: Array[Color] = [Color(0.28, 0.13, 0.10), Color(0.08, 0.20, 0.32), Color(0.32, 0.25, 0.09)]
+	img.fill(bgs[variant])
+	img.fill_rect(Rect2i(0, 94, 256, 34), bands[variant])
+	img.fill_rect(Rect2i(18, 16, 124, 27), Color(0.98, 0.97, 0.94))
+	img.fill_rect(Rect2i(18, 52, 172, 10), Color(0.98, 0.97, 0.94, 0.8))
+	img.fill_rect(Rect2i(18, 68, 138, 10), Color(0.98, 0.97, 0.94, 0.65))
+	img.fill_rect(Rect2i(198, 26, 40, 40), Color(0.98, 0.97, 0.94, 0.9))
+	img.fill_rect(Rect2i(210, 38, 16, 16), bands[variant])
+	return ImageTexture.create_from_image(img)
+
+
+func _build_rooftop_clutter() -> void:
+	if WorldData.buildings.is_empty():
+		return
+	_beacon_mesh = SphereMesh.new()
+	_beacon_mesh.radius = 0.16
+	_beacon_mesh.height = 0.32
+	_beacon_mesh.radial_segments = 8
+	_beacon_mesh.rings = 5
+	var beacon_mat: StandardMaterial3D = MeshKit.glow_material(Color(1.0, 0.22, 0.18), 2.2)
+	var sign_cols: Array[Color] = [Color(0.30, 0.90, 0.95), Color(0.98, 0.45, 0.75), Color(1.0, 0.78, 0.32), Color(0.45, 0.95, 0.55)]
+	for sc: Color in sign_cols:
+		_sign_mats.append(MeshKit.glow_material(sc, 1.7))
+	_helipad_mat = MeshKit.glow_material(Color(1.0, 0.72, 0.30), 1.8)
+	var poster_mats: Array[StandardMaterial3D] = []
+	for v in range(3):
+		var pm: StandardMaterial3D = StandardMaterial3D.new()
+		pm.albedo_texture = _poster_texture(v)
+		pm.roughness = 0.55
+		poster_mats.append(pm)
+	var tallest: int = -1
+	var tallest_h: float = 0.0
+	for bi in range(WorldData.buildings.size()):
+		var bb: BuildingData = WorldData.buildings[bi]
+		if bb.height > tallest_h:
+			tallest_h = bb.height
+			tallest = bi
+	var kit: MeshKit = MeshKit.new()
+	var puff_mesh: SphereMesh = SphereMesh.new()
+	puff_mesh.radius = 0.34
+	puff_mesh.height = 0.68
+	puff_mesh.radial_segments = 8
+	puff_mesh.rings = 5
+	for i in range(WorldData.buildings.size()):
+		var b: BuildingData = WorldData.buildings[i]
+		var roof_y: float = b.height
+		var cx: float = b.center.x
+		var cz: float = b.center.y
+		var sx: float = maxf(b.bounds.size.x - 3.0, 1.0)
+		var sz: float = maxf(b.bounds.size.y - 3.0, 1.0)
+		var ox: float = (_roof_hash(i, 1.0) - 0.5) * sx
+		var oz: float = (_roof_hash(i, 2.0) - 0.5) * sz
+		if i % 7 == 2 and roof_y > 7.0:
+			var ac_pos: Vector3 = Vector3(cx + ox, roof_y + 0.45, cz + oz)
+			kit.box(Vector3(1.7, 0.9, 1.25), ac_pos, Color(0.62, 0.64, 0.66))
+			kit.cylinder(0.44, 0.16, ac_pos + Vector3(0.0, 0.52, 0.0), Color(0.28, 0.29, 0.31), 10)
+			kit.box(Vector3(1.3, 0.5, 0.06), ac_pos + Vector3(0.0, 0.0, 0.66), Color(0.40, 0.42, 0.45))
+			_ac_count += 1
+			if i % 21 == 2:
+				var vent_pos: Vector3 = Vector3(cx - ox * 0.6, roof_y + 0.7, cz - oz * 0.6)
+				kit.cylinder(0.30, 1.4, vent_pos, Color(0.55, 0.56, 0.58), 9)
+				kit.cylinder(0.42, 0.12, vent_pos + Vector3(0.0, 0.75, 0.0), Color(0.38, 0.39, 0.41), 9)
+		if i % 23 == 5 and roof_y >= 9.0 and _tower_count < 8:
+			var tw: Vector3 = Vector3(cx + ox * 0.5, roof_y, cz + oz * 0.5)
+			for lx: float in [-0.8, 0.8]:
+				for lz: float in [-0.8, 0.8]:
+					kit.box(Vector3(0.12, 1.5, 0.12), tw + Vector3(lx, 0.75, lz), Color(0.35, 0.26, 0.18))
+			kit.cylinder(1.06, 2.0, tw + Vector3(0.0, 2.5, 0.0), Color(0.55, 0.42, 0.30), 12)
+			kit.cylinder(1.12, 0.18, tw + Vector3(0.0, 1.62, 0.0), Color(0.42, 0.34, 0.26), 12)
+			var cone := MeshInstance3D.new()
+			var cm2 := CylinderMesh.new()
+			cm2.top_radius = 0.06
+			cm2.bottom_radius = 1.34
+			cm2.height = 0.85
+			cm2.radial_segments = 12
+			cone.mesh = cm2
+			var cmat: StandardMaterial3D = StandardMaterial3D.new()
+			cmat.albedo_color = Color(0.30, 0.32, 0.36)
+			cmat.roughness = 0.8
+			cone.material_override = cmat
+			cone.position = tw + Vector3(0.0, 3.92, 0.0)
+			add_child(cone)
+			_tower_count += 1
+		if i % 19 == 7 and roof_y > 8.0:
+			var ch_pos: Vector3 = Vector3(cx + ox, roof_y + 0.8, cz + oz)
+			kit.box(Vector3(0.72, 1.6, 0.72), ch_pos, Color(0.55, 0.34, 0.28))
+			kit.box(Vector3(0.88, 0.16, 0.88), ch_pos + Vector3(0.0, 0.86, 0.0), Color(0.45, 0.38, 0.34))
+			_chimney_count += 1
+			if _chimney_count <= 3:
+				for pk in range(4):
+					var puff := MeshInstance3D.new()
+					puff.name = "ChimneySmoke"
+					puff.mesh = puff_mesh
+					var pmat: StandardMaterial3D = StandardMaterial3D.new()
+					pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					pmat.albedo_color = Color(0.82, 0.82, 0.84, 0.3)
+					pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+					puff.material_override = pmat
+					puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					add_child(puff)
+					_chimney_puffs.append({"node": puff, "mat": pmat, "base": ch_pos + Vector3(0.0, 0.95, 0.0), "phase": float(pk) * 0.25 + float(_chimney_count) * 0.13})
+		if i % 17 == 4 and roof_y > 8.0 and _garden_count < 7:
+			var gp: Vector3 = Vector3(cx + ox * 0.4, roof_y, cz + oz * 0.4)
+			for bk in range(3):
+				var by: float = -1.5 + float(bk) * 1.5
+				kit.box(Vector3(2.0, 0.42, 0.8), gp + Vector3(by * 0.4, 0.21, by), Color(0.45, 0.36, 0.28))
+				kit.box(Vector3(1.8, 0.5, 0.62), gp + Vector3(by * 0.4, 0.62, by), Color(0.30, 0.52, 0.26))
+			_garden_count += 1
+		if i % 11 == 3 and roof_y > 10.0 and _beacon_nodes.size() < 12:
+			var mast_base: Vector3 = Vector3(cx + ox * 0.7, roof_y, cz + oz * 0.7)
+			kit.cylinder(0.05, 3.4, mast_base + Vector3(0.0, 1.7, 0.0), Color(0.30, 0.31, 0.34), 6)
+			kit.box(Vector3(1.3, 0.05, 0.05), mast_base + Vector3(0.0, 2.7, 0.0), Color(0.30, 0.31, 0.34))
+			kit.box(Vector3(0.05, 0.05, 1.1), mast_base + Vector3(0.0, 3.05, 0.0), Color(0.30, 0.31, 0.34))
+			var beacon := MeshInstance3D.new()
+			beacon.name = "RoofBeacon"
+			beacon.mesh = _beacon_mesh
+			beacon.material_override = beacon_mat
+			beacon.position = mast_base + Vector3(0.0, 3.52, 0.0)
+			beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(beacon)
+			_beacon_nodes.append(beacon)
+		if roof_y > 9.0 and i % 13 == 6 and _escape_count < 6:
+			var ehit: Dictionary = WorldData.nearest_road(b.center, 60.0)
+			if not ehit.is_empty():
+				var erp: Vector2 = ehit["point"] as Vector2
+				var away: Vector2 = (b.center - erp).normalized()
+				var edge2: Vector2 = Vector2(clampf(b.center.x + away.x * 40.0, b.bounds.position.x + 0.4, b.bounds.end.x - 0.4), clampf(b.center.y + away.y * 40.0, b.bounds.position.y + 0.4, b.bounds.end.y - 0.4))
+				var eyaw: float = atan2(away.x, away.y)
+				var lvl: float = 3.2
+				var prev_top: Vector3 = Vector3(edge2.x, lvl, edge2.y) + Vector3(away.x, 0.0, away.y) * 0.55
+				kit.box(Vector3(2.3, 0.08, 0.95), prev_top, Color(0.24, 0.25, 0.27), Vector3(0.0, eyaw, 0.0))
+				while lvl + 3.4 < roof_y - 1.0:
+					var top2: Vector3 = prev_top + Vector3(away.x, 3.4, away.y) * 0.0 + Vector3(0.0, 3.4, 0.0)
+					top2.x += -away.y * 1.15
+					top2.z += away.x * 1.15
+					kit.box(Vector3(2.3, 0.08, 0.95), top2, Color(0.24, 0.25, 0.27), Vector3(0.0, eyaw, 0.0))
+					var stair_mid: Vector3 = (prev_top + top2) * 0.5
+					kit.box(Vector3(2.0, 0.06, 0.6), stair_mid, Color(0.24, 0.25, 0.27), Vector3(0.0, eyaw, 0.62))
+					prev_top = top2
+					lvl += 3.4
+				_escape_count += 1
+		if i % 9 == 4 and _sign_count < 14:
+			var shit: Dictionary = WorldData.nearest_road(b.center, 40.0)
+			if not shit.is_empty() and float(shit["distance"]) < 26.0:
+				var srp: Vector2 = shit["point"] as Vector2
+				var to_r: Vector2 = (srp - b.center).normalized()
+				var sedge: Vector2 = Vector2(clampf(b.center.x + to_r.x * 40.0, b.bounds.position.x + 0.3, b.bounds.end.x - 0.3), clampf(b.center.y + to_r.y * 40.0, b.bounds.position.y + 0.3, b.bounds.end.y - 0.3))
+				var sign_mi: MeshInstance3D = MeshInstance3D.new()
+				var sm := BoxMesh.new()
+				sm.size = Vector3(1.3, 0.78, 0.09)
+				sign_mi.mesh = sm
+				sign_mi.material_override = _sign_mats[_sign_count % _sign_mats.size()]
+				sign_mi.position = Vector3(sedge.x + to_r.x * 0.55, 3.45, sedge.y + to_r.y * 0.55)
+				sign_mi.rotation.y = atan2(-to_r.x, -to_r.y)
+				sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(sign_mi)
+				kit.box(Vector3(0.07, 0.07, 0.8), Vector3(sedge.x + to_r.x * 0.3, 3.85, sedge.y + to_r.y * 0.3), Color(0.25, 0.26, 0.28), Vector3(0.0, atan2(-to_r.x, -to_r.y), 0.0))
+				_sign_count += 1
+		if roof_y > 15.0 and i % 29 == 8 and _billboard_count < 6:
+			var bhit: Dictionary = WorldData.nearest_road(b.center, 50.0)
+			if not bhit.is_empty() and float(bhit["distance"]) < 42.0:
+				var brp: Vector2 = bhit["point"] as Vector2
+				var bdir: Vector2 = (brp - b.center).normalized()
+				var bedge: Vector2 = Vector2(clampf(b.center.x + bdir.x * 40.0, b.bounds.position.x + 0.3, b.bounds.end.x - 0.3), clampf(b.center.y + bdir.y * 40.0, b.bounds.position.y + 0.3, b.bounds.end.y - 0.3))
+				var bbmi: MeshInstance3D = MeshInstance3D.new()
+				var bbm := BoxMesh.new()
+				bbm.size = Vector3(6.4, 2.8, 0.18)
+				bbmi.mesh = bbm
+				bbmi.material_override = poster_mats[_billboard_count % 3]
+				bbmi.position = Vector3(bedge.x + bdir.x * 0.35, roof_y * 0.66, bedge.y + bdir.y * 0.35)
+				bbmi.rotation.y = atan2(-bdir.x, -bdir.y)
+				add_child(bbmi)
+				_billboard_count += 1
+	kit.commit(_roof_root(), 0.7, 0.25, true, "RooftopClutter")
+	if tallest >= 0 and tallest_h > 14.0:
+		_build_helipad(WorldData.buildings[tallest])
+	_build_scaffolding()
+
+
+func _roof_root() -> Node3D:
+	# Clutter above is committed into one merged node hanging off the game.
+	if has_node("RooftopClutterRoot"):
+		return get_node("RooftopClutterRoot") as Node3D
+	var root: Node3D = Node3D.new()
+	root.name = "RooftopClutterRoot"
+	add_child(root)
+	return root
+
+
+## Helipad disc, painted H and pulsing edge lights on the tallest tower.
+func _build_helipad(b: BuildingData) -> void:
+	var pad := MeshInstance3D.new()
+	var pm2 := CylinderMesh.new()
+	pm2.top_radius = 4.6
+	pm2.bottom_radius = 4.6
+	pm2.height = 0.07
+	pm2.radial_segments = 24
+	pad.mesh = pm2
+	var pad_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pad_mat.albedo_color = Color(0.23, 0.24, 0.27)
+	pad_mat.roughness = 0.9
+	pad.material_override = pad_mat
+	pad.position = Vector3(b.center.x, b.height + 0.04, b.center.y)
+	add_child(pad)
+	var hkit: MeshKit = MeshKit.new()
+	var hy: float = b.height + 0.10
+	hkit.box(Vector3(0.55, 0.03, 2.6), Vector3(b.center.x - 1.15, hy, b.center.y), Color(0.92, 0.92, 0.90))
+	hkit.box(Vector3(0.55, 0.03, 2.6), Vector3(b.center.x + 1.15, hy, b.center.y), Color(0.92, 0.92, 0.90))
+	hkit.box(Vector3(2.85, 0.03, 0.55), Vector3(b.center.x, hy, b.center.y), Color(0.92, 0.92, 0.90))
+	hkit.commit(_roof_root(), 0.8, 0.0, false, "HelipadMarking")
+	for ei in range(8):
+		var ea: float = float(ei) * TAU / 8.0
+		var lamp := MeshInstance3D.new()
+		lamp.name = "HelipadLight"
+		lamp.mesh = _beacon_mesh
+		lamp.material_override = _helipad_mat
+		lamp.position = Vector3(b.center.x + sin(ea) * 4.3, b.height + 0.18, b.center.y + cos(ea) * 4.3)
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(lamp)
+
+
+## One building under renovation wears scaffolding, a tarp and cones.
+func _build_scaffolding() -> void:
+	var target_b: BuildingData = null
+	var face_pt: Vector2 = Vector2.ZERO
+	var face_dir: Vector2 = Vector2.ZERO
+	for i in range(WorldData.buildings.size()):
+		var b: BuildingData = WorldData.buildings[i]
+		if b.height < 8.0 or b.height > 17.0:
+			continue
+		var hit: Dictionary = WorldData.nearest_road(b.center, 30.0)
+		if hit.is_empty() or float(hit["distance"]) > 22.0:
+			continue
+		target_b = b
+		face_pt = hit["point"] as Vector2
+		face_dir = (face_pt - b.center).normalized()
+		break
+	if target_b == null:
+		return
+	var b2: BuildingData = target_b
+	var edge2: Vector2 = Vector2(clampf(b2.center.x + face_dir.x * 40.0, b2.bounds.position.x + 0.4, b2.bounds.end.x - 0.4), clampf(b2.center.y + face_dir.y * 40.0, b2.bounds.position.y + 0.4, b2.bounds.end.y - 0.4))
+	var yaw: float = atan2(face_dir.x, face_dir.y)
+	var tang: Vector2 = Vector2(-face_dir.y, face_dir.x)
+	var kit: MeshKit = MeshKit.new()
+	var steel: Color = Color(0.62, 0.55, 0.38)
+	var plank: Color = Color(0.72, 0.60, 0.42)
+	for side: float in [-2.0, 0.0, 2.0]:
+		var base: Vector3 = Vector3(edge2.x + face_dir.x * 1.1 + tang.x * side, 0.0, edge2.y + face_dir.y * 1.1 + tang.y * side)
+		kit.cylinder(0.05, b2.height * 0.72, base + Vector3(0.0, b2.height * 0.36, 0.0), steel, 6)
+	for lvl in range(3):
+		var ly: float = 2.6 + float(lvl) * 3.1
+		if ly > b2.height - 0.6:
+			break
+		var mid: Vector3 = Vector3(edge2.x + face_dir.x * 1.1, ly, edge2.y + face_dir.y * 1.1)
+		kit.box(Vector3(4.6, 0.09, 0.9), mid, plank, Vector3(0.0, yaw + PI * 0.5, 0.0))
+		kit.box(Vector3(4.6, 0.07, 0.07), mid + Vector3(0.0, 0.95, 0.0), steel, Vector3(0.0, yaw + PI * 0.5, 0.0))
+	kit.box(Vector3(4.4, 2.4, 0.06), Vector3(edge2.x + face_dir.x * 1.35, 4.3, edge2.y + face_dir.y * 1.35), Color(0.20, 0.45, 0.80), Vector3(0.12, yaw, 0.0))
+	kit.box(Vector3(0.5, b2.height * 0.7, 0.08), Vector3(edge2.x + face_dir.x * 1.25 - tang.x * 2.4, b2.height * 0.35, edge2.y + face_dir.y * 1.25 - tang.y * 2.4), steel, Vector3(0.0, yaw, 0.0))
+	for ci in range(5):
+		var cp: Vector3 = Vector3(edge2.x + face_dir.x * (2.2 + float(ci % 2) * 0.8) + tang.x * (-2.4 + float(ci) * 1.2), 0.26, edge2.y + face_dir.y * (2.2 + float(ci % 2) * 0.8) + tang.y * (-2.4 + float(ci) * 1.2))
+		kit.cylinder(0.16, 0.52, cp, Color(0.92, 0.42, 0.16), 8)
+		kit.cylinder(0.17, 0.10, cp + Vector3(0.0, 0.10, 0.0), Color(0.94, 0.94, 0.92), 8)
+	kit.commit(_roof_root(), 0.75, 0.3, true, "Scaffolding")
+
+
+## Tower crane on a clear lot: lattice mast, jib, and a swinging load.
+func _build_crane() -> void:
+	var spots: Array[Vector2] = [RESPRAY_ANCHOR + Vector2(70.0, -95.0), RESPRAY_ANCHOR + Vector2(-85.0, -65.0), RESPRAY_ANCHOR + Vector2(125.0, 45.0), RESPRAY_ANCHOR + Vector2(-45.0, 115.0), RESPRAY_ANCHOR + Vector2(95.0, 125.0)]
+	var spot2: Vector2 = Vector2.ZERO
+	for cand: Vector2 in spots:
+		if WorldData.is_water(cand):
+			continue
+		var blocked: bool = false
+		for bi in range(WorldData.buildings.size()):
+			if WorldData.buildings[bi].bounds.grow(10.0).has_point(cand):
+				blocked = true
+				break
+		if blocked:
+			continue
+		var rhit: Dictionary = WorldData.nearest_road(cand, 30.0)
+		if not rhit.is_empty() and float(rhit["distance"]) < 15.0:
+			continue
+		spot2 = cand
+		break
+	if spot2 == Vector2.ZERO:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "TowerCrane"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = 0.7
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	var yel: Color = Color(0.92, 0.68, 0.18)
+	kit.box(Vector3(3.6, 0.8, 3.6), Vector3(0.0, 0.4, 0.0), Color(0.55, 0.55, 0.53))
+	for px: float in [-0.55, 0.55]:
+		for pz: float in [-0.55, 0.55]:
+			kit.box(Vector3(0.18, 26.0, 0.18), Vector3(px, 13.8, pz), yel)
+	for lvl in range(9):
+		var ly2: float = 2.5 + float(lvl) * 3.0
+		kit.box(Vector3(1.3, 0.14, 0.14), Vector3(0.0, ly2, -0.55), yel)
+		kit.box(Vector3(1.3, 0.14, 0.14), Vector3(0.0, ly2, 0.55), yel)
+		kit.box(Vector3(0.14, 0.14, 1.3), Vector3(-0.55, ly2, 0.0), yel)
+		kit.box(Vector3(0.14, 0.14, 1.3), Vector3(0.55, ly2, 0.0), yel)
+	kit.box(Vector3(0.34, 3.2, 0.34), Vector3(0.0, 28.2, 0.0), yel)
+	kit.box(Vector3(21.0, 0.24, 0.24), Vector3(9.5, 27.0, 0.0), yel)
+	kit.box(Vector3(21.0, 0.24, 0.24), Vector3(9.5, 27.0, 0.55), yel)
+	for seg in range(7):
+		var sx2: float = 2.5 + float(seg) * 3.0
+		kit.box(Vector3(0.12, 0.9, 0.12), Vector3(sx2, 26.6, 0.28), yel, Vector3(0.0, 0.0, 0.5))
+	kit.box(Vector3(7.5, 0.24, 0.24), Vector3(-4.2, 27.0, 0.0), yel)
+	kit.box(Vector3(1.4, 2.2, 1.2), Vector3(-7.6, 26.2, 0.0), Color(0.45, 0.45, 0.47))
+	kit.box(Vector3(1.5, 1.3, 1.3), Vector3(0.9, 26.1, 0.4), Color(0.20, 0.30, 0.38))
+	kit.box(Vector3(19.5, 0.07, 0.07), Vector3(9.6, 28.5, 0.14), Color(0.30, 0.30, 0.33), Vector3(0.0, 0.0, 0.105))
+	kit.box(Vector3(7.0, 0.07, 0.07), Vector3(-3.8, 28.3, 0.14), Color(0.30, 0.33, 0.36), Vector3(0.0, 0.0, -0.16))
+	kit.commit(root, 0.55, 0.4, true, "Crane")
+	_crane_pivot = Node3D.new()
+	_crane_pivot.name = "CraneLoadPivot"
+	_crane_pivot.position = Vector3(14.0, 26.9, 0.28)
+	root.add_child(_crane_pivot)
+	var ckit: MeshKit = MeshKit.new()
+	ckit.cylinder(0.035, 12.0, Vector3(0.0, -6.0, 0.0), Color(0.25, 0.25, 0.28), 5)
+	ckit.box(Vector3(6.0, 0.32, 0.32), Vector3(0.0, -12.4, -0.5), Color(0.45, 0.48, 0.52))
+	ckit.box(Vector3(6.0, 0.32, 0.32), Vector3(0.0, -12.4, 0.5), Color(0.45, 0.48, 0.52))
+	ckit.box(Vector3(6.0, 0.28, 0.28), Vector3(0.0, -12.05, 0.0), Color(0.50, 0.53, 0.57))
+	ckit.box(Vector3(0.14, 0.8, 1.3), Vector3(-1.8, -11.9, 0.0), Color(0.30, 0.30, 0.33))
+	ckit.box(Vector3(0.14, 0.8, 1.3), Vector3(1.8, -11.9, 0.0), Color(0.30, 0.30, 0.33))
+	ckit.commit(_crane_pivot, 0.5, 0.5, true, "SwingingLoad")
+	_crane_beacon_mat = MeshKit.glow_material(Color(1.0, 0.22, 0.18), 2.0)
+	var cb := MeshInstance3D.new()
+	cb.name = "CraneBeacon"
+	var cbm := SphereMesh.new()
+	cbm.radius = 0.22
+	cbm.height = 0.44
+	cbm.radial_segments = 8
+	cbm.rings = 5
+	cb.mesh = cbm
+	cb.material_override = _crane_beacon_mat
+	cb.position = Vector3(0.0, 29.95, 0.0)
+	cb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(cb)
+
+
+## Distant skyline silhouette ring and a mountain arc beyond the bay —
+## one merged draw call and a few shared-mesh cones, fog-softened.
+func _build_skyline() -> void:
+	var kit: MeshKit = MeshKit.new()
+	var tones: Array[Color] = [Color(0.17, 0.20, 0.26), Color(0.20, 0.23, 0.29), Color(0.14, 0.17, 0.22)]
+	for k in range(76):
+		var h1: float = _roof_hash(k, 5.0)
+		if h1 < 0.22:
+			continue
+		var ang: float = float(k) * TAU / 76.0 + (h1 - 0.5) * 0.05
+		var radius: float = 2320.0 + _roof_hash(k, 6.0) * 260.0
+		var hh: float = 14.0 + _roof_hash(k, 7.0) * _roof_hash(k, 7.0) * 46.0
+		var ww: float = 30.0 + _roof_hash(k, 8.0) * 36.0
+		var pos: Vector3 = Vector3(RESPRAY_ANCHOR.x + sin(ang) * radius, hh * 0.5 - 2.0, RESPRAY_ANCHOR.y + cos(ang) * radius)
+		kit.box(Vector3(ww, hh, ww * 0.8), pos, tones[k % 3], Vector3(0.0, ang, 0.0))
+		_skyline_boxes += 1
+	kit.commit(_roof_root(), 1.0, 0.0, false, "SkylineRing")
+	var mm: CylinderMesh = CylinderMesh.new()
+	mm.top_radius = 0.5
+	mm.bottom_radius = 300.0
+	mm.height = 210.0
+	mm.radial_segments = 7
+	var mmat: StandardMaterial3D = StandardMaterial3D.new()
+	mmat.albedo_color = Color(0.33, 0.39, 0.48)
+	mmat.roughness = 1.0
+	for k2 in range(7):
+		var ang2: float = deg_to_rad(115.0 + float(k2) * 17.0)
+		var mnt := MeshInstance3D.new()
+		mnt.name = "FarMountain"
+		mnt.mesh = mm
+		mnt.material_override = mmat
+		var rr: float = 2850.0 + _roof_hash(k2, 9.0) * 300.0
+		mnt.position = Vector3(RESPRAY_ANCHOR.x + sin(ang2) * rr, 60.0, RESPRAY_ANCHOR.y + cos(ang2) * rr)
+		mnt.scale = Vector3(1.0 + _roof_hash(k2, 10.0) * 0.7, 0.8 + _roof_hash(k2, 11.0) * 0.65, 1.0)
+		mnt.rotation.y = _roof_hash(k2, 12.0) * TAU
+		mnt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mnt)
+		_mountain_count += 1
+
+
+## Animate the rooftop pack: beacon wave, chimney smoke, sign pulse,
+## helipad lights and the crane's swinging load.
+func _update_rooftops(delta: float) -> void:
+	_roof_t += delta
+	for bi in range(_beacon_nodes.size()):
+		var bn: MeshInstance3D = _beacon_nodes[bi]
+		if bn != null:
+			var bs: float = 0.85 + 0.45 * (0.5 + 0.5 * sin(_roof_t * 2.2 - float(bi) * 0.65))
+			bn.scale = Vector3.ONE * bs
+	for pv: Variant in _chimney_puffs:
+		var pd: Dictionary = pv as Dictionary
+		var node: MeshInstance3D = pd["node"] as MeshInstance3D
+		var pmat2: StandardMaterial3D = pd["mat"] as StandardMaterial3D
+		var base: Vector3 = pd["base"] as Vector3
+		if node == null:
+			continue
+		var ph: float = float(pd["phase"])
+		var p: float = fmod(_roof_t * 0.14 + ph, 1.0)
+		node.position = base + Vector3(sin((ph + p) * 9.0) * 0.25 * p + p * 1.3, p * 2.7, cos((ph + p) * 7.0) * 0.18 * p)
+		var ps: float = 0.5 + p * 1.9
+		node.scale = Vector3.ONE * ps
+		if pmat2 != null:
+			pmat2.albedo_color = Color(0.82, 0.82, 0.84, (1.0 - p) * 0.34)
+	for mi in range(_sign_mats.size()):
+		_sign_mats[mi].emission_energy_multiplier = 1.7 + sin(_roof_t * 1.6 + float(mi) * 1.7) * 0.35
+	if _helipad_mat != null:
+		_helipad_mat.emission_energy_multiplier = 1.7 + sin(_roof_t * 2.6) * 0.8
+	if _crane_pivot != null:
+		_crane_pivot.rotation.z = sin(_roof_t * 0.5) * 0.05
+		_crane_pivot.rotation.x = sin(_roof_t * 0.37 + 1.0) * 0.03
+	if _crane_beacon_mat != null:
+		_crane_beacon_mat.emission_energy_multiplier = 1.2 + (0.5 + 0.5 * sin(_roof_t * 3.1)) * 1.6
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -8240,6 +8691,32 @@ func _selftest_tick(delta: float) -> void:
 						sf_min = minf(sf_min, _shack_flag.rotation.y)
 						sf_max = maxf(sf_max, _shack_flag.rotation.y)
 					shack_ok = sf_max - sf_min > 0.1
+				var ac_ok: bool = _ac_count >= 5
+				var roofs_ok: bool = _tower_count >= 2 and _beacon_nodes.size() >= 4 and _chimney_count >= 2
+				var chimney_ok: bool = not _chimney_puffs.is_empty() and _beacon_nodes.size() > 0
+				if chimney_ok:
+					var bk_min: float = _beacon_nodes[0].scale.x
+					var bk_max: float = bk_min
+					var puff0: MeshInstance3D = (_chimney_puffs[0] as Dictionary)["node"] as MeshInstance3D
+					var puff_min: float = puff0.position.y
+					var puff_max: float = puff_min
+					var crane_min: float = 0.0
+					var crane_max: float = 0.0
+					if _crane_pivot != null:
+						crane_min = _crane_pivot.rotation.z
+						crane_max = crane_min
+					for roof_step in range(10):
+						_update_rooftops(0.6)
+						bk_min = minf(bk_min, _beacon_nodes[0].scale.x)
+						bk_max = maxf(bk_max, _beacon_nodes[0].scale.x)
+						puff_min = minf(puff_min, puff0.position.y)
+						puff_max = maxf(puff_max, puff0.position.y)
+						if _crane_pivot != null:
+							crane_min = minf(crane_min, _crane_pivot.rotation.z)
+							crane_max = maxf(crane_max, _crane_pivot.rotation.z)
+					chimney_ok = bk_max - bk_min > 0.08 and puff_max - puff_min > 0.8 and crane_max - crane_min > 0.01
+				var gardensigns_ok: bool = _garden_count >= 2 and _sign_count >= 4 and _billboard_count >= 2 and _escape_count >= 2
+				var skyline_ok: bool = _skyline_boxes >= 35 and _mountain_count >= 4 and _crane_pivot != null
 				var intro_ok: bool = _intro_cam != null and _intro_layer != null and not _intro_active
 				var roadreset_ok: bool = false
 				var footreset_ok: bool = false
@@ -8496,11 +8973,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
