@@ -148,6 +148,8 @@ const MAX_FX: int = 44
 const MAX_FX_POOL: int = 24
 
 var paint_color: Color = Color(0.62, 0.07, 0.08)
+var paint_style: int = 0
+const PAINT_STYLE_NAMES: Array[String] = ["Stock", "Chrome", "Matte", "Pearl"]
 
 var throttle: float = 0.0
 var brake_input: float = 0.0
@@ -366,7 +368,7 @@ func _ready() -> void:
 
 	_body_instance = MeshInstance3D.new()
 	_body_instance.name = "Body"
-	_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+	_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 	_body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_body_instance)
 	_build_door()
@@ -1075,7 +1077,7 @@ func _refresh_body_damage(force: bool = false) -> void:
 		_pending_damage_bucket = -1
 		_damage_bucket = bucket
 		if _body_instance != null and is_instance_valid(_body_instance):
-			_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+			_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 			refresh_wet_paint()
 		return
 	if bucket == _damage_bucket and _pending_damage_bucket < 0:
@@ -1096,7 +1098,7 @@ func _update_damage_rebuild(delta: float) -> void:
 	_damage_bucket = _pending_damage_bucket
 	_pending_damage_bucket = -1
 	if _body_instance != null and is_instance_valid(_body_instance):
-		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+		_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 		refresh_wet_paint()
 
 
@@ -1169,7 +1171,8 @@ func refresh_wet_paint() -> void:
 	if pm == null:
 		return
 	var w: float = clampf(road_wetness, 0.0, 1.0)
-	pm.roughness = lerpf(0.26, 0.10, w)
+	var base_r: float = _paint_base_roughness()
+	pm.roughness = lerpf(base_r, base_r * 0.38, w)
 	pm.albedo_color = paint_color.darkened(0.18 * w)
 	pm.clearcoat_roughness = lerpf(0.08, 0.03, w)
 
@@ -1187,6 +1190,32 @@ func set_paint(color: Color) -> void:
 	damage = 0.0
 	_refresh_damage_state(true)
 	_build_door()
+
+
+## Base (dry) paint roughness for the current style.
+func _paint_base_roughness() -> float:
+	match paint_style:
+		1:
+			return 0.08
+		2:
+			return 0.92
+		3:
+			return 0.18
+	return 0.26
+
+
+## Apply a paint finish: 0 Stock, 1 Chrome, 2 Matte, 3 Pearl.
+func set_paint_style(style: int) -> void:
+	paint_style = clampi(style, 0, 3)
+	_refresh_damage_state(true)
+	_build_door()
+	refresh_wet_paint()
+
+
+## Advance to the next paint finish (respray fun) and name it.
+func cycle_paint_style() -> String:
+	set_paint_style((paint_style + 1) % 4)
+	return PAINT_STYLE_NAMES[paint_style]
 
 
 const MOD_MAX_LEVEL: int = 3

@@ -64,10 +64,40 @@ const LIP_IN_PROFILE: Array[Vector2] = [
 ]
 
 
-static func paint_material(paint: Color) -> StandardMaterial3D:
+static func paint_material(paint: Color, style: int = 0) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = paint
+	match style:
+		1:  # chrome
+			mat.metallic = 1.0
+			mat.roughness = 0.08
+			mat.clearcoat_enabled = false
+			mat.rim_enabled = true
+			mat.rim = 0.3
+			mat.rim_tint = 0.4
+			return mat
+		2:  # matte stealth
+			mat.metallic = 0.15
+			mat.roughness = 0.92
+			mat.clearcoat_enabled = false
+			mat.rim_enabled = true
+			mat.rim = 0.15
+			mat.rim_tint = 0.2
+			return mat
+		3:  # pearl
+			mat.metallic = 0.75
+			mat.roughness = 0.18
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 1.0
+			mat.clearcoat_roughness = 0.05
+			mat.emission_enabled = true
+			mat.emission = paint
+			mat.emission_energy_multiplier = 0.10
+			mat.rim_enabled = true
+			mat.rim = 0.7
+			mat.rim_tint = 0.6
+			return mat
 	mat.metallic = 0.55
 	mat.roughness = 0.26
 	mat.clearcoat_enabled = true
@@ -276,7 +306,7 @@ static func _radial_mask(size: int, color: Color, gain: float) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
+static func build_body(paint: Color, damage: float = 0.0, style: int = 0) -> ArrayMesh:
 	var paint_st: SurfaceTool = SurfaceTool.new()
 	var glass_st: SurfaceTool = SurfaceTool.new()
 	var trim_st: SurfaceTool = SurfaceTool.new()
@@ -357,7 +387,7 @@ static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var dmg: float = clampf(damage, 0.0, 100.0) / 100.0
 	var layers: Array = [
-		[paint_st, paint_material(paint)],
+		[paint_st, paint_material(paint, style)],
 		[glass_st, glass_material()],
 		[trim_st, trim_material()],
 		[chrome_st, chrome_material()],
