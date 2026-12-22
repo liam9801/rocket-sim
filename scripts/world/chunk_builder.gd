@@ -182,6 +182,9 @@ var flag_count: int = 0
 ## Window awnings and satellite dishes.
 var awn_count: int = 0
 var dish_count: int = 0
+## Sawtooth factory roofs and church spires.
+var saw_count: int = 0
+var spire_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1247,6 +1250,28 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			var dp_c: Vector2 = (f_a + f_b) * 0.5 - fdir_g * f_len * 0.42 + f_nrm * 0.14
 			_prop_box(Vector3(dp_c.x, height * 0.5, dp_c.y), Vector3(0.09, height, 0.09), fyaw_g, Color(0.32, 0.32, 0.33))
 			gutter_count += 1
+		# Church spire: square turret on the ridge with a steep
+		# slate cone and a gold finial spike.
+		if b.kind == 4 and height >= 11.0 and not pyramidal and span_u >= 6.0:
+			var vm_s: float = (min_v + max_v) * 0.5
+			var um_s: float = (min_u + max_u) * 0.5
+			var rise_s: float = clampf((span_v + 0.6) * 0.34, 0.9, 3.4)
+			var y_ridge_s: float = height + rise_s
+			var tur_c: Vector3 = _roof_point(u, v, um_s, vm_s, y_ridge_s + 0.35)
+			_prop_box(tur_c + Vector3(0.0, 0.55, 0.0), Vector3(1.25, 1.5, 1.25), atan2(-u.y, u.x), color.darkened(0.05))
+			var tw_s: float = 0.95
+			var apex_s: Vector3 = tur_c + Vector3(0.0, 3.35, 0.0)
+			var cone_cols: Color = Color(0.30, 0.32, 0.36)
+			var c00s: Vector3 = _roof_point(u, v, um_s - tw_s, vm_s - tw_s, y_ridge_s + 1.25)
+			var c10s: Vector3 = _roof_point(u, v, um_s + tw_s, vm_s - tw_s, y_ridge_s + 1.25)
+			var c11s: Vector3 = _roof_point(u, v, um_s + tw_s, vm_s + tw_s, y_ridge_s + 1.25)
+			var c01s: Vector3 = _roof_point(u, v, um_s - tw_s, vm_s + tw_s, y_ridge_s + 1.25)
+			_flat_tri(c00s, c10s, apex_s, cone_cols, Vector3(-v.x, 0.0, -v.y))
+			_flat_tri(c10s, c11s, apex_s, cone_cols, Vector3(u.x, 0.0, u.y))
+			_flat_tri(c11s, c01s, apex_s, cone_cols, Vector3(v.x, 0.0, v.y))
+			_flat_tri(c01s, c00s, apex_s, cone_cols, Vector3(-u.x, 0.0, -u.y))
+			_roof_cyl(u, v, um_s, vm_s, 0.035, y_ridge_s + 3.2, y_ridge_s + 3.75, 5, Color(0.85, 0.68, 0.20), Color(0.85, 0.68, 0.20))
+			spire_count += 1
 	else:
 		var fstyle: float = 6.0
 		if roof_hash < 0.30:
@@ -1258,14 +1283,38 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		if b.roof_color >= 0:
 			fstyle = _roof_color_style(_int_color(b.roof_color), true)
 		roof_uv = Vector2(-(fstyle + 1.0), 0.0)
-		var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
-		for i in range(0, tris.size() - 2, 3):
-			var p0: Vector2 = poly[tris[i]]
-			var p1: Vector2 = poly[tris[i + 1]]
-			var p2: Vector2 = poly[tris[i + 2]]
-			_tri(building_st,
-				Vector3(p0.x, height, p0.y), Vector3(p1.x, height, p1.y), Vector3(p2.x, height, p2.y),
-				Vector3.UP, roof_uv, roof_uv, roof_uv, color)
+		if b.roof_shape == 7 and span_u >= 8.0 and span_v >= 4.0:
+			# Sawtooth factory roof: repeating asymmetric teeth, pale
+			# metal slopes facing the light with steep glazed drops.
+			var n_teeth: int = clampi(int(span_v / 2.8), 1, 6)
+			var tooth_w: float = span_v / float(n_teeth)
+			var rise_t: float = clampf(tooth_w * 0.55, 0.8, 2.0)
+			var saw_uv: Vector2 = Vector2(-5.0, 0.0)
+			for tj in range(n_teeth):
+				var tv0: float = min_v + float(tj) * tooth_w
+				var tv1: float = tv0 + tooth_w
+				var tvp: float = tv1 - 0.20
+				var sa0: Vector3 = _roof_point(u, v, min_u - 0.15, tv0, height)
+				var sa1: Vector3 = _roof_point(u, v, max_u + 0.15, tv0, height)
+				var sp0: Vector3 = _roof_point(u, v, min_u - 0.15, tvp, height + rise_t)
+				var sp1: Vector3 = _roof_point(u, v, max_u + 0.15, tvp, height + rise_t)
+				var sb1: Vector3 = _roof_point(u, v, max_u + 0.15, tv1, height)
+				var sb0: Vector3 = _roof_point(u, v, min_u - 0.15, tv1, height)
+				_roof_quad(sa0, sa1, sp1, sp0, color, saw_uv)
+				_roof_quad(sp1, sp0, sb0, sb1, color, saw_uv)
+				var end_col: Color = color.darkened(0.10)
+				_flat_tri(sa0, sb0, sp0, end_col, Vector3(-u.x, 0.0, -u.y))
+				_flat_tri(sa1, sp1, sb1, end_col, Vector3(u.x, 0.0, u.y))
+			saw_count += 1
+		else:
+			var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
+			for i in range(0, tris.size() - 2, 3):
+				var p0: Vector2 = poly[tris[i]]
+				var p1: Vector2 = poly[tris[i + 1]]
+				var p2: Vector2 = poly[tris[i + 2]]
+				_tri(building_st,
+					Vector3(p0.x, height, p0.y), Vector3(p1.x, height, p1.y), Vector3(p2.x, height, p2.y),
+					Vector3.UP, roof_uv, roof_uv, roof_uv, color)
 		_build_roof_clutter(b, poly, height, area, color, u, v, min_u, max_u, min_v, max_v, wall_hash)
 
 	# oriented collision box
