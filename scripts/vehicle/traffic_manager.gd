@@ -1809,6 +1809,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.25:
 		kit.box(Vector3(0.85, 0.035, 0.75), Vector3(0.0, roof_top + 0.045, cabin_z - 0.15), Color(0.09, 0.10, 0.12))
 		body.set_meta("sunroof", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		kit.box(Vector3(1.30, 0.34, 0.04), Vector3(0.0, cabin_y + cabin_h * 0.10, cabin_z + cabin_len * 0.5 + 0.03), Color(0.08, 0.09, 0.11), Vector3(0.22, 0.0, 0.0))
+		body.set_meta("rear_tint", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
