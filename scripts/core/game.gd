@@ -6548,7 +6548,7 @@ func _update_trawler(delta: float) -> void:
 func _build_glasshouse() -> void:
 	if _pigeon_home == Vector3.ZERO:
 		return
-	var spot2: Vector2 = _pigeon_home + Vector2(-9.0, 16.0)
+	var spot2: Vector2 = Vector2(_pigeon_home.x - 9.0, _pigeon_home.z + 16.0)
 	if WorldData.is_water(spot2):
 		return
 	var gy: float = WorldData.driving_surface_height(spot2)
