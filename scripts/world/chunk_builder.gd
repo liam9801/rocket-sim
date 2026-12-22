@@ -224,6 +224,9 @@ var parkedcar_count: int = 0
 ## Newspaper boxes and speed humps.
 var newsbox_count: int = 0
 var hump_count: int = 0
+## Painted bike and bus lanes.
+var bikelane_count: int = 0
+var buslane_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -313,6 +316,15 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 			continue
 		_ribbon(road_st, pts, ys, -half, half, lift, surface_color)
 		_build_junction_paint(road, pts, half, lift)
+		if road.road_class >= 4 and not road.is_bridge:
+			var lane_col: Color = Color(0.22, 0.52, 0.30)
+			_ribbon(flat_st, pts, ys, half - 2.4, half - 1.0, lift + 0.015, lane_col)
+			_ribbon(flat_st, pts, ys, -half + 1.0, -half + 2.4, lift + 0.015, lane_col)
+			bikelane_count += 1
+		if road.road_class >= 5 and not road.is_bridge:
+			var bus_col: Color = Color(0.55, 0.25, 0.20)
+			_ribbon(flat_st, pts, ys, half - 4.6, half - 1.6, lift + 0.018, bus_col)
+			buslane_count += 1
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
