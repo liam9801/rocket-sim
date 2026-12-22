@@ -1768,6 +1768,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.cylinder(0.065, cabin_len - 0.9, Vector3(0.93, roof_top - 0.28, cabin_z), Color(0.78, 0.79, 0.80), 10, Vector3(PI * 0.5, 0.0, 0.0))
 		kit.box(Vector3(0.03, 0.16, cabin_len - 1.0), Vector3(0.97, roof_top - 0.42, cabin_z), Color(0.60, 0.62, 0.65))
 		body.set_meta("side_awning", true)
+	if (style == 4 or style == 12) and randf() < 0.40:
+		for mx_m2: float in [-0.78, 0.78]:
+			kit.box(Vector3(0.34, 0.30, 0.04), Vector3(mx_m2, wheel_r + 0.02, half_len - 0.55), dark)
+		body.set_meta("mud_flaps", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
