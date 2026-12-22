@@ -94,6 +94,16 @@ var _lamp_pool_mat: StandardMaterial3D = null
 var _lamp_ind_mat: StandardMaterial3D = null
 var _lamp_t: float = 0.0
 var _horn_cd_global: float = 0.0
+var _shard_pool: Array[Dictionary] = []
+var _puff_pool: Array[Dictionary] = []
+var _fx_ready: bool = false
+var _fx_glass_mesh: PrismMesh = null
+var _fx_debris_mesh: BoxMesh = null
+var _fx_puff_mesh: SphereMesh = null
+var _fx_glass_mat: StandardMaterial3D = null
+var _fx_debris_mat: StandardMaterial3D = null
+var _fx_smoke_mat: StandardMaterial3D = null
+var _fx_dust_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -222,6 +232,176 @@ static func hit_spin_rate(body_xf: Transform3D, hit_point: Vector3, rel: Vector3
 
 ## Set the hit car free: it becomes a dynamic rigid body with the shove from
 ## the crash, so it slides, spins and gets pushed again on later hits.
+## Pooled crash debris and smoke for NPC cars: the same
+## language as the player car's crash detail, shared fleet-wide.
+func _ensure_traffic_fx() -> void:
+	if _fx_ready:
+		return
+	_fx_ready = true
+	_fx_glass_mesh = PrismMesh.new()
+	_fx_glass_mesh.size = Vector3(0.10, 0.02, 0.14)
+	_fx_debris_mesh = BoxMesh.new()
+	_fx_debris_mesh.size = Vector3(0.16, 0.05, 0.20)
+	_fx_puff_mesh = SphereMesh.new()
+	_fx_puff_mesh.radius = 0.5
+	_fx_puff_mesh.height = 1.0
+	_fx_puff_mesh.radial_segments = 8
+	_fx_puff_mesh.rings = 5
+	_fx_glass_mat = StandardMaterial3D.new()
+	_fx_glass_mat.albedo_color = Color(0.65, 0.82, 0.95, 0.75)
+	_fx_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_glass_mat.roughness = 0.15
+	_fx_glass_mat.metallic = 0.4
+	_fx_debris_mat = StandardMaterial3D.new()
+	_fx_debris_mat.albedo_color = Color(0.16, 0.16, 0.18)
+	_fx_debris_mat.roughness = 0.7
+	_fx_smoke_mat = StandardMaterial3D.new()
+	_fx_smoke_mat.albedo_color = Color(0.25, 0.25, 0.27, 0.42)
+	_fx_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fx_smoke_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_fx_dust_mat = StandardMaterial3D.new()
+	_fx_dust_mat.albedo_color = Color(0.55, 0.48, 0.36, 0.38)
+	_fx_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fx_dust_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for i in range(22):
+		var sh := MeshInstance3D.new()
+		sh.mesh = _fx_glass_mesh if i < 14 else _fx_debris_mesh
+		sh.material_override = _fx_glass_mat if i < 14 else _fx_debris_mat
+		sh.top_level = true
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sh.visible = false
+		add_child(sh)
+		_shard_pool.append({"node": sh, "vel": Vector3.ZERO, "axis": Vector3.UP, "spin": 0.0, "life": 0.0, "max_life": 1.0, "size": 1.0})
+	for j in range(26):
+		var pf := MeshInstance3D.new()
+		pf.mesh = _fx_puff_mesh
+		pf.material_override = _fx_smoke_mat
+		pf.top_level = true
+		pf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pf.visible = false
+		add_child(pf)
+		_puff_pool.append({"node": pf, "vel": Vector3.ZERO, "life": 0.0, "max_life": 1.0, "size": 1.0, "grow": 2.0})
+
+
+## Shards and dust at an NPC impact, plus lasting damage lean.
+func _traffic_hit_fx(entry: Dictionary, point: Vector3, closing: float) -> void:
+	_ensure_traffic_fx()
+	var strength: float = clampf(closing, 1.0, 28.0)
+	entry["dmg"] = clampf(float(entry.get("dmg", 0.0)) + strength * 0.055, 0.0, 1.0)
+	var side_sign: float = 1.0 if randf() < 0.5 else -1.0
+	entry["dmg_lean"] = clampf(float(entry.get("dmg_lean", 0.0)) + side_sign * strength * 0.004, -0.13, 0.13)
+	var n: int = clampi(int(strength * 0.5), 3, 10)
+	var spawned: int = 0
+	for shv: Dictionary in _shard_pool:
+		if spawned >= n:
+			break
+		var sn: MeshInstance3D = shv["node"] as MeshInstance3D
+		if sn == null or not is_instance_valid(sn) or sn.visible:
+			continue
+		var debris: bool = sn.mesh == _fx_debris_mesh
+		if debris and strength < 10.0:
+			continue
+		var ang: float = randf() * TAU
+		var outv: Vector3 = Vector3(cos(ang), 0.0, sin(ang)) * randf_range(1.0, 3.2)
+		shv["vel"] = outv + Vector3.UP * randf_range(1.8, 3.6)
+		shv["axis"] = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+		shv["spin"] = randf_range(4.0, 11.0)
+		shv["life"] = 0.0
+		shv["max_life"] = randf_range(0.9, 1.6)
+		shv["size"] = randf_range(0.7, 1.5)
+		sn.global_position = point
+		sn.scale = Vector3.ONE * float(shv["size"])
+		sn.visible = true
+		spawned += 1
+	for ci in range(3):
+		_traffic_puff(point + Vector3(randf_range(-0.4, 0.4), 0.15, randf_range(-0.4, 0.4)), Vector3(randf_range(-0.7, 0.7), randf_range(0.4, 1.0), randf_range(-0.7, 0.7)), randf_range(0.35, 0.55), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
+
+
+## One pooled puff (smoke or dust) at a world position.
+func _traffic_puff(pos: Vector3, vel: Vector3, size: float, mat: Material, ttl: float, grow: float) -> void:
+	_ensure_traffic_fx()
+	for pv: Dictionary in _puff_pool:
+		var pn: MeshInstance3D = pv["node"] as MeshInstance3D
+		if pn == null or not is_instance_valid(pn) or pn.visible:
+			continue
+		pn.material_override = mat
+		pn.global_position = pos
+		pn.scale = Vector3.ONE * size
+		pn.visible = true
+		pv["vel"] = vel
+		pv["life"] = 0.0
+		pv["max_life"] = ttl
+		pv["size"] = size
+		pv["grow"] = grow
+		return
+
+
+## Integrate pooled NPC crash FX; damaged cars trail engine smoke.
+func _update_traffic_fx(delta: float) -> void:
+	if not _fx_ready:
+		return
+	for shv: Dictionary in _shard_pool:
+		var sn2: Node3D = shv["node"] as Node3D
+		if sn2 == null or not is_instance_valid(sn2) or not sn2.visible:
+			continue
+		var life2: float = float(shv["life"]) + delta
+		shv["life"] = life2
+		var vel2: Vector3 = shv["vel"] as Vector3
+		vel2.y -= 6.5 * delta
+		var gp: Vector3 = sn2.global_position + vel2 * delta
+		var floor_y: float = WorldData.driving_surface_height(Vector2(gp.x, gp.z)) + 0.05
+		if gp.y < floor_y and vel2.y < 0.0:
+			gp.y = floor_y
+			vel2.y *= -0.35
+			vel2.x *= 0.7
+			vel2.z *= 0.7
+		shv["vel"] = vel2
+		sn2.global_position = gp
+		sn2.rotate_object_local(shv["axis"] as Vector3, float(shv["spin"]) * delta)
+		var remain2: float = float(shv["max_life"]) - life2
+		if remain2 <= 0.0:
+			sn2.visible = false
+		elif remain2 < 0.25:
+			sn2.scale = Vector3.ONE * float(shv["size"]) * (remain2 / 0.25)
+	for pv2: Dictionary in _puff_pool:
+		var pn2: Node3D = pv2["node"] as Node3D
+		if pn2 == null or not is_instance_valid(pn2) or not pn2.visible:
+			continue
+		var plife: float = float(pv2["life"]) + delta
+		pv2["life"] = plife
+		var pvel: Vector3 = pv2["vel"] as Vector3
+		pvel.y += 0.55 * delta
+		pvel *= maxf(0.0, 1.0 - 1.6 * delta)
+		pv2["vel"] = pvel
+		pn2.global_position += pvel * delta
+		var prem: float = float(pv2["max_life"]) - plife
+		if prem <= 0.0:
+			pn2.visible = false
+			continue
+		var psize: float = float(pv2["size"]) * (1.0 + float(pv2["grow"]) * (plife / maxf(float(pv2["max_life"]), 0.01)))
+		if prem < 0.3:
+			psize *= prem / 0.3
+		pn2.scale = Vector3.ONE * psize
+	for entry2: Dictionary in _cars:
+		var dmg2: float = float(entry2.get("dmg", 0.0))
+		if dmg2 < 0.4:
+			continue
+		var active2: bool = bool(entry2.get("free", false)) or bool(entry2.get("wreck", false)) or dmg2 > 0.75
+		if not active2:
+			continue
+		var st2: float = float(entry2.get("smoke_t", 0.0)) - delta
+		if st2 > 0.0:
+			entry2["smoke_t"] = st2
+			continue
+		entry2["smoke_t"] = randf_range(0.18, 0.4)
+		var bd2: RigidBody3D = entry2["body"] as RigidBody3D
+		if bd2 != null and is_instance_valid(bd2):
+			var hood2: Vector3 = bd2.global_position + Vector3(0.0, 0.95, 0.0) - bd2.global_transform.basis.z * 0.9
+			_traffic_puff(hood2, Vector3(randf_range(-0.2, 0.2), randf_range(0.7, 1.2), randf_range(-0.2, 0.2)), randf_range(0.3, 0.45), _fx_smoke_mat, randf_range(0.9, 1.4), 1.6)
+
+
 func _release_hit(entry: Dictionary) -> void:
 	var pend: Dictionary = entry.get("pending", {}) as Dictionary
 	entry.erase("pending")
@@ -257,6 +437,7 @@ func _release_hit(entry: Dictionary) -> void:
 	entry["stuck_time"] = 0.0
 	entry["world_pos"] = Vector2(body.global_position.x, body.global_position.z)
 	crashed.emit(clampf(closing, 2.0, 22.0))
+	_traffic_hit_fx(entry, pend.get("point", Vector3.ZERO) as Vector3, closing)
 
 
 ## A hit car coasts as a rigid body. When it slows down it either rejoins the
@@ -275,6 +456,11 @@ func _drive_free(entry: Dictionary, delta: float) -> void:
 		return
 	var speed: float = Vector2(body.linear_velocity.x, body.linear_velocity.z).length()
 	entry["free_time"] = float(entry["free_time"]) + delta
+	var prev_spd: float = float(entry.get("free_prev_speed", speed))
+	if prev_spd - speed > 5.0 and float(entry.get("hit_cd", 0.0)) <= 0.0:
+		entry["hit_cd"] = 0.7
+		_traffic_hit_fx(entry, pos + Vector3.UP * 0.6, prev_spd - speed)
+	entry["free_prev_speed"] = speed
 	if speed < FREE_SETTLE_SPEED:
 		entry["settle_time"] = float(entry["settle_time"]) + delta
 	else:
@@ -437,6 +623,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		keep.append(entry)
 	_cars = keep
+	_update_traffic_fx(delta)
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
 	# At night the streets quieten a little, GTA-style (never fully empty).
 	var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
@@ -741,6 +928,9 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"paint": paint,
 		"style": style,
 		"stuck_time": 0.0,
+		"dmg": 0.0,
+		"dmg_lean": 0.0,
+		"smoke_t": 0.0,
 		"world_pos": Vector2.ZERO,
 	}
 	_cars.append(entry)
@@ -1072,6 +1262,7 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 		lean_target = clampf(delta_yaw * 0.35, -0.07, 0.07)
 	lean = lerpf(lean, lean_target, clampf(1.0 - exp(-8.0 * delta), 0.0, 1.0))
 	entry["lean"] = lean
+	lean += float(entry.get("dmg_lean", 0.0))
 	entry["turning"] = absf(delta_yaw) > 0.30
 	entry["turn_sign"] = signf(delta_yaw)
 	var basis: Basis = Basis(Vector3.UP, float(entry["yaw"]))
