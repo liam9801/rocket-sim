@@ -530,17 +530,19 @@ func _process(delta: float) -> void:
 			if tmat != null:
 				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
 			var ind_on: float = 0.0
+			if bool(entry.get("hazards", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
+				ind_on = 0.95
 			if bool(entry.get("turning", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
 				ind_on = 0.95
 			var tsign: float = float(entry.get("turn_sign", 0.0))
 			if car_body.has_meta("ind_l_mat"):
 				var lmat: StandardMaterial3D = car_body.get_meta("ind_l_mat") as StandardMaterial3D
 				if lmat != null:
-					lmat.albedo_color.a = ind_on if tsign > 0.0 else 0.0
+					lmat.albedo_color.a = ind_on if (tsign > 0.0 or bool(entry.get("hazards", false))) else 0.0
 			if car_body.has_meta("ind_r_mat"):
 				var rmat: StandardMaterial3D = car_body.get_meta("ind_r_mat") as StandardMaterial3D
 				if rmat != null:
-					rmat.albedo_color.a = ind_on if tsign < 0.0 else 0.0
+					rmat.albedo_color.a = ind_on if (tsign < 0.0 or bool(entry.get("hazards", false))) else 0.0
 			if car_body.has_meta("beacon_l_mat"):
 				var bph: float = fmod(float(Time.get_ticks_msec()) * 0.001 * 2.6, 1.0)
 				var blm: StandardMaterial3D = car_body.get_meta("beacon_l_mat") as StandardMaterial3D
@@ -749,6 +751,9 @@ func _build_parked() -> void:
 			continue
 		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
 		var style: int = [0, 1, 2, 3, 4, 7][(placed * 7) % 6]
+		if placed % 6 == 5:
+			style = 4  # delivery panel van, hazards on below
+			paint = Color(0.88, 0.88, 0.86)
 		var body: RigidBody3D = _build_car(paint, style)
 		add_child(body)
 		var direction: float = _pick_spawn_direction(road, offset)
@@ -779,6 +784,7 @@ func _build_parked() -> void:
 			"stuck_time": 0.0,
 			"world_pos": Vector2.ZERO,
 			"parked": true,
+			"hazards": placed % 6 == 5,
 		}
 		_cars.append(entry)
 		_place(entry, 0.016, true)
