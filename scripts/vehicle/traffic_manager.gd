@@ -1801,6 +1801,11 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.26, 0.07, 0.05), Vector3(0.0, top_y + 0.47, half_len - 0.38), Color(0.30, 0.34, 0.22))
 		kit.cylinder(0.04, 0.07, Vector3(-0.12, top_y + 0.46, half_len - 0.38), Color(0.22, 0.24, 0.18), 8)
 		body.set_meta("jerry_can", true)
+	if (style == 1 or style == 3) and randf() < 0.30:
+		kit.box(Vector3(1.35, 0.16, 0.30), Vector3(0.0, body_y - body_h * 0.42, half_len - 0.05), dark, Vector3(0.25, 0.0, 0.0))
+		for fx_d2: float in [-0.45, -0.15, 0.15, 0.45]:
+			kit.box(Vector3(0.04, 0.14, 0.26), Vector3(fx_d2, body_y - body_h * 0.44, half_len - 0.02), dark, Vector3(0.25, 0.0, 0.0))
+		body.set_meta("diffuser", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
