@@ -160,6 +160,19 @@ var _flock_t: float = 0.0
 var _mists: Array[Dictionary] = []
 var _mist_mat: StandardMaterial3D = null
 var _mist_override: float = -1.0
+var _devil: Node3D = null
+var _devil_spin: Node3D = null
+var _devil_pos: Vector2 = Vector2.ZERO
+var _devil_heading: float = 0.0
+var _devil_t: float = 0.0
+var _motes: Array[Dictionary] = []
+var _mote_t: float = 0.0
+var _seaplane: Node3D = null
+var _plane_prop: Node3D = null
+var _plane_t: float = 0.0
+var _glider: Node3D = null
+var _glider_pilot: Node3D = null
+var _glider_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -563,6 +576,10 @@ func _build_world_life() -> void:
 	_build_leaves()
 	_build_flock()
 	_build_mist()
+	_build_dust_devil()
+	_build_motes()
+	_build_seaplane()
+	_build_paraglider()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -874,6 +891,10 @@ func _physics_process(_delta: float) -> void:
 	_update_leaves(_delta)
 	_update_flock(_delta)
 	_update_mist(_delta)
+	_update_dust_devil(_delta)
+	_update_motes(_delta)
+	_update_seaplane(_delta)
+	_update_paraglider(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -4213,6 +4234,228 @@ func _update_mist(delta: float) -> void:
 		node.rotation.y = float(wispd["phase"]) + f * 2.0
 
 
+## A dust devil wandering the open ground west of Bay Street: a
+## leaning funnel of spinning dusty cones that roams and reforms.
+func _build_dust_devil() -> void:
+	_devil_pos = RESPRAY_ANCHOR + Vector2(-260.0, 180.0)
+	_devil = Node3D.new()
+	_devil.name = "DustDevil"
+	add_child(_devil)
+	_devil_spin = Node3D.new()
+	_devil_spin.name = "Spin"
+	_devil.add_child(_devil_spin)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.78, 0.68, 0.52, 0.20)
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in range(3):
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.1 + float(i) * 1.5
+		cm.bottom_radius = 0.55 + float(i) * 1.1
+		cm.height = 4.2
+		cm.radial_segments = 12
+		cm.cap_top = false
+		cm.cap_bottom = false
+		cone.mesh = cm
+		cone.material_override = mat
+		cone.position = Vector3(0.0, 2.1 + float(i) * 3.6, 0.0)
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_devil_spin.add_child(cone)
+	_update_dust_devil(0.0)
+
+
+## Roam, lean into the wander, and keep off the water.
+func _update_dust_devil(delta: float) -> void:
+	if _devil == null:
+		return
+	_devil_t += delta
+	_devil_heading += sin(_devil_t * 0.23) * delta * 0.6
+	var stepv: Vector2 = Vector2(cos(_devil_heading), sin(_devil_heading)) * 6.5 * delta
+	var nxt: Vector2 = _devil_pos + stepv
+	if not WorldData.is_water(nxt) and nxt.distance_to(RESPRAY_ANCHOR) < 520.0:
+		_devil_pos = nxt
+	else:
+		_devil_heading += PI * 0.6
+	var gy: float = WorldData.driving_surface_height(_devil_pos)
+	_devil.position = Vector3(_devil_pos.x, gy, _devil_pos.y)
+	_devil.rotation.z = 0.10 + sin(_devil_t * 0.8) * 0.05
+	_devil.rotation.x = cos(_devil_t * 0.6) * 0.06
+	if _devil_spin != null:
+		_devil_spin.rotation.y += delta * 7.0
+		var pulse: float = 1.0 + sin(_devil_t * 1.7) * 0.18
+		_devil_spin.scale = Vector3(pulse, 1.0, pulse)
+
+
+## Pollen and dust motes drifting in the sun over the plaza: tiny
+## bright specks that catch the light as they float past.
+func _build_motes() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var mote_mesh := SphereMesh.new()
+	mote_mesh.radius = 0.035
+	mote_mesh.height = 0.07
+	mote_mesh.radial_segments = 6
+	mote_mesh.rings = 3
+	var mat: StandardMaterial3D = MeshKit.glow_material(Color(1.0, 0.95, 0.78), 1.6)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1123
+	for i in range(36):
+		var mote: MeshInstance3D = MeshInstance3D.new()
+		mote.mesh = mote_mesh
+		mote.material_override = mat
+		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(1.0, 15.0)
+		mote.position = _pigeon_home + Vector3(cos(ang) * rad, rng.randf_range(0.3, 3.2), sin(ang) * rad)
+		add_child(mote)
+		_motes.append({"node": mote, "phase": rng.randf_range(0.0, TAU), "home": mote.position})
+
+
+## Motes wander on tiny loops; they only shine while the sun is up.
+func _update_motes(delta: float) -> void:
+	if _motes.is_empty():
+		return
+	_mote_t += delta
+	for mote_v: Variant in _motes:
+		var moted: Dictionary = mote_v as Dictionary
+		var node: MeshInstance3D = moted["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var phase: float = float(moted["phase"])
+		var home: Vector3 = moted["home"] as Vector3
+		node.position = home + Vector3(sin(_mote_t * 0.7 + phase) * 0.9 + _mote_t * 0.0, sin(_mote_t * 0.9 + phase * 2.0) * 0.5, cos(_mote_t * 0.6 + phase) * 0.9)
+
+
+## A yellow seaplane working the bay: high circuits, a descent to the
+## water, a long skim along the ferry route, then away again.
+func _build_seaplane() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_seaplane = Node3D.new()
+	_seaplane.name = "Seaplane"
+	add_child(_seaplane)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.5, 1.3, 7.6), Vector3(0.0, 0.0, 0.4), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(1.3, 1.05, 1.4), Vector3(0.0, 0.55, 2.6), Color(0.25, 0.40, 0.60))
+	kit.box(Vector3(9.5, 0.16, 1.5), Vector3(0.0, 0.95, 0.9), Color(0.92, 0.92, 0.94))
+	kit.box(Vector3(0.14, 1.5, 1.1), Vector3(0.0, 0.65, 4.15), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(3.0, 0.12, 0.9), Vector3(0.0, 0.25, 4.0), Color(0.92, 0.92, 0.94))
+	kit.cylinder(0.16, 5.2, Vector3(-0.85, -1.05, 0.6), Color(0.30, 0.30, 0.33), 8, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.cylinder(0.16, 5.2, Vector3(0.85, -1.05, 0.6), Color(0.30, 0.30, 0.33), 8, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.commit(_seaplane, 0.5, 0.15, false, "Fuselage")
+	_plane_prop = Node3D.new()
+	_plane_prop.name = "Prop"
+	_plane_prop.position = Vector3(0.0, 0.0, -3.55)
+	_seaplane.add_child(_plane_prop)
+	var pkit: MeshKit = MeshKit.new()
+	pkit.box(Vector3(0.18, 2.3, 0.06), Vector3.ZERO, Color(0.20, 0.20, 0.22))
+	pkit.commit(_plane_prop, 0.5, 0.0, false, "Blades")
+	_update_seaplane(0.0)
+
+
+## Fly the circuit: circle high, descend, skim the route, climb away.
+func _update_seaplane(delta: float) -> void:
+	if _seaplane == null or _ferry_a == Vector3.ZERO:
+		return
+	_plane_t += delta
+	if _plane_prop != null:
+		_plane_prop.rotation.z += delta * 42.0
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, 0.5)
+	var period: float = 105.0
+	var u: float = fmod(_plane_t, period) / period
+	var pos: Vector3 = centre
+	if u < 0.55:
+		var ang: float = u / 0.55 * TAU
+		pos = centre + Vector3(cos(ang) * 900.0, 175.0 + sin(ang * 2.0) * 12.0, sin(ang) * 900.0)
+	elif u < 0.72:
+		var v: float = (u - 0.55) / 0.17
+		var sm: float = v * v * (3.0 - 2.0 * v)
+		var from_p: Vector3 = centre + Vector3(900.0, 175.0, 0.0)
+		var to_p: Vector3 = _ferry_a + Vector3(0.0, 1.6, 0.0)
+		pos = from_p.lerp(to_p, sm)
+	elif u < 0.88:
+		var v2: float = (u - 0.72) / 0.16
+		pos = _ferry_a.lerp(_ferry_b, v2) + Vector3(0.0, 1.6, 0.0)
+	else:
+		var v3: float = (u - 0.88) / 0.12
+		var sm3: float = v3 * v3 * (3.0 - 2.0 * v3)
+		var from_p3: Vector3 = _ferry_b + Vector3(0.0, 1.6, 0.0)
+		var to_p3: Vector3 = centre + Vector3(900.0, 175.0, 0.0)
+		pos = from_p3.lerp(to_p3, sm3)
+	var ahead: Vector3 = pos
+	var saved_t: float = _plane_t
+	_plane_t = saved_t + 0.35
+	var u2: float = fmod(_plane_t, period) / period
+	if u2 < 0.55:
+		var ang2: float = u2 / 0.55 * TAU
+		ahead = centre + Vector3(cos(ang2) * 900.0, 175.0 + sin(ang2 * 2.0) * 12.0, sin(ang2) * 900.0)
+	elif u2 < 0.72:
+		var w: float = (u2 - 0.55) / 0.17
+		var smw: float = w * w * (3.0 - 2.0 * w)
+		ahead = (centre + Vector3(900.0, 175.0, 0.0)).lerp(_ferry_a + Vector3(0.0, 1.6, 0.0), smw)
+	elif u2 < 0.88:
+		ahead = _ferry_a.lerp(_ferry_b, (u2 - 0.72) / 0.16) + Vector3(0.0, 1.6, 0.0)
+	else:
+		var w3: float = (u2 - 0.88) / 0.12
+		var smw3: float = w3 * w3 * (3.0 - 2.0 * w3)
+		ahead = (_ferry_b + Vector3(0.0, 1.6, 0.0)).lerp(centre + Vector3(900.0, 175.0, 0.0), smw3)
+	_plane_t = saved_t
+	var dirv: Vector3 = ahead - pos
+	if dirv.length() > 0.01:
+		_seaplane.rotation.y = atan2(-dirv.x, -dirv.z)
+		_seaplane.rotation.x = clampf(-dirv.y / maxf(dirv.length(), 0.01), -0.35, 0.35)
+	_seaplane.position = pos
+
+
+## A paraglider drifting lazy circles off the beach: rainbow canopy,
+## pilot swinging gently beneath on the lines.
+func _build_paraglider() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	_glider = Node3D.new()
+	_glider.name = "Paraglider"
+	add_child(_glider)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(4.6, 0.10, 1.35), Vector3.ZERO, Color(0.90, 0.45, 0.20))
+	kit.box(Vector3(1.5, 0.09, 1.25), Vector3(-2.2, 0.28, 0.0), Color(0.95, 0.75, 0.25), Vector3(0.0, 0.0, 0.35))
+	kit.box(Vector3(1.5, 0.09, 1.25), Vector3(2.2, 0.28, 0.0), Color(0.25, 0.55, 0.85), Vector3(0.0, 0.0, -0.35))
+	kit.commit(_glider, 0.6, 0.0, false, "Canopy")
+	_glider_pilot = Node3D.new()
+	_glider_pilot.name = "Pilot"
+	_glider_pilot.position = Vector3(0.0, -3.1, 0.0)
+	_glider.add_child(_glider_pilot)
+	var pilot: PedMesh = PedMesh.new()
+	pilot.setup(Color(0.75, 0.25, 0.20), Color(0.20, 0.22, 0.30), Color(0.72, 0.52, 0.38), Color(0.15, 0.12, 0.10), true, 0, 5153)
+	pilot.scale = Vector3(0.9, 0.9, 0.9)
+	_glider_pilot.add_child(pilot)
+	pilot.animate(0.2, 0.0, true, 0.0, false, false)
+	var lkit: MeshKit = MeshKit.new()
+	for sx: float in [-1.5, 1.5]:
+		lkit.cylinder(0.015, 3.3, Vector3(sx * 0.45, -1.6, 0.0), Color(0.15, 0.15, 0.17), 4, Vector3(0.0, 0.0, sx * 0.28))
+	lkit.commit(_glider, 0.6, 0.0, false, "Lines")
+	_update_paraglider(0.0)
+
+
+## Circle the beach headland, banking in, pilot swaying under the wing.
+func _update_paraglider(delta: float) -> void:
+	if _glider == null or _beach_land == Vector2.ZERO:
+		return
+	_glider_t += delta
+	var centre: Vector3 = Vector3(_beach_land.x, 0.0, _beach_land.y) + Vector3(_beach_dir.x, 0.0, _beach_dir.y) * 70.0
+	var ang: float = _glider_t * 0.11
+	var pos: Vector3 = centre + Vector3(cos(ang) * 65.0, 52.0 + sin(_glider_t * 0.5) * 3.0, sin(ang) * 65.0)
+	_glider.position = pos
+	var tangent: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
+	_glider.rotation.y = atan2(-tangent.x, -tangent.z)
+	_glider.rotation.z = 0.28
+	if _glider_pilot != null:
+		_glider_pilot.rotation.z = sin(_glider_t * 0.9) * 0.14
+		_glider_pilot.rotation.x = sin(_glider_t * 0.7 + 1.3) * 0.10
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -5429,6 +5672,27 @@ func _selftest_tick(delta: float) -> void:
 					var lp0: Vector3 = lnode0.position
 					_update_leaves(0.4)
 					leaf_ok = lnode0.position.distance_to(lp0) > 0.05
+				var devil_ok: bool = _devil != null
+				if devil_ok:
+					var dvp0: Vector3 = _devil.position
+					_update_dust_devil(4.0)
+					devil_ok = _devil.position.distance_to(dvp0) > 5.0
+				var mote_ok: bool = _motes.size() >= 20
+				if mote_ok:
+					var mtnode0: MeshInstance3D = (_motes[0] as Dictionary)["node"] as MeshInstance3D
+					var mtp0: Vector3 = mtnode0.position
+					_update_motes(1.5)
+					mote_ok = mtnode0.position.distance_to(mtp0) > 0.3
+				var plane_ok: bool = _seaplane != null
+				if plane_ok:
+					var spp0: Vector3 = _seaplane.position
+					_update_seaplane(12.0)
+					plane_ok = _seaplane.position.distance_to(spp0) > 60.0
+				var glider_ok: bool = _glider != null and _glider_pilot != null
+				if glider_ok:
+					var glp0: Vector3 = _glider.position
+					_update_paraglider(10.0)
+					glider_ok = _glider.position.distance_to(glp0) > 20.0
 				var mist_ok: bool = _mists.size() >= 5 and _mist_mat != null
 				if mist_ok:
 					var mnode0: MeshInstance3D = (_mists[0] as Dictionary)["node"] as MeshInstance3D
@@ -5573,11 +5837,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
