@@ -207,6 +207,9 @@ var hood_count: int = 0
 ## Catslide roofs and plumbing vents.
 var cat_count: int = 0
 var pipevent_count: int = 0
+## Butterfly roofs and rear decks.
+var butterfly_count: int = 0
+var deck_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1181,6 +1184,21 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_flat_quad(p_in_l, p_in_r, p_out_r, p_out_l, color.darkened(0.22), Vector3.UP)
 			_flat_quad(p_out_l, p_out_r, p_out_r + Vector3(0.0, -0.14, 0.0), p_out_l + Vector3(0.0, -0.14, 0.0), color.darkened(0.30), Vector3(f_nrm.x, 0.0, f_nrm.y))
 			hood_count += 1
+		# Rear timber deck off the back door: planked slab on
+		# stub legs with two steps down to the lawn.
+		if _hash01(b.center + Vector2(83.5, 21.4)) < 0.40:
+			var dk_c: Vector2 = rear_pt - f_nrm * 1.7 + fdir * 1.6
+			var dk3: Vector3 = Vector3(dk_c.x, 0.0, dk_c.y)
+			var dk_col: Color = Color(0.52, 0.40, 0.28)
+			_prop_box(dk3 + Vector3(0.0, 0.20, 0.0), Vector3(3.3, 0.14, 2.3), fyaw, dk_col)
+			for lx_dk in [-1.45, 1.45]:
+				for lz_dk in [-0.95, 0.95]:
+					var leg_o: Vector3 = Vector3(cos(fyaw) * lx_dk + sin(fyaw) * lz_dk, 0.0, -sin(fyaw) * lx_dk + cos(fyaw) * lz_dk)
+					_prop_box(dk3 + leg_o + Vector3(0.0, 0.07, 0.0), Vector3(0.12, 0.14, 0.12), fyaw, dk_col.darkened(0.2))
+			for st_dk in range(2):
+				var st_off: Vector2 = dk_c - f_nrm * (1.32 + float(st_dk) * 0.30)
+				_prop_box(Vector3(st_off.x, 0.16 - float(st_dk) * 0.07, st_off.y), Vector3(1.5, 0.10, 0.30), fyaw, dk_col.lightened(0.05))
+			deck_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -1436,6 +1454,25 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_flat_tri(_roof_point(u, v, min_u, min_v, height), _roof_point(u, v, min_u, max_v, height), _roof_point(u, v, min_u, max_v, height + rise_sk), end_wall_sk, Vector3(-u.x, 0.0, -u.y))
 			_flat_tri(_roof_point(u, v, max_u, max_v, height), _roof_point(u, v, max_u, min_v, height), _roof_point(u, v, max_u, max_v, height + rise_sk), end_wall_sk, Vector3(u.x, 0.0, u.y))
 			skill_count += 1
+		elif b.roof_shape == 1 and (b.kind == 0 or b.kind == 1 or b.kind == 3) and height <= 7.5 and fill >= 0.85 and _hash01(b.center + Vector2(29.6, 57.3)) < 0.14:
+			# Butterfly roof: two slopes rising from a central
+			# valley to opposite eaves, modernist V profile.
+			var rise_bf: float = clampf(span_v * 0.34, 0.9, 3.4)
+			var vm_bf: float = (min_v + max_v) * 0.5
+			var yv_bf: float = height + 0.18
+			var ye_bf: float = height + rise_bf
+			var gv0_bf: Vector3 = _roof_point(u, v, min_u - 0.1, vm_bf, yv_bf)
+			var gv1_bf: Vector3 = _roof_point(u, v, max_u + 0.1, vm_bf, yv_bf)
+			var fe0_bf: Vector3 = _roof_point(u, v, min_u - 0.1, min_v - 0.1, ye_bf)
+			var fe1_bf: Vector3 = _roof_point(u, v, max_u + 0.1, min_v - 0.1, ye_bf)
+			var be0_bf: Vector3 = _roof_point(u, v, min_u - 0.1, max_v + 0.1, ye_bf)
+			var be1_bf: Vector3 = _roof_point(u, v, max_u + 0.1, max_v + 0.1, ye_bf)
+			_roof_quad(fe0_bf, fe1_bf, gv1_bf, gv0_bf, color, roof_uv)
+			_roof_quad(gv0_bf, gv1_bf, be1_bf, be0_bf, color, roof_uv)
+			var wall_bf: Color = color.darkened(0.06)
+			_flat_tri(fe0_bf, be0_bf, _roof_point(u, v, min_u, vm_bf, height - 0.05), wall_bf, Vector3(-u.x, 0.0, -u.y))
+			_flat_tri(be1_bf, fe1_bf, _roof_point(u, v, max_u, vm_bf, height - 0.05), wall_bf, Vector3(u.x, 0.0, u.y))
+			butterfly_count += 1
 		elif b.kind != 5 and height >= 9.0 and fill >= 0.85 and _hash01(b.center + Vector2(63.2, 18.9)) < 0.45:
 			# Mansard roof: steep sloped skirt rising on every edge
 			# from the parapet line to a flat gravel cap.
