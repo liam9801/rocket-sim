@@ -1757,6 +1757,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.05, 0.05, 0.42), Vector3(0.0, cabin_y + cabin_h * 0.18, cabin_z + cabin_len * 0.5 + 0.10), dark, Vector3(-0.35, 0.0, 0.0))
 		kit.box(Vector3(0.34, 0.045, 0.045), Vector3(0.08, cabin_y + cabin_h * 0.26, cabin_z + cabin_len * 0.5 + 0.16), dark, Vector3(-0.35, 0.0, 0.12))
 		body.set_meta("rear_wiper", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		kit.box(Vector3(1.62, 0.20, 0.06), Vector3(0.0, top_y + 0.04, -half_len + 0.10), Color(0.35, 0.36, 0.38), Vector3(-0.30, 0.0, 0.0))
+		body.set_meta("bonnet_protector", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
