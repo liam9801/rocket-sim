@@ -159,6 +159,10 @@ var yard_count: int = 0
 ## Apartment balconies and warehouse docks from the latest builds.
 var balcony_count: int = 0
 var dock_count: int = 0
+## Terrace parapets, fire escapes and rear lane garages.
+var terrace_count: int = 0
+var fireesc_count: int = 0
+var reargarage_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -903,6 +907,22 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		var sheet_off: Vector3 = Vector3(cos(fyaw), 0.0, -sin(fyaw)) * 1.18
 		_prop_box(rp3 + sheet_off + Vector3(0.0, 1.45, 0.0), Vector3(1.7, 0.9, 0.03), fyaw + PI * 0.5, Color(0.94, 0.94, 0.92))
 		yard_count += 1
+		# Terrace parapet band across the front of double-storey homes:
+		# the stucco strip with its cap that fronts the pitched roof.
+		if pitched and height >= 5.5 and _hash01(b.center + Vector2(17.7, 61.3)) < 0.6:
+			var par_c: Vector3 = Vector3(fmid.x + f_nrm.x * 0.06, height - 0.55, fmid.y + f_nrm.y * 0.06)
+			_prop_box(par_c, Vector3(f_len * 0.98, 0.52, 0.20), fyaw, color.darkened(0.04))
+			_prop_box(par_c + Vector3(0.0, 0.30, 0.0), Vector3(f_len * 0.98, 0.09, 0.28), fyaw, Color(0.84, 0.82, 0.77))
+			terrace_count += 1
+		# Rear lane garage at the back of the block, door facing the lane.
+		if _hash01(b.center + Vector2(45.5, 23.9)) < 0.45:
+			var rg_c: Vector2 = rear_pt + fdir * 3.9
+			var rg3: Vector3 = Vector3(rg_c.x, 0.0, rg_c.y)
+			_prop_box(rg3 + Vector3(0.0, 1.25, 0.0), Vector3(5.4, 2.5, 3.2), fyaw, Color(0.52, 0.36, 0.28))
+			_prop_box(rg3 + Vector3(0.0, 2.58, 0.0), Vector3(5.65, 0.18, 3.45), fyaw, Color(0.30, 0.26, 0.24))
+			var rgd_c: Vector3 = rg3 - fout3 * 1.64 + Vector3(0.0, 1.03, 0.0)
+			_prop_box(rgd_c, Vector3(2.6, 2.06, 0.08), fyaw, Color(0.64, 0.65, 0.66))
+			reargarage_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -955,6 +975,33 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_prop_box(Vector3(dpost.x, 1.55, dpost.y), Vector3(0.12, 3.1, 0.12), fyaw_d, Color(0.30, 0.31, 0.33))
 			dock_count += 1
 			front_detail_count += 1
+	# Fire escape down the front of older tall warehouses: landing
+	# balcony at each floor with a tread stair zigzagging between.
+	if f_found and b.kind == 2 and height >= 7.0 and f_len >= 9.0 and _hash01(b.center + Vector2(73.7, 39.7)) < 0.55:
+		var fdir_e: Vector2 = (f_b - f_a).normalized()
+		var fmid_e: Vector2 = (f_a + f_b) * 0.5
+		var fyaw_e: float = atan2(-fdir_e.y, fdir_e.x)
+		var steel_e: Color = Color(0.20, 0.21, 0.23)
+		var n_fe: int = clampi(int(height / 3.6), 1, 4)
+		var s_land: float = -f_len * 0.28
+		for fl_e in range(1, n_fe + 1):
+			var y_land: float = float(fl_e) * 3.6
+			if y_land > height - 0.8:
+				break
+			var land_c: Vector2 = fmid_e + fdir_e * s_land + f_nrm * 1.0
+			_prop_box(Vector3(land_c.x, y_land, land_c.y), Vector3(3.2, 0.09, 1.05), fyaw_e, steel_e)
+			var rail_ec: Vector2 = fmid_e + fdir_e * s_land + f_nrm * 1.5
+			_prop_box(Vector3(rail_ec.x, y_land + 0.5, rail_ec.y), Vector3(3.2, 0.85, 0.045), fyaw_e, steel_e.darkened(0.15))
+			if fl_e > 1:
+				for st_e in range(9):
+					var s_st: float = s_land + 1.55 + float(st_e) * 0.36
+					var y_st: float = y_land + 3.6 - (float(st_e) + 0.5) * 0.4
+					var st_c: Vector2 = fmid_e + fdir_e * s_st + f_nrm * 1.0
+					_prop_box(Vector3(st_c.x, y_st, st_c.y), Vector3(0.38, 0.05, 0.9), fyaw_e, steel_e)
+				s_land += 3.3
+				if s_land > f_len * 0.3:
+					s_land = -f_len * 0.28
+		fireesc_count += 1
 
 	# Roofs. Small low houses get a pitched hip roof over their footprint, and
 	# tagged pitched shapes override it; everything else keeps a flat roof. The
@@ -1530,6 +1577,9 @@ func _chimney(u: Vector2, v: Vector2, cu: float, cv: float, y0: float, y1: float
 	var cap_col: Color = Color(0.30, 0.28, 0.26)
 	_flat_tri(t00, t10, t11, cap_col, Vector3.UP)
 	_flat_tri(t00, t11, t01, cap_col, Vector3.UP)
+	# Twin terracotta pots on top, like the real terrace chimneys.
+	_roof_cyl(u, v, cu - 0.13, cv, 0.075, y1, y1 + 0.38, 6, Color(0.62, 0.38, 0.26), Color(0.16, 0.13, 0.11))
+	_roof_cyl(u, v, cu + 0.13, cv, 0.075, y1, y1 + 0.38, 6, Color(0.58, 0.34, 0.24), Color(0.16, 0.13, 0.11))
 
 
 # ---------------------------------------------------------------------------
