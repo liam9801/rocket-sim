@@ -692,6 +692,18 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		var n3: Vector3 = Vector3(nrm.x, 0.0, nrm.y)
 		var u0: float = perimeter
 		var u1: float = perimeter + edge_len
+		if not shop_building:
+			# Centre whole window bays on each edge so house fronts sit
+			# symmetric, like the real terraces these footprints came from.
+			var pitch_b: float = 3.6
+			if b.kind == 2:
+				pitch_b = 6.4
+			elif b.kind == 5:
+				pitch_b = 8.0
+			var n_bays: float = maxf(1.0, round(edge_len / pitch_b))
+			var rem_b: float = edge_len - n_bays * pitch_b
+			u0 = -rem_b * 0.5
+			u1 = edge_len - rem_b * 0.5
 		_quad(building_st,
 			Vector3(a.x, 0.0, a.y), Vector3(bb.x, 0.0, bb.y),
 			Vector3(bb.x, height, bb.y), Vector3(a.x, height, a.y),
@@ -755,7 +767,9 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 ## Pick a wall colour from the palette for this building type and height.
 ## Alpha keeps the shader's kind code, plus 0.1 for apartment buildings.
 func _wall_color(b: BuildingData, height: float, apartment: bool) -> Color:
-	var kind_code: float = float(b.kind) + (0.1 if apartment else 0.0)
+	# Alpha packs kind*20 + apartment*8 + OSM material (0-6), all /120, so the
+	# shader can draw the real wall finish (brick, render, weatherboard...).
+	var alpha_code: float = (float(b.kind) * 20.0 + (8.0 if apartment else 0.0) + clampf(float(b.material), 0.0, 6.0)) / 120.0
 	# Real OSM building:colour wins over every palette.
 	if b.wall_color >= 0:
 		var real_col: Color = _int_color(b.wall_color)
@@ -764,7 +778,7 @@ func _wall_color(b: BuildingData, height: float, apartment: bool) -> Color:
 			clampf(real_col.r + real_var, 0.0, 1.0),
 			clampf(real_col.g + real_var, 0.0, 1.0),
 			clampf(real_col.b + real_var, 0.0, 1.0),
-			clampf(kind_code / 5.0, 0.0, 1.0)
+			clampf(alpha_code, 0.0, 1.0)
 		)
 	var pal: Array[Color] = HOUSE_PALETTE
 	if b.kind == 2 or b.kind == 5:
@@ -797,7 +811,7 @@ func _wall_color(b: BuildingData, height: float, apartment: bool) -> Color:
 		clampf(c.r + variation, 0.0, 1.0),
 		clampf(c.g + variation, 0.0, 1.0),
 		clampf(c.b + variation, 0.0, 1.0),
-		clampf(kind_code / 5.0, 0.0, 1.0)
+		clampf(alpha_code, 0.0, 1.0)
 	)
 
 
