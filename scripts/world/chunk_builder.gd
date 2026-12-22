@@ -201,6 +201,9 @@ var fascia_count: int = 0
 ## Gambrel roofs and Velux windows.
 var gambrel_count: int = 0
 var velux_count: int = 0
+## Whirlybird vents and porch hoods.
+var whirly_count: int = 0
+var hood_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1163,6 +1166,18 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				var bp_c: Vector2 = bd_c + f_nrm * bp_s - fdir * 0.55
 				_prop_box(Vector3(bp_c.x, 0.30, bp_c.y), Vector3(0.09, 0.60, 0.09), fyaw, Color(0.45, 0.46, 0.47))
 			pool_count += 1
+		# Little porch hood over the front door: sloped slab with
+		# a valance drop above the path side of the frontage.
+		if _hash01(b.center + Vector2(58.8, 44.1)) < 0.45:
+			var hd_c: Vector2 = fmid + fdir * (path_side * f_len * 0.16) + f_nrm * 0.45
+			var hd_w: float = 0.85
+			var p_in_l: Vector3 = Vector3(hd_c.x - fdir.x * hd_w - f_nrm.x * 0.45, 2.50, hd_c.y - fdir.y * hd_w - f_nrm.y * 0.45)
+			var p_in_r: Vector3 = Vector3(hd_c.x + fdir.x * hd_w - f_nrm.x * 0.45, 2.50, hd_c.y + fdir.y * hd_w - f_nrm.y * 0.45)
+			var p_out_l: Vector3 = Vector3(hd_c.x - fdir.x * hd_w + f_nrm.x * 0.45, 2.26, hd_c.y - fdir.y * hd_w + f_nrm.y * 0.45)
+			var p_out_r: Vector3 = Vector3(hd_c.x + fdir.x * hd_w + f_nrm.x * 0.45, 2.26, hd_c.y + fdir.y * hd_w + f_nrm.y * 0.45)
+			_flat_quad(p_in_l, p_in_r, p_out_r, p_out_l, color.darkened(0.22), Vector3.UP)
+			_flat_quad(p_out_l, p_out_r, p_out_r + Vector3(0.0, -0.14, 0.0), p_out_l + Vector3(0.0, -0.14, 0.0), color.darkened(0.30), Vector3(f_nrm.x, 0.0, f_nrm.y))
+			hood_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -2033,6 +2048,17 @@ func _hip_roof(
 		var atop: Vector3 = _roof_point(u, v, acu, vm, y_ridge + 1.32)
 		_prop_box(atop, Vector3(1.15, 0.03, 0.03), atan2(-u.y, u.x), Color(0.55, 0.56, 0.57))
 		_prop_box(atop + Vector3(0.0, -0.28, 0.0), Vector3(0.85, 0.025, 0.025), atan2(-u.y, u.x), Color(0.50, 0.51, 0.52))
+	# Whirlybird turbo vent spinning on the slope: neck pipe
+	# with a squat silver cowl, a fixture on Aussie roofs.
+	var wh_h: float = _hash01(seed_pos + Vector2(19.9, 66.3))
+	if (gabled or has_ridge) and not gambrel and wh_h < 0.32 and span_u > 5.5 and span_v > 4.5:
+		var wcu: float = um - (wh_h - 0.09) * span_u * 0.9
+		var wcv: float = vm + hs * 0.42 * (1.0 if wh_h < 0.16 else -1.0)
+		var wy: float = lerpf(y_eave, y_ridge, clampf(1.0 - absf(wcv - vm) / maxf(hs, 0.01), 0.0, 1.0))
+		var steel_w: Color = Color(0.58, 0.59, 0.60)
+		_roof_cyl(u, v, wcu, wcv, 0.09, wy - 0.12, wy + 0.38, 6, steel_w.darkened(0.25), steel_w.darkened(0.25))
+		_roof_cyl(u, v, wcu, wcv, 0.27, wy + 0.30, wy + 0.60, 10, steel_w, steel_w.lightened(0.15))
+		whirly_count += 1
 
 
 func _noise01(x: float, z: float) -> float:
