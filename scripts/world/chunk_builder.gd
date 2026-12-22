@@ -177,6 +177,8 @@ var gutter_count: int = 0
 var carport_count: int = 0
 var pergola_count: int = 0
 var shed_count: int = 0
+## Civic flagpoles on the frontage.
+var flag_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -785,6 +787,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			if absf(gar_off - bay_off) < 2.8:
 				has_garage = false
 		var conc: Color = Color(0.62, 0.61, 0.58)
+		var drive_col: Color = conc if _hash01(b.center + Vector2(7.7, 71.7)) < 0.6 else Color(0.55, 0.32, 0.24)
 		if wall_hash < 0.68 and f_len >= 6.0:
 			# Bay window: front glass follows the wall UVs so the ground
 			# floor window pattern continues onto the projection.
@@ -829,7 +832,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			var dn2: Vector3 = g3 + falong3 * 1.3 + fout3 * 0.10 + Vector3(0.0, 0.145, 0.0)
 			var df1: Vector3 = dn1 + fout3 * drive_len
 			var df2: Vector3 = dn2 + fout3 * drive_len
-			_quad(flat_st, dn1, df1, df2, dn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc)
+			_quad(flat_st, dn1, df1, df2, dn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, drive_col)
 			front_detail_count += 2
 		var path_side: float = -1.0 if has_garage and gar_off > 0.0 else 1.0
 		var path_c: Vector2 = fmid + fdir * (path_side * f_len * 0.16) + f_nrm * 0.10
@@ -838,7 +841,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		var pn2: Vector3 = p3 + falong3 * 0.55
 		var pf1: Vector3 = pn1 + fout3 * drive_len
 		var pf2: Vector3 = pn2 + fout3 * drive_len
-		_quad(flat_st, pn1, pf1, pf2, pn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc.darkened(0.05))
+		_quad(flat_st, pn1, pf1, pf2, pn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, drive_col.darkened(0.05))
 		front_detail_count += 1
 		var lb_c: Vector2 = path_c + fdir * (path_side * 0.85) + f_nrm * minf(drive_len - 0.3, 1.4)
 		var lb3: Vector3 = Vector3(lb_c.x, 0.0, lb_c.y)
@@ -1148,6 +1151,24 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				if s_land > f_len * 0.3:
 					s_land = -f_len * 0.28
 		fireesc_count += 1
+	# Civic buildings fly a flag from a pole in the front ground:
+	# silver mast, gold finial, ensign segments frozen mid-wave.
+	if f_found and b.kind == 4 and f_len >= 6.0 and _hash01(b.center + Vector2(61.9, 43.3)) < 0.65:
+		var fdir_f: Vector2 = (f_b - f_a).normalized()
+		var flag_pt: Vector2 = (f_a + f_b) * 0.5 + f_nrm * clampf(f_dist - f_road_half + 0.6, 1.5, 4.5)
+		var fyaw_f: float = atan2(-fdir_f.y, fdir_f.x)
+		var fcu: float = flag_pt.dot(u)
+		var fcv: float = flag_pt.dot(v)
+		var silver_f: Color = Color(0.72, 0.73, 0.75)
+		_roof_cyl(u, v, fcu, fcv, 0.05, 0.0, 7.5, 6, silver_f, silver_f)
+		_roof_cyl(u, v, fcu, fcv, 0.09, 7.5, 7.68, 6, Color(0.85, 0.68, 0.20), Color(0.85, 0.68, 0.20))
+		var flag_base: Vector3 = Vector3(flag_pt.x, 0.0, flag_pt.y)
+		var fout_f3: Vector3 = Vector3(fdir_f.x, 0.0, fdir_f.y)
+		var flag_cols: Array[Color] = [Color(0.10, 0.20, 0.55), Color(0.92, 0.92, 0.90), Color(0.10, 0.20, 0.55)]
+		for seg_f in range(3):
+			var seg_c: Vector3 = flag_base + fout_f3 * (0.28 + float(seg_f) * 0.47) + Vector3(0.0, 7.08 - float(seg_f) * 0.13, 0.0)
+			_prop_box(seg_c, Vector3(0.50, 0.44, 0.035), fyaw_f, flag_cols[seg_f])
+		flag_count += 1
 
 	# Roofs. Small low houses get a pitched hip roof over their footprint, and
 	# tagged pitched shapes override it; everything else keeps a flat roof. The
