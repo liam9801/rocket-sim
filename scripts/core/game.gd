@@ -12221,7 +12221,14 @@ func _selftest_tick(delta: float) -> void:
 					var cb_es62: ChunkBuilder = ChunkBuilder.new(WorldData)
 					cb_es62._build_building(bd_es62, Rect2(RESPRAY_ANCHOR + b62_off - Vector2(60.0, 60.0), Vector2(120.0, 120.0)))
 					extstair_ok3 = extstair_ok3 or cb_es62.extstair_count > 0
-					balscreen_ok3 = balscreen_ok3 or cb_es62.balscreen_count > 0
+					var bs_pts: PackedVector2Array = PackedVector2Array()
+					for bs_p: Vector2 in [Vector2(-7.0, -5.0), Vector2(7.0, -5.0), Vector2(7.0, 5.0), Vector2(-7.0, 5.0)]:
+						bs_pts.append(RESPRAY_ANCHOR + b62_off + bs_p)
+					var bd_bs62: BuildingData = BuildingData.new()
+					bd_bs62.setup(bs_pts, 12.0, 1, -1, -1, 0, 2)
+					var cb_bs62: ChunkBuilder = ChunkBuilder.new(WorldData)
+					cb_bs62._build_building(bd_bs62, Rect2(RESPRAY_ANCHOR + b62_off - Vector2(60.0, 60.0), Vector2(120.0, 120.0)))
+					balscreen_ok3 = balscreen_ok3 or cb_bs62.balscreen_count > 0
 				b62_ok = extstair_ok3 and balscreen_ok3
 				var crashdetail_ok: bool = false
 				var doorpop_ok: bool = false
