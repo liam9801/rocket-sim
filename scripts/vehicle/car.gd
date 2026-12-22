@@ -233,6 +233,9 @@ var _drift_smoke_t: float = 0.0
 var _dress_gear: int = 1
 var _drift_puff_total: int = 0
 var _backfire_total: int = 0
+var _beam_left: MeshInstance3D = null
+var _beam_right: MeshInstance3D = null
+var _beam_mat: StandardMaterial3D = null
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -412,6 +415,32 @@ func _ready() -> void:
 	pool.position = Vector3(0.0, -0.28, -4.3)
 	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(pool)
+	_beam_mat = StandardMaterial3D.new()
+	_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_beam_mat.albedo_color = Color(1.0, 0.88, 0.66, 0.0)
+	_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = 0.07
+	beam_mesh.bottom_radius = 0.62
+	beam_mesh.height = 4.6
+	beam_mesh.radial_segments = 10
+	for bx3: float in [-0.56, 0.56]:
+		var beam := MeshInstance3D.new()
+		beam.name = "HeadlightBeam"
+		beam.mesh = beam_mesh
+		beam.material_override = _beam_mat
+		beam.rotation.x = -PI * 0.5
+		beam.position = Vector3(bx3, 0.60, -4.15)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.visible = false
+		add_child(beam)
+		if bx3 < 0.0:
+			_beam_left = beam
+		else:
+			_beam_right = beam
 	var wiper_base: Node3D = Node3D.new()
 	wiper_base.name = "WiperBase"
 	wiper_base.position = Vector3(0.0, 0.94, -0.97)
@@ -1426,6 +1455,13 @@ func _update_drivetrain(delta: float) -> void:
 ## Brake flare (fast attack, lazy release), reverse lamp, headlight
 ## ground pool and the amber indicators: steering blinks one side, a
 ## parked car with the handbrake set blinks both.
+## Headlight beam strength: a faint cone that reads stronger in the wet.
+func _beam_alpha(on: bool, wet: float) -> float:
+	if not on:
+		return 0.0
+	return 0.045 + 0.11 * clampf(wet, 0.0, 1.0)
+
+
 func _update_lamps(delta: float) -> void:
 	var brake_target: float = 5.5 if braking else 0.0
 	var rate: float = 26.0 if braking else 7.0
@@ -1438,6 +1474,15 @@ func _update_lamps(delta: float) -> void:
 		var pc: Color = _pool_mat.albedo_color
 		pc.a = move_toward(pc.a, 0.30 if headlights_on else 0.0, delta * 2.5)
 		_pool_mat.albedo_color = pc
+	if _beam_mat != null:
+		var bc3: Color = _beam_mat.albedo_color
+		bc3.a = move_toward(bc3.a, _beam_alpha(headlights_on, road_wetness), delta * 3.0)
+		_beam_mat.albedo_color = bc3
+	var beams_on: bool = _beam_mat != null and _beam_mat.albedo_color.a > 0.004
+	if _beam_left != null:
+		_beam_left.visible = beams_on
+	if _beam_right != null:
+		_beam_right.visible = beams_on
 	_ind_t += delta
 	var blink_on: bool = fmod(_ind_t * 1.5, 1.0) < 0.55
 	var left_on: bool = false
