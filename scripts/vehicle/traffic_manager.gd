@@ -529,6 +529,10 @@ func _process(delta: float) -> void:
 			var tmat: StandardMaterial3D = car_body.get_meta("tail_mat") as StandardMaterial3D
 			if tmat != null:
 				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
+			if car_body.has_meta("taxi_sign_mat"):
+				var sgn_mat: StandardMaterial3D = car_body.get_meta("taxi_sign_mat") as StandardMaterial3D
+				if sgn_mat != null:
+					sgn_mat.albedo_color.a = lerpf(0.30, 0.95, night)
 			var ind_on: float = 0.0
 			if bool(entry.get("hazards", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
 				ind_on = 0.95
@@ -1627,6 +1631,21 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		jp.unit_size = 6.0
 		body.add_child(jp)
 		body.set_meta("jingle", jp)
+	if style == 7:
+		var sign_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sign_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sign_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sign_mat.albedo_color = Color(1.0, 0.85, 0.45, 0.25)
+		var sign_i := MeshInstance3D.new()
+		sign_i.name = "TaxiSign"
+		var sgn_m := BoxMesh.new()
+		sgn_m.size = Vector3(0.62, 0.16, 0.20)
+		sign_i.mesh = sgn_m
+		sign_i.material_override = sign_mat
+		sign_i.position = Vector3(0.0, roof_top + 0.10, cabin_z)
+		sign_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(sign_i)
+		body.set_meta("taxi_sign_mat", sign_mat)
 	if style == 10 or style == 11:
 		for sideb: float in [-1.0, 1.0]:
 			var bmat: StandardMaterial3D = StandardMaterial3D.new()
