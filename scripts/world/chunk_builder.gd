@@ -189,6 +189,9 @@ var spire_count: int = 0
 var mansard_count: int = 0
 var bulk_count: int = 0
 var lean_count: int = 0
+## Skillion roofs and backyard pools.
+var skill_count: int = 0
+var pool_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1129,6 +1132,28 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				var pp_lt: Vector3 = ol_l.lerp(ol_r, 0.5 + post_lt * 0.48)
 				_prop_box(Vector3(pp_lt.x, 1.0, pp_lt.z), Vector3(0.09, 2.0, 0.09), fyaw, Color(0.36, 0.37, 0.38))
 			lean_count += 1
+		# Backyard pool: pale coping stones around bright cyan
+		# water with a diving board at the deep end.
+		if _hash01(b.center + Vector2(41.3, 73.7)) < 0.16:
+			var pool_c: Vector2 = rear_pt - f_nrm * 7.2 - fdir * 3.2
+			var cop_c: Color = Color(0.82, 0.80, 0.74)
+			for pn_s in [-1.75, 1.75]:
+				var cp_s: Vector2 = pool_c + f_nrm * pn_s
+				_prop_box(Vector3(cp_s.x, 0.08, cp_s.y), Vector3(7.4, 0.16, 0.34), fyaw, cop_c)
+			for pt_s in [-3.65, 3.65]:
+				var cp_t: Vector2 = pool_c + fdir * pt_s
+				_prop_box(Vector3(cp_t.x, 0.08, cp_t.y), Vector3(0.34, 0.16, 3.84), fyaw, cop_c)
+			var wc0: Vector2 = pool_c - fdir * 3.5 - f_nrm * 1.6
+			var wc1: Vector2 = pool_c + fdir * 3.5 - f_nrm * 1.6
+			var wc2: Vector2 = pool_c + fdir * 3.5 + f_nrm * 1.6
+			var wc3: Vector2 = pool_c - fdir * 3.5 + f_nrm * 1.6
+			_quad(flat_st, Vector3(wc0.x, 0.10, wc0.y), Vector3(wc1.x, 0.10, wc1.y), Vector3(wc2.x, 0.10, wc2.y), Vector3(wc3.x, 0.10, wc3.y), Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.20, 0.62, 0.72))
+			var bd_c: Vector2 = pool_c + fdir * 4.05
+			_prop_box(Vector3(bd_c.x, 0.62, bd_c.y), Vector3(1.7, 0.07, 0.52), fyaw, Color(0.85, 0.85, 0.86))
+			for bp_s in [-0.16, 0.16]:
+				var bp_c: Vector2 = bd_c + f_nrm * bp_s - fdir * 0.55
+				_prop_box(Vector3(bp_c.x, 0.30, bp_c.y), Vector3(0.09, 0.60, 0.09), fyaw, Color(0.45, 0.46, 0.47))
+			pool_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
@@ -1333,6 +1358,19 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_flat_tri(sa0, sb0, sp0, end_col, Vector3(-u.x, 0.0, -u.y))
 				_flat_tri(sa1, sp1, sb1, end_col, Vector3(u.x, 0.0, u.y))
 			saw_count += 1
+		elif b.roof_shape == 6 and b.kind != 5 and fill >= 0.85 and span_u >= 3.0 and span_v >= 3.0:
+			# Skillion roof: one mono-pitch slope from the low eave
+			# to the high rear wall, triangular gable ends.
+			var rise_sk: float = clampf(span_v * 0.22, 0.7, 2.4)
+			var lo0_sk: Vector3 = _roof_point(u, v, min_u - 0.1, min_v - 0.1, height + 0.04)
+			var lo1_sk: Vector3 = _roof_point(u, v, max_u + 0.1, min_v - 0.1, height + 0.04)
+			var hi1_sk: Vector3 = _roof_point(u, v, max_u + 0.1, max_v + 0.1, height + rise_sk)
+			var hi0_sk: Vector3 = _roof_point(u, v, min_u - 0.1, max_v + 0.1, height + rise_sk)
+			_roof_quad(lo0_sk, lo1_sk, hi1_sk, hi0_sk, color, roof_uv)
+			var end_wall_sk: Color = color.darkened(0.06)
+			_flat_tri(_roof_point(u, v, min_u, min_v, height), _roof_point(u, v, min_u, max_v, height), _roof_point(u, v, min_u, max_v, height + rise_sk), end_wall_sk, Vector3(-u.x, 0.0, -u.y))
+			_flat_tri(_roof_point(u, v, max_u, max_v, height), _roof_point(u, v, max_u, min_v, height), _roof_point(u, v, max_u, max_v, height + rise_sk), end_wall_sk, Vector3(u.x, 0.0, u.y))
+			skill_count += 1
 		elif b.kind != 5 and height >= 9.0 and fill >= 0.85 and _hash01(b.center + Vector2(63.2, 18.9)) < 0.45:
 			# Mansard roof: steep sloped skirt rising on every edge
 			# from the parapet line to a flat gravel cap.
