@@ -1666,6 +1666,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			var rz_l: float = cabin_z - (cabin_len * 0.5 - 0.4) + 0.45 * float(ri_l)
 			kit.box(Vector3(0.56, 0.04, 0.07), Vector3(0.0, roof_top + 0.17, rz_l), Color(0.45, 0.46, 0.48))
 		body.set_meta("roof_ladder", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.20:
+		# Green P plate showing in the rear window.
+		kit.box(Vector3(0.24, 0.30, 0.025), Vector3(-0.42, cabin_y + cabin_h * 0.12, cabin_z + cabin_len * 0.5 + 0.045), Color(0.75, 0.90, 0.55))
+		body.set_meta("p_plate", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
