@@ -153,10 +153,115 @@ var _lg_t: float = 0.0
 var _ducks: Array[Dictionary] = []
 var _duck_t: float = 0.0
 var _duck_centre: Vector3 = Vector3.ZERO
+var _leaves: Array[Dictionary] = []
+var _leaf_t: float = 0.0
+var _flock_birds: Array[Dictionary] = []
+var _flock_t: float = 0.0
+var _mists: Array[Dictionary] = []
+var _mist_mat: StandardMaterial3D = null
+var _mist_override: float = -1.0
+var _devil: Node3D = null
+var _devil_spin: Node3D = null
+var _devil_pos: Vector2 = Vector2.ZERO
+var _devil_heading: float = 0.0
+var _devil_t: float = 0.0
+var _motes: Array[Dictionary] = []
+var _mote_t: float = 0.0
+var _seaplane: Node3D = null
+var _plane_prop: Node3D = null
+var _plane_t: float = 0.0
+var _glider: Node3D = null
+var _glider_pilot: Node3D = null
+var _glider_t: float = 0.0
+var _statue_head: Node3D = null
+var _statue_t: float = 0.0
+var _swings: Array[Dictionary] = []
+var _roundabout: Node3D = null
+var _play_t: float = 0.0
+var _kite: Node3D = null
+var _kite_string: Node3D = null
+var _kite_tip: Vector3 = Vector3.ZERO
+var _kite_t: float = 0.0
+var _castle_flags: Array[Node3D] = []
+var _castle_t: float = 0.0
+var _kayak: Node3D = null
+var _kayak_paddle: Node3D = null
+var _kayak_centre: Vector3 = Vector3.ZERO
+var _kayak_t: float = 0.0
+var _cargo: Node3D = null
+var _cargo_a: Vector3 = Vector3.ZERO
+var _cargo_b: Vector3 = Vector3.ZERO
+var _cargo_t: float = 0.0
+var _whale: Node3D = null
+var _whale_spout: MeshInstance3D = null
+var _whale_back: Node3D = null
+var _whale_t: float = 0.0
+var _dolphins: Array[Dictionary] = []
+var _dolphin_t: float = 0.0
+var _stall_flags: Array[Node3D] = []
+var _stall_t: float = 0.0
+var _bus_waiter: PedMesh = null
+var _bus_t: float = 0.0
+var _postboxes: int = 0
+var _bikes: int = 0
+var _balloon2: Node3D = null
+var _balloon2_t: float = 0.0
+var _festkites: Array[Dictionary] = []
+var _fest_t: float = 0.0
+var _gust_canopy: Node3D = null
+var _gust_t: float = 0.0
+var _crabs: Array[Dictionary] = []
+var _crab_t: float = 0.0
+var _walker: PedMesh = null
+var _walker_dog: Node3D = null
+var _dog_tail: Node3D = null
+var _leash_pivot: Node3D = null
+var _leash_strand: MeshInstance3D = null
+var _walker_t: float = 0.0
+var _walker_rx: float = 16.0
+var _walker_rz: float = 11.0
+var _taichi_arms: Array[Dictionary] = []
+var _taichi_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
 var _lighthouse_mat: StandardMaterial3D = null
+var _lamp_glow_mat: StandardMaterial3D = null
+var _lamp_glow: MeshInstance3D = null
+var _lh_t: float = 0.0
+var _ferry_light_mats: Array[StandardMaterial3D] = []
+var _fountain_bow: Node3D = null
+var _bow_mats: Array[StandardMaterial3D] = []
+var _regatta: Array[Dictionary] = []
+var _regatta_centre: Vector3 = Vector3.ZERO
+var _regatta_t: float = 0.0
+var _sock_pivot: Node3D = null
+var _sock_cone: Node3D = null
+var _sock_t: float = 0.0
+var _rowboat: Node3D = null
+var _rowboat_t: float = 0.0
+var _lighthouse_pos: Vector2 = Vector2.ZERO
+var _cottage: Node3D = null
+var _pelican_heads: Array[Dictionary] = []
+var _pelican_t: float = 0.0
+var _cormorants: Array[Dictionary] = []
+var _corm_t: float = 0.0
+var _bonfire_smoke: Array[Dictionary] = []
+var _ember: MeshInstance3D = null
+var _bonfire_t: float = 0.0
+var _clock_hour: Node3D = null
+var _clock_min: Node3D = null
+var _boardwalk_lamp_mat: StandardMaterial3D = null
+var _boardwalk_planks: int = 0
+var _shack_flag: Node3D = null
+var _shack_t: float = 0.0
+var _shower_cone: MeshInstance3D = null
+var _shower_t: float = 0.0
+var _trawler: Node3D = null
+var _trawler_gulls: Array[Dictionary] = []
+var _trawler_t: float = 0.0
+var _glasshouse_t: float = 0.0
+var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
@@ -553,6 +658,44 @@ func _build_world_life() -> void:
 	_build_icecream_cart()
 	_build_lifeguard_tower()
 	_build_ducks()
+	_build_leaves()
+	_build_flock()
+	_build_mist()
+	_build_dust_devil()
+	_build_motes()
+	_build_seaplane()
+	_build_paraglider()
+	_build_statue()
+	_build_playground()
+	_build_kite_flyer()
+	_build_sandcastles()
+	_build_kayaker()
+	_build_cargo_ship()
+	_build_whale()
+	_build_dolphins()
+	_build_market_stalls()
+	_build_bus_stop()
+	_build_postboxes()
+	_build_bicycles()
+	_build_balloon2()
+	_build_festival_kites()
+	_build_gusty_umbrella()
+	_build_crabs()
+	_build_dog_walker()
+	_build_taichi()
+	_build_regatta()
+	_build_windsock()
+	_build_rowboat()
+	_build_pelicans()
+	_build_keeper_cottage()
+	_build_breakwater()
+	_build_bonfire()
+	_build_clock_post()
+	_build_boardwalk()
+	_build_surf_shack()
+	_build_beach_shower()
+	_build_trawler()
+	_build_glasshouse()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -861,6 +1004,41 @@ func _physics_process(_delta: float) -> void:
 	_update_icecream_cart(_delta)
 	_update_lifeguard_tower(_delta)
 	_update_ducks(_delta)
+	_update_leaves(_delta)
+	_update_flock(_delta)
+	_update_mist(_delta)
+	_update_dust_devil(_delta)
+	_update_motes(_delta)
+	_update_seaplane(_delta)
+	_update_paraglider(_delta)
+	_update_statue(_delta)
+	_update_playground(_delta)
+	_update_kite_flyer(_delta)
+	_update_sandcastles(_delta)
+	_update_kayaker(_delta)
+	_update_cargo_ship(_delta)
+	_update_whale(_delta)
+	_update_dolphins(_delta)
+	_update_market_stalls(_delta)
+	_update_bus_stop(_delta)
+	_update_balloon2(_delta)
+	_update_festival_kites(_delta)
+	_update_gusty_umbrella(_delta)
+	_update_crabs(_delta)
+	_update_dog_walker(_delta)
+	_update_taichi(_delta)
+	_update_regatta(_delta)
+	_update_windsock(_delta)
+	_update_rowboat(_delta)
+	_update_pelicans(_delta)
+	_update_cormorants(_delta)
+	_update_bonfire(_delta)
+	_update_clock_post(_delta)
+	_update_boardwalk(_delta)
+	_update_surf_shack(_delta)
+	_update_beach_shower(_delta)
+	_update_trawler(_delta)
+	_update_glasshouse(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2413,6 +2591,7 @@ func _build_lighthouse() -> void:
 	var base: Node3D = Node3D.new()
 	base.name = "Lighthouse"
 	base.position = Vector3(shore.x, WorldData.driving_surface_height(shore), shore.y)
+	_lighthouse_pos = shore
 	add_child(base)
 	var kit: MeshKit = MeshKit.new()
 	var white: Color = Color(0.92, 0.92, 0.90)
@@ -2452,6 +2631,24 @@ func _build_lighthouse() -> void:
 		cone.position = Vector3(sgn * 30.0, 0.0, 0.0)
 		cone.rotation.z = PI * 0.5 * sgn
 		_lighthouse_beam.add_child(cone)
+	_lamp_glow_mat = StandardMaterial3D.new()
+	_lamp_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lamp_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_lamp_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_lamp_glow_mat.albedo_color = Color(1.0, 0.88, 0.66, 0.05)
+	_lamp_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_lamp_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_lamp_glow = MeshInstance3D.new()
+	var gm := SphereMesh.new()
+	gm.radius = 1.6
+	gm.height = 3.2
+	gm.radial_segments = 12
+	gm.rings = 8
+	_lamp_glow.mesh = gm
+	_lamp_glow.material_override = _lamp_glow_mat
+	_lamp_glow.position = Vector3(0.0, y + 1.45, 0.0)
+	_lamp_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	base.add_child(_lamp_glow)
 
 
 ## Sweep the beam around; it brightens as night falls.
@@ -2463,6 +2660,12 @@ func _update_lighthouse(delta: float) -> void:
 		var a: float = lerpf(0.015, 0.13, clampf(sky_controller.night_factor, 0.0, 1.0))
 		var c: Color = _lighthouse_mat.albedo_color
 		_lighthouse_mat.albedo_color = Color(c.r, c.g, c.b, a)
+	_lh_t += delta
+	if _lamp_glow != null and _lamp_glow_mat != null and sky_controller != null:
+		var nf: float = clampf(sky_controller.night_factor, 0.0, 1.0)
+		_lamp_glow_mat.albedo_color.a = lerpf(0.05, 0.42, nf)
+		var gs: float = 1.0 + sin(_lh_t * 2.2) * 0.13
+		_lamp_glow.scale = Vector3(gs, gs, gs)
 
 
 ## Steam vents in the back streets: a dark grate with a slow billboard
@@ -2934,6 +3137,22 @@ func _build_ferry() -> void:
 	kit.cylinder(0.53, 0.5, Vector3(0.0, 6.55, 3.6), Color(0.12, 0.12, 0.13), 10)
 	kit.cylinder(0.09, 3.0, Vector3(0.0, 4.6, -6.6), Color(0.35, 0.36, 0.38), 8)
 	kit.commit(_ferry, 0.5, 0.1, true, "Hull")
+	var light_specs: Array = [[Color(1.0, 0.97, 0.90), Vector3(0.0, 5.1, -1.6)], [Color(1.0, 0.22, 0.18), Vector3(-1.85, 2.7, -3.4)], [Color(0.25, 1.0, 0.45), Vector3(1.85, 2.7, -3.4)]]
+	for lspec_v: Variant in light_specs:
+		var lspec: Array = lspec_v as Array
+		var lmat: StandardMaterial3D = MeshKit.glow_material(lspec[0] as Color, 0.4)
+		_ferry_light_mats.append(lmat)
+		var lamp := MeshInstance3D.new()
+		var lm := SphereMesh.new()
+		lm.radius = 0.17
+		lm.height = 0.34
+		lm.radial_segments = 8
+		lm.rings = 5
+		lamp.mesh = lm
+		lamp.material_override = lmat
+		lamp.position = lspec[1] as Vector3
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ferry.add_child(lamp)
 	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
 	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2988,6 +3207,12 @@ func _update_ferry(delta: float) -> void:
 	if leg != _ferry_leg:
 		_ferry_leg = leg
 		Sfx.play(self, "foghorn", -14.0, 0.8)
+
+
+	if sky_controller != null:
+		var fnf: float = clampf(sky_controller.night_factor, 0.0, 1.0)
+		for lmat2: StandardMaterial3D in _ferry_light_mats:
+			lmat2.emission_energy_multiplier = lerpf(0.25, 2.8, fnf)
 
 
 ## Longest pier polyline + a point/direction partway along it.
@@ -3504,6 +3729,34 @@ func _build_fountain() -> void:
 		pivot.add_child(j)
 		root.add_child(pivot)
 		_jets.append({"node": j, "phase": float(i) * 1.05, "amp": 0.16, "y0": 0.62})
+	# A small spray rainbow hanging over the basin on sunny days.
+	_fountain_bow = Node3D.new()
+	_fountain_bow.name = "SprayRainbow"
+	_fountain_bow.position = Vector3(0.0, 0.55, 0.0)
+	_fountain_bow.rotation.y = 0.7
+	root.add_child(_fountain_bow)
+	var bow_cols: Array[Color] = [Color(1.0, 0.42, 0.30), Color(1.0, 0.80, 0.30), Color(0.45, 0.80, 1.0)]
+	for b in range(3):
+		var bmat: StandardMaterial3D = StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bmat.albedo_color = Color(bow_cols[b].r, bow_cols[b].g, bow_cols[b].b, 0.0)
+		bmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bow_mats.append(bmat)
+		var brad: float = 2.45 + float(b) * 0.24
+		for si in range(13):
+			var sa: float = lerpf(0.22, PI - 0.22, float(si) / 12.0)
+			var seg: MeshInstance3D = MeshInstance3D.new()
+			var sbm := BoxMesh.new()
+			sbm.size = Vector3(0.30, 0.15, 0.03)
+			seg.mesh = sbm
+			seg.material_override = bmat
+			seg.position = Vector3(cos(sa) * brad, sin(sa) * brad * 0.72, 0.0)
+			seg.rotation.z = sa + PI * 0.5
+			seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_fountain_bow.add_child(seg)
 
 
 ## Fountain jets surge and settle out of phase with each other.
@@ -3520,6 +3773,11 @@ func _update_fountain(delta: float) -> void:
 		var amp: float = float(jetd["amp"])
 		var sy: float = 1.0 + sin(_fountain_t * 2.7 + phase) * amp
 		node.scale = Vector3(2.0 - sy, sy, 2.0 - sy)
+	if sky_controller != null:
+		var bamt: float = clampf(1.0 - sky_controller.night_factor, 0.0, 1.0) * clampf(1.0 - sky_controller.rain_amount * 1.4, 0.0, 1.0)
+		for bmat2: StandardMaterial3D in _bow_mats:
+			var bc: Color = bmat2.albedo_color
+			bmat2.albedo_color = Color(bc.r, bc.g, bc.b, 0.30 * bamt)
 
 
 ## A little ferris wheel turning on a platform at the end of the longest
@@ -4012,6 +4270,2365 @@ func _update_ducks(delta: float) -> void:
 		var tangent: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
 		node.rotation.y = atan2(-tangent.x, -tangent.z)
 		node.rotation.x = sin(_duck_t * 1.6 + float(duckd["phase"])) * 0.04
+
+
+## Leaves letting go over the plaza: a few dozen thin quads fluttering
+## down through the air around the fountain, always reseeding above.
+func _build_leaves() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 31415
+	var leaf_mesh := BoxMesh.new()
+	leaf_mesh.size = Vector3(0.10, 0.012, 0.14)
+	var cols: Array[Color] = [Color(0.55, 0.62, 0.25), Color(0.80, 0.62, 0.20), Color(0.75, 0.45, 0.18), Color(0.40, 0.55, 0.22)]
+	var mats: Array[StandardMaterial3D] = []
+	for c: Color in cols:
+		var m: StandardMaterial3D = StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = 0.9
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mats.append(m)
+	for i in range(22):
+		var leaf: MeshInstance3D = MeshInstance3D.new()
+		leaf.mesh = leaf_mesh
+		leaf.material_override = mats[i % mats.size()]
+		leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(2.0, 13.0)
+		leaf.position = _pigeon_home + Vector3(cos(ang) * rad, rng.randf_range(0.2, 6.5), sin(ang) * rad)
+		add_child(leaf)
+		_leaves.append({"node": leaf, "phase": rng.randf_range(0.0, TAU), "fall": rng.randf_range(0.55, 0.95), "spin": rng.randf_range(1.5, 4.0)})
+
+
+## Leaves ride the breeze down, tumbling, and seed again from above.
+func _update_leaves(delta: float) -> void:
+	if _leaves.is_empty():
+		return
+	_leaf_t += delta
+	var ground_y: float = _pigeon_home.y
+	for leaf_v: Variant in _leaves:
+		var leafd: Dictionary = leaf_v as Dictionary
+		var node: MeshInstance3D = leafd["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var phase: float = float(leafd["phase"])
+		node.position.y -= float(leafd["fall"]) * delta * (0.8 + 0.3 * sin(_leaf_t * 1.7 + phase))
+		node.position.x += sin(_leaf_t * 1.3 + phase) * delta * 0.7 + delta * 0.35
+		node.position.z += cos(_leaf_t * 1.1 + phase) * delta * 0.5
+		node.rotation.x += delta * float(leafd["spin"])
+		node.rotation.z += delta * float(leafd["spin"]) * 0.7
+		if node.position.y < ground_y + 0.06:
+			node.position.y = ground_y + 6.0 + fmod(phase, 1.0) * 1.5
+			node.position.x = _pigeon_home.x + sin(phase * 7.0) * 9.0
+			node.position.z = _pigeon_home.z + cos(phase * 5.0) * 9.0
+
+
+## A skein of geese crosses the whole sky in a loose V every minute or
+## so, wings beating, then is gone until the next pass.
+func _build_flock() -> void:
+	var offs: Array[Vector3] = [Vector3.ZERO, Vector3(-2.4, -0.3, 2.8), Vector3(2.4, -0.3, 2.8), Vector3(-4.8, -0.6, 5.6), Vector3(4.8, -0.6, 5.6), Vector3(-7.2, -0.9, 8.4), Vector3(7.2, -0.9, 8.4)]
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.24, 0.20, 0.95)
+	var wing_mesh := BoxMesh.new()
+	wing_mesh.size = Vector3(1.05, 0.035, 0.34)
+	var body_mat: StandardMaterial3D = StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.30, 0.32, 0.36)
+	body_mat.roughness = 0.9
+	var wing_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wing_mat.albedo_color = Color(0.38, 0.40, 0.45)
+	wing_mat.roughness = 0.9
+	wing_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var idx: int = 0
+	for off: Vector3 in offs:
+		var bird: Node3D = Node3D.new()
+		bird.name = "Goose"
+		add_child(bird)
+		var body: MeshInstance3D = MeshInstance3D.new()
+		body.mesh = body_mesh
+		body.material_override = body_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bird.add_child(body)
+		var wl: Node3D = Node3D.new()
+		wl.position = Vector3(-0.10, 0.08, 0.0)
+		bird.add_child(wl)
+		var wlinst: MeshInstance3D = MeshInstance3D.new()
+		wlinst.mesh = wing_mesh
+		wlinst.material_override = wing_mat
+		wlinst.position = Vector3(-0.55, 0.0, 0.05)
+		wlinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wlinst)
+		var wr: Node3D = Node3D.new()
+		wr.position = Vector3(0.10, 0.08, 0.0)
+		bird.add_child(wr)
+		var wrinst: MeshInstance3D = MeshInstance3D.new()
+		wrinst.mesh = wing_mesh
+		wrinst.material_override = wing_mat
+		wrinst.position = Vector3(0.55, 0.0, 0.05)
+		wrinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wrinst)
+		_flock_birds.append({"node": bird, "wl": wl, "wr": wr, "off": off, "phase": float(idx) * 0.35})
+		idx += 1
+	_update_flock(0.0)
+
+
+## Fly the skein across the map and loop it back for the next pass.
+func _update_flock(delta: float) -> void:
+	if _flock_birds.is_empty():
+		return
+	_flock_t += delta
+	var anchor: Vector3 = Vector3(RESPRAY_ANCHOR.x, 0.0, RESPRAY_ANCHOR.y)
+	var a: Vector3 = anchor + Vector3(-2400.0, 102.0, -1500.0)
+	var b: Vector3 = anchor + Vector3(2400.0, 116.0, 1300.0)
+	var period: float = 58.0
+	var u: float = fmod(_flock_t, period) / period
+	var pos: Vector3 = a.lerp(b, u)
+	var dirv: Vector3 = (b - a).normalized()
+	var yaw: float = atan2(-dirv.x, -dirv.z)
+	for bird_v: Variant in _flock_birds:
+		var birdd: Dictionary = bird_v as Dictionary
+		var node: Node3D = birdd["node"] as Node3D
+		var wl: Node3D = birdd["wl"] as Node3D
+		var wr: Node3D = birdd["wr"] as Node3D
+		if node == null:
+			continue
+		var off: Vector3 = birdd["off"] as Vector3
+		node.position = pos + off.rotated(Vector3.UP, yaw)
+		node.rotation.y = yaw
+		var flap: float = sin(_flock_t * 5.4 + float(birdd["phase"])) * 0.55
+		if wl != null:
+			wl.rotation.z = -flap
+		if wr != null:
+			wr.rotation.z = flap
+
+
+## Dawn mist lying on the harbour: soft squashed wisps drifting along
+## the ferry route, thickest in the half-light either side of night.
+func _build_mist() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_mist_mat = StandardMaterial3D.new()
+	_mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mist_mat.albedo_color = Color(0.92, 0.95, 0.98, 0.0)
+	_mist_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_mist_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var wisp_mesh := SphereMesh.new()
+	wisp_mesh.radius = 1.0
+	wisp_mesh.height = 2.0
+	wisp_mesh.radial_segments = 12
+	wisp_mesh.rings = 6
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 777777
+	for i in range(7):
+		var wisp: MeshInstance3D = MeshInstance3D.new()
+		wisp.mesh = wisp_mesh
+		wisp.material_override = _mist_mat
+		wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wisp.scale = Vector3(rng.randf_range(45.0, 70.0), rng.randf_range(2.2, 3.4), rng.randf_range(11.0, 16.0))
+		add_child(wisp)
+		_mists.append({"node": wisp, "f": float(i) / 7.0 + rng.randf_range(-0.03, 0.03), "side": rng.randf_range(-28.0, 28.0), "speed": rng.randf_range(0.0025, 0.005), "phase": rng.randf_range(0.0, TAU)})
+
+
+## Drift the mist along the route; alpha follows the half-light.
+func _update_mist(delta: float) -> void:
+	if _mists.is_empty() or _ferry_a == Vector3.ZERO:
+		return
+	var route: Vector3 = _ferry_b - _ferry_a
+	var sidev: Vector3 = Vector3(-route.z, 0.0, route.x).normalized()
+	var amt: float = _mist_override
+	if amt < 0.0:
+		amt = 0.0
+		if sky_controller != null:
+			amt = clampf(1.0 - absf(sky_controller.night_factor - 0.55) * 2.6, 0.0, 1.0) * clampf(1.0 - sky_controller.rain_amount * 0.5, 0.0, 1.0)
+	if _mist_mat != null:
+		_mist_mat.albedo_color.a = 0.15 * amt
+	for wisp_v: Variant in _mists:
+		var wispd: Dictionary = wisp_v as Dictionary
+		var node: MeshInstance3D = wispd["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var f: float = float(wispd["f"]) + float(wispd["speed"]) * delta
+		if f > 1.05:
+			f -= 1.1
+		wispd["f"] = f
+		var pos: Vector3 = _ferry_a.lerp(_ferry_b, f) + sidev * float(wispd["side"])
+		pos.y = 1.4 + sin(float(wispd["phase"])) * 0.4
+		node.position = pos
+		node.rotation.y = float(wispd["phase"]) + f * 2.0
+
+
+## A dust devil wandering the open ground west of Bay Street: a
+## leaning funnel of spinning dusty cones that roams and reforms.
+func _build_dust_devil() -> void:
+	_devil_pos = RESPRAY_ANCHOR + Vector2(-260.0, 180.0)
+	for cand_off: Vector2 in [Vector2(-260.0, 180.0), Vector2(-180.0, -220.0), Vector2(300.0, -160.0), Vector2(-420.0, -80.0), Vector2(220.0, 300.0)]:
+		var cand2: Vector2 = RESPRAY_ANCHOR + cand_off
+		if not WorldData.is_water(cand2):
+			_devil_pos = cand2
+			break
+	_devil = Node3D.new()
+	_devil.name = "DustDevil"
+	add_child(_devil)
+	_devil_spin = Node3D.new()
+	_devil_spin.name = "Spin"
+	_devil.add_child(_devil_spin)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.78, 0.68, 0.52, 0.20)
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in range(3):
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.1 + float(i) * 1.5
+		cm.bottom_radius = 0.55 + float(i) * 1.1
+		cm.height = 4.2
+		cm.radial_segments = 12
+		cm.cap_top = false
+		cm.cap_bottom = false
+		cone.mesh = cm
+		cone.material_override = mat
+		cone.position = Vector3(0.0, 2.1 + float(i) * 3.6, 0.0)
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_devil_spin.add_child(cone)
+	_update_dust_devil(0.0)
+
+
+## Roam, lean into the wander, and keep off the water.
+func _update_dust_devil(delta: float) -> void:
+	if _devil == null:
+		return
+	_devil_t += delta
+	_devil_heading += sin(_devil_t * 0.23) * delta * 0.6
+	var stepv: Vector2 = Vector2(cos(_devil_heading), sin(_devil_heading)) * 6.5 * delta
+	var nxt: Vector2 = _devil_pos + stepv
+	if not WorldData.is_water(nxt) and nxt.distance_to(RESPRAY_ANCHOR) < 520.0:
+		_devil_pos = nxt
+	else:
+		_devil_heading += PI * 0.6
+	var gy: float = WorldData.driving_surface_height(_devil_pos)
+	_devil.position = Vector3(_devil_pos.x, gy, _devil_pos.y)
+	_devil.rotation.z = 0.10 + sin(_devil_t * 0.8) * 0.05
+	_devil.rotation.x = cos(_devil_t * 0.6) * 0.06
+	if _devil_spin != null:
+		_devil_spin.rotation.y += delta * 7.0
+		var pulse: float = 1.0 + sin(_devil_t * 1.7) * 0.18
+		_devil_spin.scale = Vector3(pulse, 1.0, pulse)
+
+
+## Pollen and dust motes drifting in the sun over the plaza: tiny
+## bright specks that catch the light as they float past.
+func _build_motes() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var mote_mesh := SphereMesh.new()
+	mote_mesh.radius = 0.035
+	mote_mesh.height = 0.07
+	mote_mesh.radial_segments = 6
+	mote_mesh.rings = 3
+	var mat: StandardMaterial3D = MeshKit.glow_material(Color(1.0, 0.95, 0.78), 1.6)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1123
+	for i in range(36):
+		var mote: MeshInstance3D = MeshInstance3D.new()
+		mote.mesh = mote_mesh
+		mote.material_override = mat
+		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(1.0, 15.0)
+		mote.position = _pigeon_home + Vector3(cos(ang) * rad, rng.randf_range(0.3, 3.2), sin(ang) * rad)
+		add_child(mote)
+		_motes.append({"node": mote, "phase": rng.randf_range(0.0, TAU), "home": mote.position})
+
+
+## Motes wander on tiny loops; they only shine while the sun is up.
+func _update_motes(delta: float) -> void:
+	if _motes.is_empty():
+		return
+	_mote_t += delta
+	for mote_v: Variant in _motes:
+		var moted: Dictionary = mote_v as Dictionary
+		var node: MeshInstance3D = moted["node"] as MeshInstance3D
+		if node == null:
+			continue
+		var phase: float = float(moted["phase"])
+		var home: Vector3 = moted["home"] as Vector3
+		node.position = home + Vector3(sin(_mote_t * 0.7 + phase) * 0.9 + _mote_t * 0.0, sin(_mote_t * 0.9 + phase * 2.0) * 0.5, cos(_mote_t * 0.6 + phase) * 0.9)
+
+
+## A yellow seaplane working the bay: high circuits, a descent to the
+## water, a long skim along the ferry route, then away again.
+func _build_seaplane() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_seaplane = Node3D.new()
+	_seaplane.name = "Seaplane"
+	add_child(_seaplane)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.5, 1.3, 7.6), Vector3(0.0, 0.0, 0.4), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(1.3, 1.05, 1.4), Vector3(0.0, 0.55, 2.6), Color(0.25, 0.40, 0.60))
+	kit.box(Vector3(9.5, 0.16, 1.5), Vector3(0.0, 0.95, 0.9), Color(0.92, 0.92, 0.94))
+	kit.box(Vector3(0.14, 1.5, 1.1), Vector3(0.0, 0.65, 4.15), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(3.0, 0.12, 0.9), Vector3(0.0, 0.25, 4.0), Color(0.92, 0.92, 0.94))
+	kit.cylinder(0.16, 5.2, Vector3(-0.85, -1.05, 0.6), Color(0.30, 0.30, 0.33), 8, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.cylinder(0.16, 5.2, Vector3(0.85, -1.05, 0.6), Color(0.30, 0.30, 0.33), 8, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.commit(_seaplane, 0.5, 0.15, false, "Fuselage")
+	_plane_prop = Node3D.new()
+	_plane_prop.name = "Prop"
+	_plane_prop.position = Vector3(0.0, 0.0, -3.55)
+	_seaplane.add_child(_plane_prop)
+	var pkit: MeshKit = MeshKit.new()
+	pkit.box(Vector3(0.18, 2.3, 0.06), Vector3.ZERO, Color(0.20, 0.20, 0.22))
+	pkit.commit(_plane_prop, 0.5, 0.0, false, "Blades")
+	_update_seaplane(0.0)
+
+
+## Fly the circuit: circle high, descend, skim the route, climb away.
+func _update_seaplane(delta: float) -> void:
+	if _seaplane == null or _ferry_a == Vector3.ZERO:
+		return
+	_plane_t += delta
+	if _plane_prop != null:
+		_plane_prop.rotation.z += delta * 42.0
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, 0.5)
+	var period: float = 105.0
+	var u: float = fmod(_plane_t, period) / period
+	var pos: Vector3 = centre
+	if u < 0.55:
+		var ang: float = u / 0.55 * TAU
+		pos = centre + Vector3(cos(ang) * 900.0, 175.0 + sin(ang * 2.0) * 12.0, sin(ang) * 900.0)
+	elif u < 0.72:
+		var v: float = (u - 0.55) / 0.17
+		var sm: float = v * v * (3.0 - 2.0 * v)
+		var from_p: Vector3 = centre + Vector3(900.0, 175.0, 0.0)
+		var to_p: Vector3 = _ferry_a + Vector3(0.0, 1.6, 0.0)
+		pos = from_p.lerp(to_p, sm)
+	elif u < 0.88:
+		var v2: float = (u - 0.72) / 0.16
+		pos = _ferry_a.lerp(_ferry_b, v2) + Vector3(0.0, 1.6, 0.0)
+	else:
+		var v3: float = (u - 0.88) / 0.12
+		var sm3: float = v3 * v3 * (3.0 - 2.0 * v3)
+		var from_p3: Vector3 = _ferry_b + Vector3(0.0, 1.6, 0.0)
+		var to_p3: Vector3 = centre + Vector3(900.0, 175.0, 0.0)
+		pos = from_p3.lerp(to_p3, sm3)
+	var ahead: Vector3 = pos
+	var saved_t: float = _plane_t
+	_plane_t = saved_t + 0.35
+	var u2: float = fmod(_plane_t, period) / period
+	if u2 < 0.55:
+		var ang2: float = u2 / 0.55 * TAU
+		ahead = centre + Vector3(cos(ang2) * 900.0, 175.0 + sin(ang2 * 2.0) * 12.0, sin(ang2) * 900.0)
+	elif u2 < 0.72:
+		var w: float = (u2 - 0.55) / 0.17
+		var smw: float = w * w * (3.0 - 2.0 * w)
+		ahead = (centre + Vector3(900.0, 175.0, 0.0)).lerp(_ferry_a + Vector3(0.0, 1.6, 0.0), smw)
+	elif u2 < 0.88:
+		ahead = _ferry_a.lerp(_ferry_b, (u2 - 0.72) / 0.16) + Vector3(0.0, 1.6, 0.0)
+	else:
+		var w3: float = (u2 - 0.88) / 0.12
+		var smw3: float = w3 * w3 * (3.0 - 2.0 * w3)
+		ahead = (_ferry_b + Vector3(0.0, 1.6, 0.0)).lerp(centre + Vector3(900.0, 175.0, 0.0), smw3)
+	_plane_t = saved_t
+	var dirv: Vector3 = ahead - pos
+	if dirv.length() > 0.01:
+		_seaplane.rotation.y = atan2(-dirv.x, -dirv.z)
+		_seaplane.rotation.x = clampf(-dirv.y / maxf(dirv.length(), 0.01), -0.35, 0.35)
+	_seaplane.position = pos
+
+
+## A paraglider drifting lazy circles off the beach: rainbow canopy,
+## pilot swinging gently beneath on the lines.
+func _build_paraglider() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	_glider = Node3D.new()
+	_glider.name = "Paraglider"
+	add_child(_glider)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(4.6, 0.10, 1.35), Vector3.ZERO, Color(0.90, 0.45, 0.20))
+	kit.box(Vector3(1.5, 0.09, 1.25), Vector3(-2.2, 0.28, 0.0), Color(0.95, 0.75, 0.25), Vector3(0.0, 0.0, 0.35))
+	kit.box(Vector3(1.5, 0.09, 1.25), Vector3(2.2, 0.28, 0.0), Color(0.25, 0.55, 0.85), Vector3(0.0, 0.0, -0.35))
+	kit.commit(_glider, 0.6, 0.0, false, "Canopy")
+	_glider_pilot = Node3D.new()
+	_glider_pilot.name = "Pilot"
+	_glider_pilot.position = Vector3(0.0, -3.1, 0.0)
+	_glider.add_child(_glider_pilot)
+	var pilot: PedMesh = PedMesh.new()
+	pilot.setup(Color(0.75, 0.25, 0.20), Color(0.20, 0.22, 0.30), Color(0.72, 0.52, 0.38), Color(0.15, 0.12, 0.10), true, 0, 5153)
+	pilot.scale = Vector3(0.9, 0.9, 0.9)
+	_glider_pilot.add_child(pilot)
+	pilot.animate(0.2, 0.0, true, 0.0, false, false)
+	var lkit: MeshKit = MeshKit.new()
+	for sx: float in [-1.5, 1.5]:
+		lkit.cylinder(0.015, 3.3, Vector3(sx * 0.45, -1.6, 0.0), Color(0.15, 0.15, 0.17), 4, Vector3(0.0, 0.0, sx * 0.28))
+	lkit.commit(_glider, 0.6, 0.0, false, "Lines")
+	_update_paraglider(0.0)
+
+
+## Circle the beach headland, banking in, pilot swaying under the wing.
+func _update_paraglider(delta: float) -> void:
+	if _glider == null or _beach_land == Vector2.ZERO:
+		return
+	_glider_t += delta
+	var centre: Vector3 = Vector3(_beach_land.x, 0.0, _beach_land.y) + Vector3(_beach_dir.x, 0.0, _beach_dir.y) * 70.0
+	var ang: float = _glider_t * 0.11
+	var pos: Vector3 = centre + Vector3(cos(ang) * 65.0, 52.0 + sin(_glider_t * 0.5) * 3.0, sin(ang) * 65.0)
+	_glider.position = pos
+	var tangent: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
+	_glider.rotation.y = atan2(-tangent.x, -tangent.z)
+	_glider.rotation.z = 0.28
+	if _glider_pilot != null:
+		_glider_pilot.rotation.z = sin(_glider_t * 0.9) * 0.14
+		_glider_pilot.rotation.x = sin(_glider_t * 0.7 + 1.3) * 0.10
+
+
+## A "living statue" street performer in the plaza: grey paint
+## head to toe, one arm raised in greeting, frozen solid — except
+## the head, which very slowly turns to watch the square go by.
+func _build_statue() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x + 5.5, _pigeon_home.z + 4.5)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "LivingStatue"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.85, 0.55, Vector3(0.0, 0.27, 0.0), Color(0.52, 0.52, 0.54), 10)
+	kit.box(Vector3(1.5, 0.14, 1.5), Vector3(0.0, 0.07, 0.0), Color(0.45, 0.45, 0.47))
+	kit.commit(root, 0.6, 0.25, true, "Plinth")
+	var grey: Color = Color(0.58, 0.58, 0.60)
+	var statue: PedMesh = PedMesh.new()
+	statue.setup(grey, grey.darkened(0.12), grey.lightened(0.05), grey.darkened(0.2), false, 0, 5154)
+	statue.position = Vector3(0.0, 0.55, 0.0)
+	statue.rotation.y = 2.4
+	root.add_child(statue)
+	statue.animate(0.2, 0.0, true, 0.0, false, false)
+	var arm_r: Node3D = statue.get_node_or_null("Rig/ArmRight") as Node3D
+	if arm_r != null:
+		arm_r.rotation.x = -2.35
+		arm_r.rotation.z = -0.25
+	_statue_head = statue
+
+
+## He turns in a slow patient sweep on his plinth, back and forth,
+## like a music-box figurine watching the square go by.
+func _update_statue(delta: float) -> void:
+	if _statue_head == null:
+		return
+	_statue_t += delta
+	var ph: float = fmod(_statue_t, 18.0)
+	var tri: float = ph / 9.0 if ph < 9.0 else 2.0 - ph / 9.0
+	_statue_head.rotation.y = 2.4 + lerpf(-0.6, 0.6, tri)
+
+
+## A small playground on the sand behind the beach: swing frame with
+## two swinging seats, a slide, and a slowly turning roundabout.
+func _build_playground() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 32.0
+	if WorldData.is_water(centre2):
+		centre2 = _beach_land - _beach_dir * 40.0
+	if WorldData.is_water(centre2):
+		return
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Playground"
+	root.position = Vector3(centre2.x, gy, centre2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	for sx: float in [-2.6, 2.6]:
+		kit.cylinder(0.06, 3.1, Vector3(sx, 1.45, -0.75), Color(0.25, 0.50, 0.75), 8, Vector3(0.28, 0.0, sx * 0.06))
+		kit.cylinder(0.06, 3.1, Vector3(sx, 1.45, 0.75), Color(0.25, 0.50, 0.75), 8, Vector3(-0.28, 0.0, sx * 0.06))
+	kit.cylinder(0.055, 5.6, Vector3(0.0, 2.95, 0.0), Color(0.85, 0.30, 0.25), 8, Vector3(0.0, 0.0, PI * 0.5))
+	kit.commit(root, 0.5, 0.3, true, "Frame")
+	for i in range(2):
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "Swing"
+		pivot.position = Vector3(-1.3 + float(i) * 2.6, 2.92, 0.0)
+		root.add_child(pivot)
+		var skit: MeshKit = MeshKit.new()
+		for sx: float in [-0.24, 0.24]:
+			skit.cylinder(0.015, 2.05, Vector3(sx, -1.02, 0.0), Color(0.30, 0.30, 0.33), 5)
+		skit.box(Vector3(0.62, 0.07, 0.30), Vector3(0.0, -2.08, 0.0), Color(0.15, 0.15, 0.18))
+		skit.commit(pivot, 0.5, 0.4, true, "Seat")
+		_swings.append({"node": pivot, "phase": float(i) * 2.1, "amp": 0.52 if i == 0 else 0.34})
+	var sk2: MeshKit = MeshKit.new()
+	sk2.box(Vector3(1.5, 0.15, 1.5), Vector3(5.2, 1.85, 0.0), Color(0.95, 0.65, 0.20))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(4.6, 0.9, -0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(4.6, 0.9, 0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(5.8, 0.9, -0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(0.12, 1.8, 0.12), Vector3(5.8, 0.9, 0.6), Color(0.60, 0.60, 0.63))
+	sk2.box(Vector3(1.1, 0.10, 3.1), Vector3(5.2, 0.95, 2.15), Color(0.25, 0.55, 0.85), Vector3(-0.50, 0.0, 0.0))
+	sk2.commit(root, 0.5, 0.2, true, "Slide")
+	_roundabout = Node3D.new()
+	_roundabout.name = "Roundabout"
+	_roundabout.position = Vector3(-5.4, 0.0, 1.6)
+	root.add_child(_roundabout)
+	var rkit: MeshKit = MeshKit.new()
+	rkit.cylinder(1.35, 0.14, Vector3(0.0, 0.42, 0.0), Color(0.85, 0.30, 0.25), 12)
+	rkit.cylinder(0.09, 0.5, Vector3(0.0, 0.2, 0.0), Color(0.40, 0.40, 0.44), 8)
+	for i in range(3):
+		var a: float = TAU * float(i) / 3.0
+		rkit.cylinder(0.035, 0.85, Vector3(cos(a) * 1.05, 0.85, sin(a) * 1.05), Color(0.70, 0.70, 0.73), 6)
+	rkit.commit(_roundabout, 0.5, 0.3, true, "Disc")
+
+
+## Swings arc on their chains; the roundabout turns, unhurried.
+func _update_playground(delta: float) -> void:
+	if _swings.is_empty():
+		return
+	_play_t += delta
+	for swing_v: Variant in _swings:
+		var swingd: Dictionary = swing_v as Dictionary
+		var node: Node3D = swingd["node"] as Node3D
+		if node == null:
+			continue
+		node.rotation.x = sin(_play_t * 1.55 + float(swingd["phase"])) * float(swingd["amp"])
+	if _roundabout != null:
+		_roundabout.rotation.y += delta * 0.45
+
+
+## A kid flying a diamond kite off the beach: arm up, kite dancing
+## on its string over the water's edge breeze.
+func _build_kite_flyer() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 3.0 + along * 22.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 6.0 + along * 22.0
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var flyer: PedMesh = PedMesh.new()
+	flyer.setup(Color(0.90, 0.75, 0.20), Color(0.25, 0.45, 0.70), Color(0.78, 0.58, 0.42), Color(0.25, 0.18, 0.12), false, 1, 5155)
+	flyer.scale = Vector3(0.72, 0.72, 0.72)
+	flyer.position = Vector3(spot2.x, gy, spot2.y)
+	flyer.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+	add_child(flyer)
+	flyer.animate(0.2, 0.0, true, 0.0, false, false)
+	var arm_r: Node3D = flyer.get_node_or_null("Rig/ArmRight") as Node3D
+	if arm_r != null:
+		arm_r.rotation.x = -1.85
+	_kite_tip = flyer.global_position + Vector3(0.35, 1.15, 0.0) + Vector3(_beach_dir.x, 0.0, _beach_dir.y) * 0.4
+	_kite = Node3D.new()
+	_kite.name = "DiamondKite"
+	add_child(_kite)
+	var kkit: MeshKit = MeshKit.new()
+	kkit.box(Vector3(0.95, 0.72, 0.03), Vector3(0.0, 0.18, 0.0), Color(0.90, 0.30, 0.35), Vector3(0.0, 0.0, PI * 0.25))
+	kkit.box(Vector3(0.95, 0.72, 0.03), Vector3(0.0, -0.18, 0.0), Color(0.95, 0.80, 0.25), Vector3(0.0, 0.0, -PI * 0.25))
+	for i in range(3):
+		kkit.box(Vector3(0.16, 0.05, 0.02), Vector3(0.05 * float(i), -0.62 - float(i) * 0.24, 0.0), Color(0.90, 0.30, 0.35) if i % 2 == 0 else Color(0.25, 0.55, 0.85))
+	kkit.commit(_kite, 0.7, 0.0, false, "KiteMesh")
+	_kite_string = Node3D.new()
+	_kite_string.name = "KiteString"
+	add_child(_kite_string)
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.008
+	sm.bottom_radius = 0.008
+	sm.height = 1.0
+	sm.radial_segments = 4
+	var sinst: MeshInstance3D = MeshInstance3D.new()
+	sinst.name = "Strand"
+	sinst.mesh = sm
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.albedo_color = Color(0.85, 0.85, 0.85)
+	sinst.material_override = smat
+	sinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sinst.rotation.x = PI * 0.5
+	_kite_string.add_child(sinst)
+	_update_kite_flyer(0.0)
+
+
+## The kite loops and dips on the breeze; the string follows it home.
+func _update_kite_flyer(delta: float) -> void:
+	if _kite == null:
+		return
+	_kite_t += delta
+	var base: Vector3 = _kite_tip
+	var outv: Vector3 = Vector3(_beach_dir.x, 0.0, _beach_dir.y)
+	var pos: Vector3 = base + outv * (15.0 + sin(_kite_t * 0.7) * 2.5)
+	pos.y = 13.5 + sin(_kite_t * 1.15) * 1.8 + sin(_kite_t * 2.3) * 0.5
+	pos += Vector3(-outv.z, 0.0, outv.x) * sin(_kite_t * 0.9 + 1.2) * 3.0
+	_kite.position = pos
+	_kite.rotation.y = atan2(outv.x, outv.z) + PI
+	_kite.rotation.z = sin(_kite_t * 1.4) * 0.22
+	_kite.rotation.x = -0.35 + sin(_kite_t * 1.9) * 0.10
+	if _kite_string != null:
+		_kite_string.global_position = _kite_tip
+		var strand: MeshInstance3D = _kite_string.get_node("Strand") as MeshInstance3D
+		if strand != null:
+			var len: float = _kite_tip.distance_to(pos)
+			_kite_string.look_at(pos, Vector3.UP)
+			strand.scale = Vector3(1.0, len, 1.0)
+			strand.position = Vector3(0.0, 0.0, -len * 0.5)
+
+
+## Three sandcastles at the waterline with turrets, moats and tiny
+## flags that flicker in the breeze.
+func _build_sandcastles() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4242
+	for off: float in [-13.0, 0.0, 13.0]:
+		var wp2: Vector2 = _beach_land - _beach_dir * 4.0 + along * off + _beach_dir * rng.randf_range(-1.0, 2.0)
+		var guard: int = 0
+		while WorldData.is_water(wp2) and guard < 3:
+			wp2 = wp2 - _beach_dir * 5.0
+			guard += 1
+		if WorldData.is_water(wp2):
+			continue
+		var gy: float = WorldData.driving_surface_height(wp2)
+		var root: Node3D = Node3D.new()
+		root.name = "Sandcastle"
+		root.position = Vector3(wp2.x, gy, wp2.y)
+		root.rotation.y = rng.randf_range(0.0, TAU)
+		add_child(root)
+		var sand: Color = Color(0.76, 0.66, 0.47)
+		var kit: MeshKit = MeshKit.new()
+		kit.cylinder(1.55, 0.16, Vector3(0.0, 0.08, 0.0), Color(0.55, 0.47, 0.34), 12)
+		kit.cylinder(0.95, 0.85, Vector3(0.0, 0.55, 0.0), sand, 10)
+		kit.cylinder(0.62, 0.55, Vector3(0.0, 1.22, 0.0), sand.darkened(0.05), 10)
+		kit.cylinder(0.30, 0.62, Vector3(-0.72, 0.85, 0.35), sand, 8, Vector3.ZERO, 0.02)
+		kit.cylinder(0.30, 0.62, Vector3(0.68, 0.78, -0.40), sand, 8, Vector3.ZERO, 0.02)
+		kit.commit(root, 0.95, 0.0, true, "Castle")
+		var flag: Node3D = Node3D.new()
+		flag.name = "Flag"
+		flag.position = Vector3(0.0, 1.78, 0.0)
+		root.add_child(flag)
+		var fkit: MeshKit = MeshKit.new()
+		fkit.box(Vector3(0.03, 0.55, 0.03), Vector3(0.0, 0.10, 0.0), Color(0.40, 0.32, 0.20))
+		fkit.box(Vector3(0.42, 0.22, 0.02), Vector3(0.22, 0.30, 0.0), Color(0.90, 0.25, 0.20))
+		fkit.commit(flag, 0.8, 0.0, false, "FlagMesh")
+		_castle_flags.append(flag)
+
+
+## Castle flags flutter; the castles themselves wait for the tide.
+func _update_sandcastles(delta: float) -> void:
+	if _castle_flags.is_empty():
+		return
+	_castle_t += delta
+	for flag: Node3D in _castle_flags:
+		if flag != null:
+			flag.rotation.y = sin(_castle_t * 3.1 + flag.get_index() * 1.7) * 0.5
+
+
+## A kayaker paddling a lazy ellipse off the longest pier: red hull,
+## paddler buried to the waist in the cockpit, double paddle rocking.
+func _build_kayaker() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2 or _ferry_a == Vector3.ZERO:
+		return
+	var pd: Array = _pier_at(pier, 0.92)
+	var ppos: Vector2 = pd[0] as Vector2
+	var pdir: Vector2 = pd[1] as Vector2
+	var c2: Vector2 = ppos + pdir * 30.0
+	if not WorldData.is_water(c2):
+		var to_shore: Vector2 = (RESPRAY_ANCHOR - Vector2(_ferry_a.x, _ferry_a.z)).normalized()
+		c2 = Vector2(_ferry_a.x, _ferry_a.z) + to_shore * -60.0
+		if not WorldData.is_water(c2):
+			return
+	_kayak_centre = Vector3(c2.x, 0.12, c2.y)
+	_kayak = Node3D.new()
+	_kayak.name = "Kayaker"
+	_kayak.position = _kayak_centre
+	add_child(_kayak)
+	var hull := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.5
+	hm.height = 1.0
+	hm.radial_segments = 12
+	hm.rings = 6
+	hull.mesh = hm
+	var hull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hull_mat.albedo_color = Color(0.82, 0.22, 0.16)
+	hull_mat.roughness = 0.35
+	hull.material_override = hull_mat
+	hull.scale = Vector3(1.15, 0.55, 5.2)
+	hull.position = Vector3(0.0, 0.05, 0.0)
+	_kayak.add_child(hull)
+	var paddler: PedMesh = PedMesh.new()
+	paddler.setup(Color(0.20, 0.45, 0.65), Color(0.85, 0.60, 0.20), Color(0.72, 0.52, 0.38), Color(0.20, 0.15, 0.12), false, 2, 5156)
+	paddler.position = Vector3(0.0, -0.62, 0.25)
+	_kayak.add_child(paddler)
+	paddler.animate(0.2, 0.0, true, 0.0, false, false)
+	_kayak_paddle = Node3D.new()
+	_kayak_paddle.name = "Paddle"
+	_kayak_paddle.position = Vector3(0.0, 0.62, -0.15)
+	_kayak.add_child(_kayak_paddle)
+	var pkit: MeshKit = MeshKit.new()
+	pkit.cylinder(0.025, 2.1, Vector3(0.0, 0.0, 0.0), Color(0.30, 0.24, 0.18), 6, Vector3(0.0, 0.0, PI * 0.5))
+	pkit.box(Vector3(0.16, 0.42, 0.04), Vector3(-1.12, 0.0, 0.0), Color(0.95, 0.75, 0.20))
+	pkit.box(Vector3(0.16, 0.42, 0.04), Vector3(1.12, 0.0, 0.0), Color(0.95, 0.75, 0.20))
+	pkit.commit(_kayak_paddle, 0.6, 0.0, false, "PaddleMesh")
+	_update_kayaker(0.0)
+
+
+## Paddle the ellipse; the blade rocks side to side with each stroke.
+func _update_kayaker(delta: float) -> void:
+	if _kayak == null:
+		return
+	_kayak_t += delta
+	var ang: float = _kayak_t * 0.16
+	var pos: Vector3 = _kayak_centre + Vector3(cos(ang) * 38.0, sin(_kayak_t * 1.8) * 0.04, sin(ang) * 26.0)
+	_kayak.position = pos
+	var tangent: Vector3 = Vector3(-sin(ang) * 38.0, 0.0, cos(ang) * 26.0).normalized()
+	_kayak.rotation.y = atan2(-tangent.x, -tangent.z)
+	_kayak.rotation.z = sin(_kayak_t * 2.2) * 0.05
+	if _kayak_paddle != null:
+		_kayak_paddle.rotation.z = sin(_kayak_t * 2.2) * 0.48
+		_kayak_paddle.rotation.y = sin(_kayak_t * 2.2 + 0.6) * 0.30
+
+
+## A container ship crossing far offshore: a long dark hull stacked
+## with bright boxes of freight, crawling the horizon line.
+func _build_cargo_ship() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var along: Vector2 = Vector2(-out_dir.y, out_dir.x)
+	var mid2: Vector2 = Vector2(_ferry_a.x, _ferry_a.z).lerp(Vector2(_ferry_b.x, _ferry_b.z), 0.5)
+	var centre2: Vector2 = mid2 + out_dir * 1700.0
+	var half_len: float = 2600.0
+	var guard: int = 0
+	while guard < 4 and not (WorldData.is_water(centre2 - along * half_len) and WorldData.is_water(centre2 + along * half_len)):
+		half_len *= 0.6
+		guard += 1
+	_cargo_a = Vector3(centre2.x - along.x * half_len, 0.0, centre2.y - along.y * half_len)
+	_cargo_b = Vector3(centre2.x + along.x * half_len, 0.0, centre2.y + along.y * half_len)
+	_cargo = Node3D.new()
+	_cargo.name = "CargoShip"
+	add_child(_cargo)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(26.0, 11.0, 185.0), Vector3(0.0, 4.5, 0.0), Color(0.16, 0.14, 0.15))
+	kit.box(Vector3(27.0, 3.0, 187.0), Vector3(0.0, 11.0, 0.0), Color(0.45, 0.20, 0.14))
+	var box_cols: Array[Color] = [Color(0.70, 0.30, 0.22), Color(0.25, 0.45, 0.70), Color(0.30, 0.60, 0.40), Color(0.80, 0.65, 0.30), Color(0.55, 0.55, 0.58)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 606
+	for i in range(22):
+		var bz: float = -70.0 + float(i) * 6.4
+		var bx: float = rng.randf_range(-8.0, 8.0)
+		kit.box(Vector3(12.0, 5.0, 5.6), Vector3(bx, 14.8, bz), box_cols[i % box_cols.size()])
+	kit.box(Vector3(20.0, 16.0, 18.0), Vector3(0.0, 18.0, 82.0), Color(0.88, 0.88, 0.90))
+	kit.box(Vector3(14.0, 7.0, 10.0), Vector3(0.0, 28.0, 82.0), Color(0.30, 0.32, 0.36))
+	kit.cylinder(4.0, 12.0, Vector3(0.0, 26.0, 92.0), Color(0.20, 0.22, 0.26), 10)
+	kit.commit(_cargo, 0.7, 0.2, false, "Hull")
+	_update_cargo_ship(0.0)
+
+
+## Crawl the horizon; turn at each end (ships do that, slowly).
+func _update_cargo_ship(delta: float) -> void:
+	if _cargo == null:
+		return
+	_cargo_t += delta
+	var route: Vector3 = _cargo_b - _cargo_a
+	var len: float = route.length()
+	if len < 50.0:
+		return
+	var period: float = len * 2.0 / 11.0
+	var u: float = fmod(_cargo_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var pos: Vector3 = _cargo_a + route * f
+	pos.y = sin(_cargo_t * 0.5) * 0.6 - 1.0
+	_cargo.position = pos
+	_cargo.rotation.y = atan2(-travel.x, -travel.z)
+	_cargo.rotation.z = sin(_cargo_t * 0.4) * 0.004
+
+
+## A whale working the bay: mostly a dark back awash in the swell,
+## surfacing to breathe in a tall spout, fluke up as it sounds.
+func _build_whale() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_whale = Node3D.new()
+	_whale.name = "Whale"
+	add_child(_whale)
+	var body := MeshInstance3D.new()
+	var bm := SphereMesh.new()
+	bm.radius = 0.5
+	bm.height = 1.0
+	bm.radial_segments = 14
+	bm.rings = 8
+	body.mesh = bm
+	var body_mat: StandardMaterial3D = StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.22, 0.28, 0.33)
+	body_mat.roughness = 0.35
+	body.material_override = body_mat
+	body.scale = Vector3(4.4, 3.4, 13.0)
+	_whale.add_child(body)
+	var fin: MeshInstance3D = MeshInstance3D.new()
+	var fm := BoxMesh.new()
+	fm.size = Vector3(0.18, 1.1, 1.3)
+	fin.mesh = fm
+	fin.material_override = body_mat
+	fin.position = Vector3(0.0, 1.55, 2.6)
+	fin.rotation.x = 0.5
+	_whale.add_child(fin)
+	_whale_back = Node3D.new()
+	_whale_back.name = "Fluke"
+	_whale_back.position = Vector3(0.0, 0.4, 6.8)
+	_whale.add_child(_whale_back)
+	var fluke: MeshInstance3D = MeshInstance3D.new()
+	var flm := BoxMesh.new()
+	flm.size = Vector3(4.6, 0.16, 1.5)
+	fluke.mesh = flm
+	fluke.material_override = body_mat
+	_whale_back.add_child(fluke)
+	var spout_mat: StandardMaterial3D = StandardMaterial3D.new()
+	spout_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spout_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spout_mat.albedo_color = Color(0.90, 0.95, 0.98, 0.45)
+	spout_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	spout_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_whale_spout = MeshInstance3D.new()
+	var sm2 := CylinderMesh.new()
+	sm2.top_radius = 1.5
+	sm2.bottom_radius = 0.35
+	sm2.height = 4.5
+	sm2.radial_segments = 10
+	sm2.cap_top = false
+	_whale_spout.mesh = sm2
+	_whale_spout.material_override = spout_mat
+	_whale_spout.position = Vector3(0.0, 3.6, -4.6)
+	_whale_spout.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_whale_spout.visible = false
+	_whale.add_child(_whale_spout)
+	_update_whale(0.0)
+
+
+## Swim the route; breathe and sound on a long cycle.
+func _update_whale(delta: float) -> void:
+	if _whale == null or _ferry_a == Vector3.ZERO:
+		return
+	_whale_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 50.0:
+		return
+	var period: float = 150.0
+	var u: float = fmod(_whale_t, period) / period
+	var swim_f: float = fmod(_whale_t * 2.2, len * 2.0) / len
+	if swim_f > 1.0:
+		swim_f = 2.0 - swim_f
+	var dir_sign: float = 1.0 if fmod(_whale_t * 2.2, len * 2.0) < len else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var sidev: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+	var pos: Vector3 = _ferry_a + route * swim_f + sidev * -120.0
+	var surf_y: float = -1.05
+	var pitch: float = 0.0
+	var spout_on: bool = false
+	var fluke_up: float = 0.0
+	if u > 0.68 and u < 0.78:
+		var p: float = (u - 0.68) / 0.10
+		surf_y += sin(p * PI) * 1.5
+		pitch = sin(p * PI * 2.0) * 0.18
+		spout_on = p < 0.45
+	elif u >= 0.78 and u < 0.88:
+		var p2: float = (u - 0.78) / 0.10
+		surf_y += sin(p2 * PI) * 0.7
+		fluke_up = sin(p2 * PI)
+		pitch = -0.22 * sin(p2 * PI)
+	pos.y = surf_y + sin(_whale_t * 0.9) * 0.08
+	_whale.position = pos
+	_whale.rotation.y = atan2(-travel.x, -travel.z)
+	_whale.rotation.x = pitch
+	if _whale_spout != null:
+		_whale_spout.visible = spout_on
+		if spout_on:
+			var p3: float = (u - 0.68) / 0.10
+			var ss: float = 0.6 + p3 * 1.6
+			_whale_spout.scale = Vector3(ss, 0.7 + p3 * 0.8, ss)
+	if _whale_back != null:
+		_whale_back.rotation.x = -fluke_up * 0.9
+
+
+## Two dolphins porpoising off the ferry route, arcing clear of the
+## water in turn like they're racing the boat.
+func _build_dolphins() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	var dol_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dol_mat.albedo_color = Color(0.45, 0.52, 0.58)
+	dol_mat.roughness = 0.4
+	for i in range(2):
+		var dol: Node3D = Node3D.new()
+		dol.name = "Dolphin"
+		add_child(dol)
+		var body := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.5
+		bm.height = 1.0
+		bm.radial_segments = 12
+		bm.rings = 7
+		body.mesh = bm
+		body.material_override = dol_mat
+		body.scale = Vector3(0.85, 0.8, 3.4)
+		dol.add_child(body)
+		var dorsal: MeshInstance3D = MeshInstance3D.new()
+		var dm := BoxMesh.new()
+		dm.size = Vector3(0.08, 0.55, 0.7)
+		dorsal.mesh = dm
+		dorsal.material_override = dol_mat
+		dorsal.position = Vector3(0.0, 0.55, 0.35)
+		dorsal.rotation.x = -0.35
+		dol.add_child(dorsal)
+		var tail: Node3D = Node3D.new()
+		tail.name = "Tail"
+		tail.position = Vector3(0.0, 0.05, 1.55)
+		dol.add_child(tail)
+		var fluke: MeshInstance3D = MeshInstance3D.new()
+		var flm := BoxMesh.new()
+		flm.size = Vector3(1.25, 0.07, 0.5)
+		fluke.mesh = flm
+		fluke.material_override = dol_mat
+		fluke.position = Vector3(0.0, 0.0, 0.28)
+		tail.add_child(fluke)
+		_dolphins.append({"node": dol, "tail": tail, "phase": float(i) * 1.9})
+	_update_dolphins(0.0)
+
+
+## Porpoise the ellipse off the route: out of the water, arc, back in.
+func _update_dolphins(delta: float) -> void:
+	if _dolphins.is_empty() or _ferry_a == Vector3.ZERO:
+		return
+	_dolphin_t += delta
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, 0.45)
+	var route: Vector3 = _ferry_b - _ferry_a
+	var travel: Vector3 = route.normalized()
+	var sidev: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+	centre += sidev * -55.0
+	for dol_v: Variant in _dolphins:
+		var dold: Dictionary = dol_v as Dictionary
+		var node: Node3D = dold["node"] as Node3D
+		var tail: Node3D = dold["tail"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(dold["phase"])
+		var ang: float = _dolphin_t * 0.35 + phase
+		var pos: Vector3 = centre + travel * (cos(ang) * 130.0) + sidev * (sin(ang) * 48.0)
+		var hop: float = absf(sin(_dolphin_t * 1.7 + phase * 2.0))
+		pos.y = -0.55 + pow(hop, 1.4) * 2.5
+		node.position = pos
+		var tangent: Vector3 = (-travel * sin(ang) * 130.0 + sidev * cos(ang) * 48.0).normalized()
+		node.rotation.y = atan2(-tangent.x, -tangent.z)
+		node.rotation.x = cos(_dolphin_t * 1.7 + phase * 2.0) * 0.55 * (1.0 if hop > 0.25 else 0.0)
+		if tail != null:
+			tail.rotation.x = sin(_dolphin_t * 6.0 + phase) * 0.4
+
+
+## Three market stalls along the east side of the plaza: striped
+## canopies, piles of produce, a vendor each, pennants snapping.
+func _build_market_stalls() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var can_cols: Array[Color] = [Color(0.85, 0.30, 0.25), Color(0.25, 0.55, 0.80), Color(0.35, 0.70, 0.40)]
+	var goods_cols: Array[Color] = [Color(0.90, 0.55, 0.15), Color(0.80, 0.25, 0.20), Color(0.45, 0.70, 0.30)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 2468
+	for k in range(3):
+		var spot2: Vector2 = Vector2(_pigeon_home.x + 11.0, _pigeon_home.z + float(k - 1) * 4.6)
+		if WorldData.is_water(spot2):
+			continue
+		var gy: float = WorldData.driving_surface_height(spot2)
+		var root: Node3D = Node3D.new()
+		root.name = "MarketStall"
+		root.position = Vector3(spot2.x, gy, spot2.y)
+		root.rotation.y = -PI * 0.5 + rng.randf_range(-0.15, 0.15)
+		add_child(root)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(3.0, 0.95, 1.15), Vector3(0.0, 0.52, 0.35), Color(0.55, 0.42, 0.28))
+		kit.box(Vector3(3.1, 0.08, 1.25), Vector3(0.0, 1.03, 0.35), Color(0.72, 0.60, 0.44))
+		for sx: float in [-1.42, 1.42]:
+			kit.box(Vector3(0.09, 2.35, 0.09), Vector3(sx, 1.17, 0.85), Color(0.40, 0.32, 0.22))
+			kit.box(Vector3(0.09, 2.05, 0.09), Vector3(sx, 1.02, -0.45), Color(0.40, 0.32, 0.22))
+		kit.box(Vector3(3.3, 0.07, 1.85), Vector3(0.0, 2.28, 0.18), can_cols[k], Vector3(0.16, 0.0, 0.0))
+		kit.box(Vector3(3.3, 0.07, 0.34), Vector3(0.0, 2.42, -0.62), Color(0.95, 0.93, 0.88), Vector3(0.16, 0.0, 0.0))
+		for i in range(5):
+			var gx: float = -1.15 + float(i) * 0.58
+			kit.sphere(0.17, Vector3(gx, 1.20, 0.55), goods_cols[k].lightened(rng.randf_range(-0.08, 0.12)), 7, 5)
+			kit.sphere(0.15, Vector3(gx + 0.18, 1.20, 0.18), goods_cols[k].darkened(0.15), 7, 5)
+		kit.commit(root, 0.7, 0.0, true, "Stall")
+		var vendor: PedMesh = PedMesh.new()
+		vendor.setup(Color(0.80, 0.45, 0.25) if k == 0 else (Color(0.30, 0.55, 0.70) if k == 1 else Color(0.45, 0.65, 0.35)), Color(0.35, 0.30, 0.28), Color(0.72, 0.52, 0.38), Color(0.25, 0.20, 0.15), k == 1, k, 6000 + k)
+		vendor.position = Vector3(0.0, 0.0, -0.55)
+		root.add_child(vendor)
+		vendor.animate(0.2, 0.0, true, 0.0, false, false)
+		var flag: Node3D = Node3D.new()
+		flag.name = "Pennant"
+		flag.position = Vector3(1.55, 2.42, 0.85)
+		root.add_child(flag)
+		var fkit: MeshKit = MeshKit.new()
+		fkit.box(Vector3(0.55, 0.20, 0.02), Vector3(0.28, 0.0, 0.0), can_cols[k].lightened(0.15))
+		fkit.commit(flag, 0.75, 0.0, false, "PennantMesh")
+		_stall_flags.append(flag)
+
+
+## Stall pennants snap in the plaza breeze.
+func _update_market_stalls(delta: float) -> void:
+	if _stall_flags.is_empty():
+		return
+	_stall_t += delta
+	for flag: Node3D in _stall_flags:
+		if flag != null:
+			flag.rotation.y = sin(_stall_t * 4.2 + flag.get_index() * 2.1) * 0.45
+
+
+## A bus stop by Bay Street: shelter, bench, timetable sign — and a
+## passenger who's been waiting with the patience of the tide.
+func _build_bus_stop() -> void:
+	var candidates: Array[Vector2] = [RESPRAY_ANCHOR + Vector2(16.0, -9.0), RESPRAY_ANCHOR + Vector2(-20.0, 14.0), RESPRAY_ANCHOR + Vector2(60.0, 40.0), RESPRAY_ANCHOR + Vector2(-70.0, -50.0)]
+	var spot2: Vector2 = Vector2.ZERO
+	var found: bool = false
+	for cand: Vector2 in candidates:
+		if not WorldData.is_water(cand):
+			spot2 = cand
+			found = true
+			break
+	if not found:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "BusStop"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(RESPRAY_ANCHOR.x - spot2.x, RESPRAY_ANCHOR.y - spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	for sx: float in [-1.15, 1.15]:
+		kit.cylinder(0.05, 2.3, Vector3(sx, 1.15, -0.55), Color(0.25, 0.45, 0.65), 8)
+		kit.cylinder(0.05, 2.3, Vector3(sx, 1.15, 0.55), Color(0.25, 0.45, 0.65), 8)
+	kit.box(Vector3(2.7, 0.08, 1.5), Vector3(0.0, 2.32, 0.0), Color(0.25, 0.45, 0.65), Vector3(0.06, 0.0, 0.0))
+	kit.box(Vector3(2.5, 0.06, 0.42), Vector3(0.0, 0.52, -0.30), Color(0.65, 0.50, 0.32))
+	kit.box(Vector3(2.5, 0.45, 0.05), Vector3(0.0, 0.80, -0.52), Color(0.55, 0.72, 0.85))
+	kit.cylinder(0.04, 2.6, Vector3(1.7, 1.3, 0.3), Color(0.30, 0.30, 0.33), 7)
+	kit.box(Vector3(0.42, 0.55, 0.05), Vector3(1.7, 2.45, 0.3), Color(0.95, 0.80, 0.20))
+	kit.commit(root, 0.5, 0.3, true, "Shelter")
+	_bus_waiter = PedMesh.new()
+	_bus_waiter.setup(Color(0.35, 0.35, 0.55), Color(0.30, 0.28, 0.25), Color(0.66, 0.48, 0.36), Color(0.15, 0.12, 0.10), false, 3, 5160)
+	_bus_waiter.position = Vector3(-0.5, 0.0, -0.1)
+	root.add_child(_bus_waiter)
+	_bus_waiter.animate(0.2, 0.0, true, 0.0, false, false)
+
+
+## The passenger shifts weight and watches both ways for the bus.
+func _update_bus_stop(delta: float) -> void:
+	if _bus_waiter == null:
+		return
+	_bus_t += delta
+	_bus_waiter.rotation.y = sin(_bus_t * 0.4) * 0.5
+	_bus_waiter.position.x = -0.5 + sin(_bus_t * 0.9) * 0.04
+
+
+## Kerbside furniture around Bay Street: red post boxes and a green
+## parcel locker, planted wherever the pavement is dry.
+func _build_postboxes() -> void:
+	var spots: Array[Vector2] = [Vector2(30.0, 18.0), Vector2(-38.0, 22.0), Vector2(55.0, -30.0), Vector2(-15.0, -45.0), Vector2(80.0, 60.0)]
+	var made: int = 0
+	for off: Vector2 in spots:
+		if made >= 4:
+			break
+		var spot2: Vector2 = RESPRAY_ANCHOR + off
+		if WorldData.is_water(spot2):
+			continue
+		var gy: float = WorldData.driving_surface_height(spot2)
+		var root: Node3D = Node3D.new()
+		root.name = "PostBox"
+		root.position = Vector3(spot2.x, gy, spot2.y)
+		root.rotation.y = atan2(off.x, off.y)
+		add_child(root)
+		var kit: MeshKit = MeshKit.new()
+		if made % 2 == 0:
+			kit.cylinder(0.26, 1.05, Vector3(0.0, 0.55, 0.0), Color(0.78, 0.14, 0.12), 10)
+			kit.sphere(0.27, Vector3(0.0, 1.06, 0.0), Color(0.78, 0.14, 0.12), 10, 5)
+			kit.box(Vector3(0.30, 0.05, 0.04), Vector3(0.0, 0.92, -0.26), Color(0.12, 0.12, 0.13))
+			kit.box(Vector3(0.20, 0.26, 0.03), Vector3(0.0, 0.62, -0.26), Color(0.92, 0.90, 0.84))
+		else:
+			kit.box(Vector3(0.62, 1.25, 0.55), Vector3(0.0, 0.64, 0.0), Color(0.18, 0.42, 0.30))
+			kit.box(Vector3(0.50, 0.34, 0.04), Vector3(0.0, 0.95, -0.29), Color(0.12, 0.14, 0.15))
+			kit.box(Vector3(0.50, 0.34, 0.04), Vector3(0.0, 0.52, -0.29), Color(0.12, 0.14, 0.15))
+		kit.commit(root, 0.5, 0.2, true, "Box")
+		_postboxes += 1
+		made += 1
+
+
+## Parked bicycles at a rack behind the beach: three bikes leaning
+## together, wheels thin discs, frames bright, nobody's watching.
+func _build_bicycles() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 16.0 - along * 22.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 22.0 - along * 22.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "BikeRack"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var frame_cols: Array[Color] = [Color(0.80, 0.25, 0.20), Color(0.20, 0.45, 0.75), Color(0.25, 0.65, 0.40)]
+	var rkit: MeshKit = MeshKit.new()
+	rkit.cylinder(0.045, 2.6, Vector3(0.0, 0.45, 0.0), Color(0.45, 0.46, 0.49), 8, Vector3(0.0, 0.0, PI * 0.5))
+	rkit.commit(root, 0.4, 0.6, true, "Rack")
+	for k in range(3):
+		var bike: Node3D = Node3D.new()
+		bike.name = "Bicycle"
+		bike.position = Vector3(-0.8 + float(k) * 0.85, 0.0, 0.12)
+		bike.rotation.z = 0.16 - float(k) * 0.05
+		bike.rotation.y = PI * 0.5
+		root.add_child(bike)
+		var kit: MeshKit = MeshKit.new()
+		var fc: Color = frame_cols[k]
+		for wz: float in [-0.52, 0.52]:
+			kit.cylinder(0.34, 0.035, Vector3(0.0, 0.34, wz), Color(0.13, 0.13, 0.14), 12, Vector3(0.0, 0.0, PI * 0.5))
+			kit.cylinder(0.07, 0.05, Vector3(0.0, 0.34, wz), Color(0.60, 0.61, 0.64), 8, Vector3(0.0, 0.0, PI * 0.5))
+		kit.cylinder(0.028, 0.95, Vector3(0.0, 0.72, -0.05), fc, 6, Vector3(1.35, 0.0, 0.0))
+		kit.cylinder(0.028, 0.80, Vector3(0.0, 0.62, 0.22), fc, 6, Vector3(0.85, 0.0, 0.0))
+		kit.cylinder(0.028, 0.62, Vector3(0.0, 0.55, 0.38), fc, 6, Vector3(0.35, 0.0, 0.0))
+		kit.cylinder(0.024, 0.46, Vector3(0.0, 0.98, -0.42), Color(0.30, 0.30, 0.33), 6, Vector3(0.0, 0.0, PI * 0.5))
+		kit.box(Vector3(0.09, 0.05, 0.30), Vector3(0.0, 0.88, 0.44), Color(0.15, 0.15, 0.17))
+		kit.commit(bike, 0.45, 0.4, true, "Bike")
+		_bikes += 1
+
+
+## A second balloon, teal and gold, working the opposite side of the
+## bay on a slower orbit — two's company up there.
+func _build_balloon2() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_balloon2 = Node3D.new()
+	_balloon2.name = "Balloon2"
+	add_child(_balloon2)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(6.0, Vector3.ZERO, Color(0.15, 0.55, 0.60), 14, 9)
+	kit.sphere(6.06, Vector3(0.0, -0.4, 0.0), Color(0.95, 0.75, 0.25), 14, 9)
+	kit.commit(_balloon2, 0.55, 0.0, false, "Envelope")
+	var parts: MeshKit = MeshKit.new()
+	parts.box(Vector3(2.0, 1.5, 2.0), Vector3(0.0, -8.6, 0.0), Color(0.45, 0.32, 0.20))
+	parts.cylinder(0.05, 4.6, Vector3(-0.8, -6.4, 0.0), Color(0.20, 0.20, 0.22), 5, Vector3(0.0, 0.0, 0.18))
+	parts.cylinder(0.05, 4.6, Vector3(0.8, -6.4, 0.0), Color(0.20, 0.20, 0.22), 5, Vector3(0.0, 0.0, -0.18))
+	parts.commit(_balloon2, 0.7, 0.0, false, "Basket")
+	_update_balloon2(0.0)
+
+
+## The slow way round the far side of the bay.
+func _update_balloon2(delta: float) -> void:
+	if _balloon2 == null or _ferry_a == Vector3.ZERO:
+		return
+	_balloon2_t += delta
+	var centre: Vector3 = _ferry_a.lerp(_ferry_b, 0.5)
+	var ang: float = _balloon2_t * 0.021 + 2.6
+	var pos: Vector3 = centre + Vector3(cos(ang) * 730.0, 128.0 + sin(_balloon2_t * 0.3) * 5.0, sin(ang) * 730.0)
+	_balloon2.position = pos
+	_balloon2.rotation.y = -ang
+	_balloon2.rotation.z = sin(_balloon2_t * 0.4) * 0.015
+
+
+## Three festival kites dancing off the beach on strings from pegs
+## in the sand, tails trailing, never quite settling.
+func _build_festival_kites() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 9090
+	var kite_cols: Array[Color] = [Color(0.90, 0.30, 0.35), Color(0.25, 0.60, 0.90), Color(0.95, 0.75, 0.20)]
+	for k in range(3):
+		var spot2: Vector2 = _beach_land - _beach_dir * 8.0 + along * (-34.0 + float(k) * 21.0)
+		if WorldData.is_water(spot2):
+			continue
+		var gy: float = WorldData.driving_surface_height(spot2)
+		var peg := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.035
+		pm.bottom_radius = 0.05
+		pm.height = 0.55
+		pm.radial_segments = 6
+		peg.mesh = pm
+		var peg_mat: StandardMaterial3D = StandardMaterial3D.new()
+		peg_mat.albedo_color = Color(0.55, 0.42, 0.28)
+		peg.material_override = peg_mat
+		peg.position = Vector3(spot2.x, gy + 0.22, spot2.y)
+		peg.rotation.z = 0.25
+		add_child(peg)
+		var kite: Node3D = Node3D.new()
+		kite.name = "FestivalKite"
+		add_child(kite)
+		var kkit: MeshKit = MeshKit.new()
+		kkit.box(Vector3(1.15, 0.85, 0.03), Vector3(0.0, 0.22, 0.0), kite_cols[k], Vector3(0.0, 0.0, PI * 0.25))
+		kkit.box(Vector3(1.15, 0.85, 0.03), Vector3(0.0, -0.22, 0.0), kite_cols[k].lightened(0.2), Vector3(0.0, 0.0, -PI * 0.25))
+		for i in range(4):
+			kkit.box(Vector3(0.20, 0.06, 0.02), Vector3(0.06 * float(i), -0.75 - float(i) * 0.30, 0.0), kite_cols[(k + 1) % 3] if i % 2 == 0 else kite_cols[k])
+		kkit.commit(kite, 0.7, 0.0, false, "KiteMesh")
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "FestString"
+		pivot.position = Vector3(spot2.x, gy + 0.45, spot2.y)
+		add_child(pivot)
+		var sm := CylinderMesh.new()
+		sm.top_radius = 0.009
+		sm.bottom_radius = 0.009
+		sm.height = 1.0
+		sm.radial_segments = 4
+		var sinst: MeshInstance3D = MeshInstance3D.new()
+		sinst.name = "Strand"
+		sinst.mesh = sm
+		var smat: StandardMaterial3D = StandardMaterial3D.new()
+		smat.albedo_color = Color(0.88, 0.88, 0.88)
+		sinst.material_override = smat
+		sinst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sinst.rotation.x = PI * 0.5
+		pivot.add_child(sinst)
+		_festkites.append({"kite": kite, "pivot": pivot, "strand": sinst, "anchor": pivot.position, "phase": rng.randf_range(0.0, TAU), "h": 17.0 + float(k) * 4.0})
+	_update_festival_kites(0.0)
+
+
+## Kites loop and sway on their strings; strings follow every move.
+func _update_festival_kites(delta: float) -> void:
+	if _festkites.is_empty() or _beach_land == Vector2.ZERO:
+		return
+	_fest_t += delta
+	var outv: Vector3 = Vector3(_beach_dir.x, 0.0, _beach_dir.y)
+	var sidev: Vector3 = Vector3(-outv.z, 0.0, outv.x)
+	for kite_v: Variant in _festkites:
+		var kited: Dictionary = kite_v as Dictionary
+		var kite: Node3D = kited["kite"] as Node3D
+		var pivot: Node3D = kited["pivot"] as Node3D
+		var strand: MeshInstance3D = kited["strand"] as MeshInstance3D
+		if kite == null or pivot == null:
+			continue
+		var phase: float = float(kited["phase"])
+		var anchor: Vector3 = kited["anchor"] as Vector3
+		var pos: Vector3 = anchor + outv * (17.0 + sin(_fest_t * 0.8 + phase) * 3.0) + sidev * sin(_fest_t * 1.05 + phase * 2.0) * 4.0
+		pos.y = anchor.y + float(kited["h"]) + sin(_fest_t * 1.4 + phase) * 2.0
+		kite.position = pos
+		kite.rotation.y = atan2(outv.x, outv.z) + PI
+		kite.rotation.z = sin(_fest_t * 1.7 + phase) * 0.3
+		kite.rotation.x = -0.3 + sin(_fest_t * 2.1 + phase) * 0.12
+		pivot.look_at(pos, Vector3.UP)
+		if strand != null:
+			var len: float = anchor.distance_to(pos)
+			strand.scale = Vector3(1.0, len, 1.0)
+			strand.position = Vector3(0.0, 0.0, -len * 0.5)
+
+
+## One beach umbrella with a mind of its own: every half minute a
+## gust catches it and flips the canopy inside-out before it settles.
+func _build_gusty_umbrella() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 5.0 - along * 11.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 9.0 - along * 11.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "GustyUmbrella"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.035, 2.2, Vector3(0.0, 1.1, 0.0), Color(0.80, 0.80, 0.83), 7, Vector3(0.10, 0.0, 0.06))
+	kit.commit(root, 0.5, 0.3, true, "Pole")
+	_gust_canopy = Node3D.new()
+	_gust_canopy.name = "Canopy"
+	_gust_canopy.position = Vector3(0.10, 2.18, 0.0)
+	root.add_child(_gust_canopy)
+	var ckit: MeshKit = MeshKit.new()
+	ckit.cylinder(1.25, 0.5, Vector3(0.0, 0.16, 0.0), Color(0.92, 0.30, 0.28), 9, Vector3.ZERO, 0.05)
+	ckit.cylinder(0.06, 0.30, Vector3(0.0, 0.48, 0.0), Color(0.85, 0.85, 0.88), 6)
+	ckit.commit(_gust_canopy, 0.7, 0.0, true, "CanopyMesh")
+
+
+## The gust cycle: calm, then *whump* — canopy inverted, then shakes back.
+func _update_gusty_umbrella(delta: float) -> void:
+	if _gust_canopy == null:
+		return
+	_gust_t += delta
+	var cyc: float = fmod(_gust_t, 35.0)
+	var flip: float = 0.0
+	if cyc < 1.5:
+		var pr: float = cyc / 1.5
+		flip = sin(pr * PI) * 2.5 * (1.0 - pr * 0.25)
+	_gust_canopy.rotation.x = flip
+	_gust_canopy.rotation.z = sin(_gust_t * 0.8) * 0.015
+
+
+## Sand crabs working the waterline: freeze, sideways dart, freeze —
+## the busy little rhythm of the tideline, three abreast.
+func _build_crabs() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1357
+	for i in range(3):
+		var crab: Node3D = Node3D.new()
+		crab.name = "SandCrab"
+		add_child(crab)
+		var kit: MeshKit = MeshKit.new()
+		kit.sphere(0.16, Vector3.ZERO, Color(0.78, 0.38, 0.20), 8, 5)
+		kit.sphere(0.09, Vector3(-0.20, 0.02, -0.10), Color(0.85, 0.45, 0.25), 7, 4)
+		kit.sphere(0.09, Vector3(0.20, 0.02, -0.10), Color(0.85, 0.45, 0.25), 7, 4)
+		for sx: float in [-1.0, 1.0]:
+			for li in range(3):
+				kit.box(Vector3(0.16, 0.025, 0.03), Vector3(sx * 0.22, -0.05, -0.08 + float(li) * 0.09), Color(0.65, 0.30, 0.16), Vector3(0.0, 0.0, sx * 0.5))
+		kit.commit(crab, 0.7, 0.0, false, "CrabMesh")
+		crab.scale = Vector3(1.3, 0.55, 1.0)
+		var start2: Vector2 = _beach_land + _beach_dir * 3.0 + along * (-18.0 + float(i) * 15.0)
+		_crabs.append({"node": crab, "pos2": start2, "along_off": -18.0 + float(i) * 15.0, "timer": rng.randf_range(0.5, 2.0), "darting": false, "from": Vector2.ZERO, "to": Vector2.ZERO, "dart_t": 0.0, "phase": rng.randf_range(0.0, TAU)})
+
+
+## Crabs freeze, then scuttle sideways along the shore, then freeze.
+func _update_crabs(delta: float) -> void:
+	if _crabs.is_empty() or _beach_land == Vector2.ZERO:
+		return
+	_crab_t += delta
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	for crab_v: Variant in _crabs:
+		var crabd: Dictionary = crab_v as Dictionary
+		var node: Node3D = crabd["node"] as Node3D
+		if node == null:
+			continue
+		var timer: float = float(crabd["timer"]) - delta
+		var off: float = float(crabd["along_off"])
+		var p2: Vector2 = crabd["pos2"] as Vector2
+		if bool(crabd["darting"]):
+			var dt: float = float(crabd["dart_t"]) + delta / 0.38
+			var from_p: Vector2 = crabd["from"] as Vector2
+			var to_p: Vector2 = crabd["to"] as Vector2
+			p2 = from_p.lerp(to_p, clampf(dt, 0.0, 1.0))
+			off = clampf(off + (to_p - from_p).dot(along), -34.0, 34.0)
+			crabd["dart_t"] = dt
+			if dt >= 1.0:
+				crabd["darting"] = false
+				crabd["timer"] = 0.8 + fmod(float(crabd["phase"]) * 7.0 + _crab_t, 2.2)
+		else:
+			if timer <= 0.0:
+				var dirn: float = 1.0 if sin(_crab_t * 0.7 + float(crabd["phase"])) > 0.0 else -1.0
+				var dist: float = 1.2 + fmod(absf(float(crabd["phase"])) * 3.1, 1.6)
+				crabd["from"] = p2
+				crabd["to"] = p2 + along * dirn * dist
+				crabd["darting"] = true
+				crabd["dart_t"] = 0.0
+			else:
+				crabd["timer"] = timer
+		crabd["pos2"] = p2
+		crabd["along_off"] = off
+		var gy: float = WorldData.driving_surface_height(p2)
+		node.position = Vector3(p2.x, gy + 0.09, p2.y)
+		node.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+		node.rotation.z = sin(_crab_t * 22.0 + float(crabd["phase"])) * (0.06 if bool(crabd["darting"]) else 0.0)
+
+
+## A dog walker doing the plaza loop with her small dog trotting on
+## the leash behind — same circuit, every morning, rain or shine.
+func _build_dog_walker() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	for sc: float in [1.0, 0.7, 0.45]:
+		var ok_all: bool = true
+		for ai in range(8):
+			var ang: float = TAU * float(ai) / 8.0
+			var tp: Vector2 = Vector2(_pigeon_home.x + cos(ang) * 16.0 * sc, _pigeon_home.z + sin(ang) * 11.0 * sc)
+			if WorldData.is_water(tp):
+				ok_all = false
+				break
+		if ok_all:
+			_walker_rx = 16.0 * sc
+			_walker_rz = 11.0 * sc
+			break
+	_walker = PedMesh.new()
+	_walker.setup(Color(0.65, 0.30, 0.55), Color(0.25, 0.25, 0.30), Color(0.74, 0.54, 0.40), Color(0.40, 0.22, 0.12), true, 2, 5162)
+	add_child(_walker)
+	_walker_dog = Node3D.new()
+	_walker_dog.name = "Dog"
+	add_child(_walker_dog)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(0.24, 0.26, 0.55), Vector3(0.0, 0.34, 0.0), Color(0.78, 0.62, 0.40))
+	kit.box(Vector3(0.22, 0.22, 0.26), Vector3(0.0, 0.46, -0.38), Color(0.78, 0.62, 0.40))
+	kit.box(Vector3(0.07, 0.14, 0.05), Vector3(-0.10, 0.62, -0.34), Color(0.55, 0.42, 0.26))
+	kit.box(Vector3(0.07, 0.14, 0.05), Vector3(0.10, 0.62, -0.34), Color(0.55, 0.42, 0.26))
+	kit.box(Vector3(0.26, 0.07, 0.10), Vector3(0.0, 0.48, -0.30), Color(0.80, 0.20, 0.18))
+	for lx: float in [-0.08, 0.08]:
+		for lz: float in [-0.18, 0.18]:
+			kit.cylinder(0.028, 0.30, Vector3(lx, 0.15, lz), Color(0.70, 0.55, 0.36), 5)
+	kit.commit(_walker_dog, 0.85, 0.0, true, "DogMesh")
+	_dog_tail = Node3D.new()
+	_dog_tail.name = "Tail"
+	_dog_tail.position = Vector3(0.0, 0.42, 0.28)
+	_walker_dog.add_child(_dog_tail)
+	var tkit: MeshKit = MeshKit.new()
+	tkit.cylinder(0.022, 0.26, Vector3(0.0, 0.10, 0.08), Color(0.70, 0.55, 0.36), 5, Vector3(0.7, 0.0, 0.0))
+	tkit.commit(_dog_tail, 0.85, 0.0, false, "TailMesh")
+	_leash_pivot = Node3D.new()
+	_leash_pivot.name = "Leash"
+	add_child(_leash_pivot)
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.010
+	sm.bottom_radius = 0.010
+	sm.height = 1.0
+	sm.radial_segments = 4
+	_leash_strand = MeshInstance3D.new()
+	_leash_strand.name = "Strand"
+	_leash_strand.mesh = sm
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.albedo_color = Color(0.75, 0.20, 0.18)
+	_leash_strand.material_override = smat
+	_leash_strand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_leash_strand.rotation.x = PI * 0.5
+	_leash_pivot.add_child(_leash_strand)
+	_update_dog_walker(0.0)
+
+
+## Walk the loop; the dog trots a lag behind, tail wagging, leash taut.
+func _update_dog_walker(delta: float) -> void:
+	if _walker == null or _pigeon_home == Vector3.ZERO:
+		return
+	_walker_t += delta
+	_walker.animate(delta, 1.6, false, 0.0, false, false)
+	var ang: float = _walker_t * 0.14
+	var pos2: Vector2 = Vector2(_pigeon_home.x + cos(ang) * _walker_rx, _pigeon_home.z + sin(ang) * _walker_rz)
+	var gy: float = WorldData.driving_surface_height(pos2)
+	_walker.position = Vector3(pos2.x, gy, pos2.y)
+	var tangent: Vector3 = Vector3(-sin(ang) * _walker_rx, 0.0, cos(ang) * _walker_rz).normalized()
+	_walker.rotation.y = atan2(-tangent.x, -tangent.z)
+	if _walker_dog != null:
+		var dang: float = ang - 0.30
+		var dpos2: Vector2 = Vector2(_pigeon_home.x + cos(dang) * (_walker_rx + 0.4), _pigeon_home.z + sin(dang) * (_walker_rz + 0.4))
+		var dgy: float = WorldData.driving_surface_height(dpos2)
+		var dtan: Vector3 = Vector3(-sin(dang) * _walker_rx, 0.0, cos(dang) * _walker_rz).normalized()
+		_walker_dog.position = Vector3(dpos2.x, dgy + absf(sin(_walker_t * 9.0)) * 0.03, dpos2.y)
+		_walker_dog.rotation.y = atan2(-dtan.x, -dtan.z)
+	if _dog_tail != null:
+		_dog_tail.rotation.y = sin(_walker_t * 10.0) * 0.55
+	if _leash_pivot != null and _leash_strand != null and _walker_dog != null:
+		var hand: Vector3 = _walker.position + Vector3(0.32, 0.95, 0.0)
+		var neck: Vector3 = _walker_dog.position + Vector3(0.0, 0.48, 0.0)
+		_leash_pivot.global_position = hand
+		_leash_pivot.look_at(neck, Vector3.UP)
+		var llen: float = hand.distance_to(neck)
+		_leash_strand.scale = Vector3(1.0, llen, 1.0)
+		_leash_strand.position = Vector3(0.0, 0.0, -llen * 0.5)
+
+
+## Dawn tai chi in the plaza corner: four neighbours in a circle,
+## arms rising and falling together in the slow form.
+func _build_taichi() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var centre2: Vector2 = Vector2(_pigeon_home.x - 10.0, _pigeon_home.z + 6.0)
+	if WorldData.is_water(centre2):
+		return
+	var cols: Array[Color] = [Color(0.88, 0.86, 0.80), Color(0.70, 0.75, 0.65), Color(0.85, 0.75, 0.60), Color(0.75, 0.70, 0.72)]
+	for i in range(4):
+		var ang: float = TAU * float(i) / 4.0 + 0.4
+		var p2: Vector2 = centre2 + Vector2(cos(ang) * 2.3, sin(ang) * 2.3)
+		var gy: float = WorldData.driving_surface_height(p2)
+		var ped: PedMesh = PedMesh.new()
+		ped.setup(cols[i], Color(0.40, 0.38, 0.35), Color(0.72, 0.52, 0.38), Color(0.30, 0.25, 0.20), i % 2 == 0, i, 5170 + i)
+		ped.position = Vector3(p2.x, gy, p2.y)
+		ped.rotation.y = atan2(-(centre2.x - p2.x), -(centre2.y - p2.y))
+		add_child(ped)
+		ped.animate(0.2, 0.0, true, 0.0, false, false)
+		var arml: Node3D = ped.get_node_or_null("Rig/ArmLeft") as Node3D
+		var armr: Node3D = ped.get_node_or_null("Rig/ArmRight") as Node3D
+		_taichi_arms.append({"l": arml, "r": armr, "phase": float(i) * 0.35})
+
+
+## Breathe in, arms rise; breathe out, arms sink — together.
+func _update_taichi(delta: float) -> void:
+	if _taichi_arms.is_empty():
+		return
+	_taichi_t += delta
+	for arm_v: Variant in _taichi_arms:
+		var armd: Dictionary = arm_v as Dictionary
+		var phase: float = float(armd["phase"])
+		var lift: float = 0.55 + sin(_taichi_t * 0.55 + phase) * 0.45
+		var arml: Node3D = armd["l"] as Node3D
+		var armr: Node3D = armd["r"] as Node3D
+		if arml != null:
+			arml.rotation.x = -lift
+		if armr != null:
+			armr.rotation.x = -lift * 0.85 - 0.15
+
+
+## A distant yacht regatta far off the bay: three little white sails
+## tacking back and forth together, foam-white on the horizon.
+func _build_regatta() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var mid2: Vector2 = Vector2(_ferry_a.x, _ferry_a.z).lerp(Vector2(_ferry_b.x, _ferry_b.z), 0.5)
+	_regatta_centre = Vector3(mid2.x, 0.15, mid2.y) + Vector3(out_dir.x, 0.0, out_dir.y) * 950.0
+	var sail_cols: Array[Color] = [Color(0.95, 0.95, 0.93), Color(0.92, 0.88, 0.80), Color(0.96, 0.96, 0.94)]
+	for i in range(3):
+		var boat: Node3D = Node3D.new()
+		boat.name = "RegattaBoat"
+		add_child(boat)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(1.7, 0.85, 6.0), Vector3(0.0, 0.5, 0.0), sail_cols[i].darkened(0.25))
+		kit.cylinder(0.06, 6.2, Vector3(0.0, 3.6, 0.3), Color(0.35, 0.35, 0.38), 6)
+		kit.commit(boat, 0.6, 0.05, false, "Hull")
+		var verts: PackedVector3Array = PackedVector3Array([Vector3(0.0, 1.0, 0.3), Vector3(0.05, 6.4, 0.3), Vector3(0.05, 1.1, 3.1)])
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(1, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 0)])
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var sail_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sail_mat.albedo_color = sail_cols[i]
+		sail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sail_mat.roughness = 0.7
+		var sail: MeshInstance3D = MeshInstance3D.new()
+		sail.mesh = am
+		sail.material_override = sail_mat
+		sail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		boat.add_child(sail)
+		_regatta.append({"node": boat, "phase": float(i) * 2.1, "off": float(i - 1) * 150.0})
+	_update_regatta(0.0)
+
+
+## Tack the little fleet up and down the line, heels heeling.
+func _update_regatta(delta: float) -> void:
+	if _regatta.is_empty() or _ferry_a == Vector3.ZERO:
+		return
+	_regatta_t += delta
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var along: Vector2 = Vector2(-out_dir.y, out_dir.x)
+	var along3: Vector3 = Vector3(along.x, 0.0, along.y)
+	var out3: Vector3 = Vector3(out_dir.x, 0.0, out_dir.y)
+	for boat_v: Variant in _regatta:
+		var boatd: Dictionary = boat_v as Dictionary
+		var node: Node3D = boatd["node"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(boatd["phase"])
+		var f: float = sin(_regatta_t * 0.045 + phase)
+		var pos: Vector3 = _regatta_centre + along3 * (f * 320.0 + float(boatd["off"])) + out3 * (sin(_regatta_t * 0.2 + phase) * 55.0)
+		pos.y = 0.15 + sin(_regatta_t * 1.2 + phase) * 0.08
+		node.position = pos
+		var d_sign: float = 1.0 if cos(_regatta_t * 0.045 + phase) >= 0.0 else -1.0
+		var tangent: Vector3 = along3 * d_sign
+		node.rotation.y = atan2(-tangent.x, -tangent.z)
+		node.rotation.z = 0.14 * d_sign
+
+
+## A windsock on the open ground west of town: orange bands swinging
+## with the breeze, lifting when the gusts come through.
+func _build_windsock() -> void:
+	var spot2: Vector2 = Vector2.ZERO
+	var found: bool = false
+	for off: Vector2 in [Vector2(-210.0, 150.0), Vector2(-160.0, -190.0), Vector2(240.0, -140.0), Vector2(-330.0, -60.0)]:
+		var cand: Vector2 = RESPRAY_ANCHOR + off
+		if not WorldData.is_water(cand):
+			spot2 = cand
+			found = true
+			break
+	if not found:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Windsock"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.055, 5.4, Vector3(0.0, 2.7, 0.0), Color(0.62, 0.63, 0.66), 8)
+	kit.cylinder(0.5, 0.18, Vector3(0.0, 0.09, 0.0), Color(0.45, 0.46, 0.49), 10)
+	kit.commit(root, 0.45, 0.5, true, "Pole")
+	_sock_pivot = Node3D.new()
+	_sock_pivot.name = "SockPivot"
+	_sock_pivot.position = Vector3(0.0, 5.25, 0.0)
+	root.add_child(_sock_pivot)
+	_sock_cone = Node3D.new()
+	_sock_cone.name = "Sock"
+	_sock_pivot.add_child(_sock_cone)
+	var skit: MeshKit = MeshKit.new()
+	skit.cylinder(0.28, 0.95, Vector3(0.62, 0.0, 0.0), Color(0.95, 0.45, 0.12), 9, Vector3(0.0, 0.0, -PI * 0.5))
+	skit.cylinder(0.17, 0.95, Vector3(1.55, 0.0, 0.0), Color(0.95, 0.93, 0.88), 9, Vector3(0.0, 0.0, -PI * 0.5))
+	skit.commit(_sock_cone, 0.7, 0.0, false, "SockMesh")
+
+
+## Swing the sock around the compass on the wandering breeze.
+func _update_windsock(delta: float) -> void:
+	if _sock_pivot == null:
+		return
+	_sock_t += delta
+	_sock_pivot.rotation.y = 0.9 + sin(_sock_t * 0.07) * 0.55 + sin(_sock_t * 0.23) * 0.22
+	if _sock_cone != null:
+		var gust: float = 0.5 + 0.5 * sin(_sock_t * 0.85) * sin(_sock_t * 0.31 + 1.0)
+		_sock_cone.rotation.z = lerpf(-0.42, -0.04, gust)
+
+
+## A little wooden rowboat tied up by the longest pier, bobbing at
+## its mooring with oars shipped inside.
+func _build_rowboat() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var end_pt: Vector2 = pier[pier.size() - 1]
+	var prev_pt: Vector2 = pier[pier.size() - 2]
+	var outward: Vector2 = (end_pt - prev_pt).normalized()
+	var sidev: Vector2 = Vector2(-outward.y, outward.x)
+	var spot2: Vector2 = end_pt + sidev * 5.0 + outward * 2.0
+	if not WorldData.is_water(spot2):
+		spot2 = end_pt - sidev * 5.0 + outward * 2.0
+	if not WorldData.is_water(spot2):
+		return
+	_rowboat = Node3D.new()
+	_rowboat.name = "Rowboat"
+	_rowboat.position = Vector3(spot2.x, 0.08, spot2.y)
+	_rowboat.rotation.y = atan2(-outward.x, -outward.y)
+	add_child(_rowboat)
+	var hull := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.5
+	hm.height = 1.0
+	hm.radial_segments = 12
+	hm.rings = 6
+	hull.mesh = hm
+	var hull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hull_mat.albedo_color = Color(0.45, 0.30, 0.17)
+	hull_mat.roughness = 0.8
+	hull.material_override = hull_mat
+	hull.scale = Vector3(1.7, 0.75, 5.4)
+	hull.position = Vector3(0.0, 0.12, 0.0)
+	_rowboat.add_child(hull)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(1.25, 0.09, 0.38), Vector3(0.0, 0.42, -0.7), Color(0.60, 0.44, 0.26))
+	kit.box(Vector3(1.05, 0.09, 0.34), Vector3(0.0, 0.40, 0.85), Color(0.60, 0.44, 0.26))
+	kit.cylinder(0.03, 2.6, Vector3(0.30, 0.38, 0.1), Color(0.55, 0.40, 0.24), 6, Vector3(PI * 0.42, 0.0, 0.35))
+	kit.cylinder(0.03, 2.6, Vector3(-0.30, 0.38, 0.1), Color(0.55, 0.40, 0.24), 6, Vector3(PI * 0.42, 0.0, -0.35))
+	kit.commit(_rowboat, 0.8, 0.0, true, "Fittings")
+	_update_rowboat(0.0)
+
+
+## Bob and slew gently at the mooring rope's end.
+func _update_rowboat(delta: float) -> void:
+	if _rowboat == null:
+		return
+	_rowboat_t += delta
+	_rowboat.position.y = 0.08 + sin(_rowboat_t * 1.6) * 0.09
+	_rowboat.rotation.x = sin(_rowboat_t * 1.25) * 0.025
+	_rowboat.rotation.z = cos(_rowboat_t * 1.05) * 0.03
+
+
+## Two pelicans holding court on pier posts: huge white bodies,
+## long orange bills, heads turning slow as harbour masters.
+func _build_pelicans() -> void:
+	var pier: PackedVector2Array = _longest_pier()
+	if pier.size() < 2:
+		return
+	var post_kit: MeshKit = MeshKit.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 5757
+	for frac: float in [0.50, 0.78]:
+		var pd: Array = _pier_at(pier, frac)
+		var centre: Vector2 = pd[0] as Vector2
+		var dirv: Vector2 = pd[1] as Vector2
+		var nrm: Vector2 = Vector2(-dirv.y, dirv.x)
+		var pos2: Vector2 = centre - nrm * 1.3
+		var gy: float = WorldData.driving_surface_height(pos2)
+		post_kit.cylinder(0.10, 1.05, Vector3(pos2.x, gy + 0.52, pos2.y), Color(0.32, 0.24, 0.16), 8)
+		var root: Node3D = Node3D.new()
+		root.name = "Pelican"
+		root.position = Vector3(pos2.x, gy + 1.05, pos2.y)
+		root.rotation.y = rng.randf_range(0.0, TAU)
+		root.scale = Vector3(1.15, 1.0, 1.35)
+		add_child(root)
+		var legs: MeshKit = MeshKit.new()
+		legs.cylinder(0.022, 0.30, Vector3(-0.09, 0.15, 0.0), Color(0.80, 0.55, 0.30), 5)
+		legs.cylinder(0.022, 0.30, Vector3(0.09, 0.15, 0.0), Color(0.80, 0.55, 0.30), 5)
+		legs.commit(root, 0.7, 0.0, false, "Legs")
+		var kit: MeshKit = MeshKit.new()
+		kit.sphere(0.34, Vector3(0.0, 0.48, 0.05), Color(0.94, 0.93, 0.90), 10, 7)
+		kit.box(Vector3(0.30, 0.10, 0.34), Vector3(0.0, 0.52, 0.42), Color(0.70, 0.70, 0.73), Vector3(0.4, 0.0, 0.0))
+		kit.box(Vector3(0.08, 0.30, 0.42), Vector3(-0.30, 0.52, 0.10), Color(0.80, 0.80, 0.82), Vector3(0.15, 0.0, 0.25))
+		kit.box(Vector3(0.08, 0.30, 0.42), Vector3(0.30, 0.52, 0.10), Color(0.80, 0.80, 0.82), Vector3(0.15, 0.0, -0.25))
+		kit.commit(root, 0.8, 0.0, true, "Body")
+		var head: Node3D = Node3D.new()
+		head.name = "Head"
+		head.position = Vector3(0.0, 0.72, -0.22)
+		root.add_child(head)
+		var hkit: MeshKit = MeshKit.new()
+		hkit.sphere(0.17, Vector3(0.0, 0.10, -0.05), Color(0.96, 0.95, 0.92), 9, 6)
+		hkit.cylinder(0.050, 0.62, Vector3(0.0, -0.02, -0.42), Color(0.92, 0.55, 0.14), 7, Vector3(-1.42, 0.0, 0.0), 0.012)
+		hkit.box(Vector3(0.10, 0.15, 0.42), Vector3(0.0, -0.16, -0.30), Color(0.95, 0.65, 0.35), Vector3(0.25, 0.0, 0.0))
+		hkit.commit(head, 0.75, 0.0, true, "HeadMesh")
+		_pelican_heads.append({"node": head, "phase": rng.randf_range(0.0, TAU)})
+	post_kit.commit(self, 0.85, 0.0, true, "PelicanPosts")
+
+
+## Pelican heads swivel, then dip the great bill now and then.
+func _update_pelicans(delta: float) -> void:
+	if _pelican_heads.is_empty():
+		return
+	_pelican_t += delta
+	for head_v: Variant in _pelican_heads:
+		var headd: Dictionary = head_v as Dictionary
+		var node: Node3D = headd["node"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(headd["phase"])
+		node.rotation.y = sin(_pelican_t * 0.30 + phase) * 0.55
+		var dip: float = pow(maxf(sin(_pelican_t * 0.45 + phase * 2.0), 0.0), 3.0)
+		node.rotation.x = dip * 0.45
+
+
+## The lighthouse keeper's cottage: whitewash, slate roof, one warm
+## window left burning through the night watches.
+func _build_keeper_cottage() -> void:
+	if _lighthouse_pos == Vector2.ZERO:
+		return
+	var spot2: Vector2 = Vector2.ZERO
+	var found: bool = false
+	for off: Vector2 in [Vector2(11.0, 5.0), Vector2(-9.0, 7.0), Vector2(6.0, -11.0), Vector2(-12.0, -6.0)]:
+		var cand: Vector2 = _lighthouse_pos + off
+		if not WorldData.is_water(cand):
+			spot2 = cand
+			found = true
+			break
+	if not found:
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	_cottage = Node3D.new()
+	_cottage.name = "KeepersCottage"
+	_cottage.position = Vector3(spot2.x, gy, spot2.y)
+	_cottage.rotation.y = atan2(_lighthouse_pos.x - spot2.x, _lighthouse_pos.y - spot2.y)
+	add_child(_cottage)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(5.2, 2.7, 3.8), Vector3(0.0, 1.35, 0.0), Color(0.90, 0.88, 0.82))
+	kit.prism(Vector3(5.8, 1.7, 4.4), Vector3(0.0, 3.5, 0.0), Color(0.30, 0.32, 0.38))
+	kit.box(Vector3(0.55, 1.3, 0.55), Vector3(1.6, 4.1, 0.0), Color(0.62, 0.58, 0.54))
+	kit.box(Vector3(0.95, 1.9, 0.08), Vector3(-1.2, 0.95, 1.92), Color(0.16, 0.30, 0.24))
+	kit.box(Vector3(0.95, 0.28, 0.55), Vector3(-1.2, 0.10, 2.25), Color(0.55, 0.52, 0.48))
+	kit.commit(_cottage, 0.8, 0.0, true, "Cottage")
+	var win_mat: StandardMaterial3D = MeshKit.glow_material(Color(1.0, 0.78, 0.42), 1.8)
+	for wx: float in [1.35, -2.0]:
+		var win := MeshInstance3D.new()
+		var wm := BoxMesh.new()
+		wm.size = Vector3(0.80, 0.95, 0.06)
+		win.mesh = wm
+		win.material_override = win_mat
+		win.position = Vector3(wx, 1.55, 1.93)
+		win.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_cottage.add_child(win)
+
+
+## A rocky breakwater reaching into the bay off the south beach,
+## cormorants drying their wings on the stones.
+func _build_breakwater() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var origin2: Vector2 = _beach_land + _beach_dir * 9.0 + along * 38.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1717
+	var rock_mat: StandardMaterial3D = MeshKit.vertex_material(0.9, 0.0)
+	for i in range(9):
+		var rp: Vector2 = origin2 + _beach_dir * float(i) * 3.4 + along * rng.randf_range(-0.8, 0.8)
+		var rock := MeshInstance3D.new()
+		var rm := SphereMesh.new()
+		rm.radius = 0.5
+		rm.height = 1.0
+		rm.radial_segments = 8
+		rm.rings = 5
+		rock.mesh = rm
+		var rcol: Color = Color(0.38, 0.37, 0.36).lerp(Color(0.28, 0.28, 0.27), rng.randf())
+		var rmat: StandardMaterial3D = rock_mat.duplicate() as StandardMaterial3D
+		rmat.albedo_color = rcol
+		rock.material_override = rmat
+		var rs: float = rng.randf_range(2.2, 3.6)
+		rock.scale = Vector3(rs, rs * rng.randf_range(0.55, 0.8), rs * rng.randf_range(0.8, 1.1))
+		rock.position = Vector3(rp.x, rng.randf_range(-0.15, 0.35), rp.y)
+		rock.rotation.y = rng.randf_range(0.0, TAU)
+		add_child(rock)
+		if i == 3 or i == 6:
+			var bird: Node3D = Node3D.new()
+			bird.name = "Cormorant"
+			bird.position = Vector3(rp.x, rock.position.y + rs * 0.62, rp.y)
+			bird.rotation.y = rng.randf_range(0.0, TAU)
+			add_child(bird)
+			var dark: Color = Color(0.10, 0.10, 0.11)
+			var kit: MeshKit = MeshKit.new()
+			kit.sphere(0.20, Vector3(0.0, 0.22, 0.05), dark, 8, 6)
+			kit.sphere(0.09, Vector3(0.0, 0.48, -0.14), dark, 7, 5)
+			kit.cylinder(0.016, 0.22, Vector3(0.0, 0.46, -0.26), Color(0.15, 0.13, 0.10), 5, Vector3(-1.3, 0.0, 0.0), 0.004)
+			kit.commit(bird, 0.6, 0.05, true, "Body")
+			var wl: Node3D = Node3D.new()
+			wl.position = Vector3(-0.16, 0.30, 0.08)
+			bird.add_child(wl)
+			var wkit: MeshKit = MeshKit.new()
+			wkit.box(Vector3(0.62, 0.03, 0.26), Vector3(-0.32, 0.0, 0.02), dark)
+			wkit.commit(wl, 0.7, 0.0, false, "WingL")
+			var wr: Node3D = Node3D.new()
+			wr.position = Vector3(0.16, 0.30, 0.08)
+			bird.add_child(wr)
+			var wkit2: MeshKit = MeshKit.new()
+			wkit2.box(Vector3(0.62, 0.03, 0.26), Vector3(0.32, 0.0, 0.02), dark)
+			wkit2.commit(wr, 0.7, 0.0, false, "WingR")
+			_cormorants.append({"wl": wl, "wr": wr, "phase": rng.randf_range(0.0, TAU)})
+
+
+## Cormorants hold their wings out to dry, giving them an
+## experimental flap every so often.
+func _update_cormorants(delta: float) -> void:
+	if _cormorants.is_empty():
+		return
+	_corm_t += delta
+	for corm_v: Variant in _cormorants:
+		var cormd: Dictionary = corm_v as Dictionary
+		var wl: Node3D = cormd["wl"] as Node3D
+		var wr: Node3D = cormd["wr"] as Node3D
+		var phase: float = float(cormd["phase"])
+		var burst: float = pow(maxf(sin(_corm_t * 0.4 + phase), 0.0), 3.0)
+		var flap: float = sin(_corm_t * 9.0 + phase) * 0.5 * burst
+		if wl != null:
+			wl.rotation.z = 0.12 + flap
+		if wr != null:
+			wr.rotation.z = -0.12 - flap
+
+
+## A beach bonfire: stone ring, driftwood logs, pulsing embers and
+## a ribbon of smoke unspooling into the evening.
+func _build_bonfire() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 9.0 + along * 30.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 14.0 + along * 30.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Bonfire"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	for i in range(9):
+		var a: float = TAU * float(i) / 9.0
+		kit.sphere(0.22, Vector3(cos(a) * 0.95, 0.14, sin(a) * 0.95), Color(0.40, 0.38, 0.36), 7, 5)
+	for i in range(4):
+		var a2: float = float(i) * 0.9
+		kit.cylinder(0.07, 1.3, Vector3(cos(a2) * 0.25, 0.22, sin(a2) * 0.25), Color(0.30, 0.20, 0.12), 6, Vector3(PI * 0.5, a2, 0.3))
+	kit.commit(root, 0.9, 0.0, true, "FirePit")
+	_ember = MeshInstance3D.new()
+	var em := SphereMesh.new()
+	em.radius = 0.42
+	em.height = 0.84
+	em.radial_segments = 10
+	em.rings = 6
+	_ember.mesh = em
+	_ember.material_override = MeshKit.glow_material(Color(1.0, 0.45, 0.15), 2.2)
+	_ember.position = Vector3(0.0, 0.18, 0.0)
+	_ember.scale = Vector3(1.0, 0.45, 1.0)
+	_ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(_ember)
+	var smoke_mesh := SphereMesh.new()
+	smoke_mesh.radius = 0.5
+	smoke_mesh.height = 1.0
+	smoke_mesh.radial_segments = 9
+	smoke_mesh.rings = 5
+	for i in range(5):
+		var smat: StandardMaterial3D = StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.albedo_color = Color(0.72, 0.70, 0.68, 0.2)
+		smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var puff: MeshInstance3D = MeshInstance3D.new()
+		puff.mesh = smoke_mesh
+		puff.material_override = smat
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(puff)
+		_bonfire_smoke.append({"node": puff, "mat": smat, "phase": float(i) / 5.0})
+
+
+## Embers breathe; smoke unspools upward, widening and fading.
+func _update_bonfire(delta: float) -> void:
+	if _bonfire_smoke.is_empty():
+		return
+	_bonfire_t += delta
+	if _ember != null:
+		var ep: float = 1.0 + sin(_bonfire_t * 2.6) * 0.10 + sin(_bonfire_t * 7.3) * 0.04
+		_ember.scale = Vector3(ep, 0.45 * ep, ep)
+	for puff_v: Variant in _bonfire_smoke:
+		var puffd: Dictionary = puff_v as Dictionary
+		var node: MeshInstance3D = puffd["node"] as MeshInstance3D
+		var mat: StandardMaterial3D = puffd["mat"] as StandardMaterial3D
+		if node == null:
+			continue
+		var p: float = fmod(_bonfire_t * 0.09 + float(puffd["phase"]), 1.0)
+		node.position = Vector3(sin(_bonfire_t * 0.8 + float(puffd["phase"]) * 9.0) * (0.2 + p * 0.8), 0.6 + p * 6.5, cos(_bonfire_t * 0.6 + float(puffd["phase"]) * 7.0) * (0.2 + p * 0.8))
+		var sc: float = lerpf(0.7, 2.8, p)
+		node.scale = Vector3(sc, sc * 0.7, sc)
+		if mat != null:
+			mat.albedo_color.a = (1.0 - p) * 0.26
+
+
+## The plaza clock post: cast-iron column, twin faces, and hands
+## that faithfully track the game's time of day.
+func _build_clock_post() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x + 7.5, _pigeon_home.z - 3.5)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "ClockPost"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = 0.6
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.09, 3.3, Vector3(0.0, 1.65, 0.0), Color(0.16, 0.20, 0.20), 10)
+	kit.cylinder(0.30, 0.25, Vector3(0.0, 0.12, 0.0), Color(0.16, 0.20, 0.20), 10)
+	kit.box(Vector3(1.15, 1.15, 0.42), Vector3(0.0, 3.75, 0.0), Color(0.16, 0.20, 0.20))
+	kit.sphere(0.16, Vector3(0.0, 4.48, 0.0), Color(0.75, 0.60, 0.25), 9, 6)
+	kit.commit(root, 0.45, 0.55, true, "Post")
+	var face_mat: StandardMaterial3D = StandardMaterial3D.new()
+	face_mat.albedo_color = Color(0.94, 0.92, 0.85)
+	face_mat.roughness = 0.5
+	var hand_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hand_mat.albedo_color = Color(0.10, 0.10, 0.12)
+	hand_mat.roughness = 0.5
+	for fz: float in [0.23, -0.23]:
+		var face := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.47
+		fm.bottom_radius = 0.47
+		fm.height = 0.05
+		fm.radial_segments = 18
+		face.mesh = fm
+		face.material_override = face_mat
+		face.rotation.x = PI * 0.5
+		face.position = Vector3(0.0, 3.75, fz)
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(face)
+	var hour_p: Node3D = Node3D.new()
+	hour_p.name = "HourHand"
+	hour_p.position = Vector3(0.0, 3.75, 0.27)
+	root.add_child(hour_p)
+	var hh := MeshInstance3D.new()
+	var hhm := BoxMesh.new()
+	hhm.size = Vector3(0.07, 0.30, 0.02)
+	hh.mesh = hhm
+	hh.material_override = hand_mat
+	hh.position = Vector3(0.0, 0.13, 0.0)
+	hh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hour_p.add_child(hh)
+	var min_p: Node3D = Node3D.new()
+	min_p.name = "MinuteHand"
+	min_p.position = Vector3(0.0, 3.75, 0.29)
+	root.add_child(min_p)
+	var mh := MeshInstance3D.new()
+	var mhm := BoxMesh.new()
+	mhm.size = Vector3(0.045, 0.44, 0.02)
+	mh.mesh = mhm
+	mh.material_override = hand_mat
+	mh.position = Vector3(0.0, 0.19, 0.0)
+	mh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	min_p.add_child(mh)
+	_clock_hour = hour_p
+	_clock_min = min_p
+	_update_clock_post(0.0)
+
+
+## Point the hands at the actual game time.
+func _update_clock_post(_delta: float) -> void:
+	if _clock_hour == null or _clock_min == null or sky_controller == null:
+		return
+	var t: float = sky_controller.time_of_day
+	_clock_hour.rotation.z = -(t / 12.0) * TAU
+	_clock_min.rotation.z = -fmod(t, 1.0) * TAU
+
+
+## A boardwalk along the back of the beach: weathered planks on
+## stubby posts, lamps warming up as dusk comes down.
+func _build_boardwalk() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 7.0
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Boardwalk"
+	root.position = Vector3(centre2.x, gy + 0.28, centre2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	_boardwalk_lamp_mat = MeshKit.glow_material(Color(1.0, 0.80, 0.50), 0.6)
+	var kit: MeshKit = MeshKit.new()
+	var tones: Array[Color] = [Color(0.62, 0.48, 0.32), Color(0.56, 0.43, 0.29), Color(0.66, 0.52, 0.35)]
+	for i in range(40):
+		var lz: float = -30.0 + float(i) * 1.55
+		kit.box(Vector3(2.4, 0.09, 1.42), Vector3(0.0, 0.0, lz), tones[i % 3])
+		_boardwalk_planks += 1
+		if i % 4 == 0:
+			kit.box(Vector3(0.18, 0.55, 0.18), Vector3(-1.0, -0.30, lz), Color(0.45, 0.35, 0.24))
+			kit.box(Vector3(0.18, 0.55, 0.18), Vector3(1.0, -0.30, lz), Color(0.45, 0.35, 0.24))
+	for sx: float in [-1.16, 1.16]:
+		kit.box(Vector3(0.10, 0.07, 60.0), Vector3(sx, 0.10, 0.0), tones[1])
+	kit.commit(root, 0.85, 0.0, true, "Deck")
+	var pkit: MeshKit = MeshKit.new()
+	for lz2: float in [-24.0, -8.0, 8.0, 24.0]:
+		pkit.cylinder(0.045, 2.5, Vector3(-1.35, 1.45, lz2), Color(0.22, 0.24, 0.26), 7)
+	pkit.commit(root, 0.5, 0.4, true, "LampPosts")
+	for lz3: float in [-24.0, -8.0, 8.0, 24.0]:
+		var bulb := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.13
+		bm.height = 0.26
+		bm.radial_segments = 9
+		bm.rings = 6
+		bulb.mesh = bm
+		bulb.material_override = _boardwalk_lamp_mat
+		bulb.position = Vector3(-1.35, 2.78, lz3)
+		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bulb)
+
+
+## Boardwalk lamps glow up as night falls.
+func _update_boardwalk(_delta: float) -> void:
+	if _boardwalk_lamp_mat == null or sky_controller == null:
+		return
+	_boardwalk_lamp_mat.emission_energy_multiplier = lerpf(0.35, 2.4, clampf(sky_controller.night_factor, 0.0, 1.0))
+
+
+## The surf shack behind the beach: corrugated hut, boards leaning
+## out front, little flag snapping on the roof.
+func _build_surf_shack() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 20.0 + along * 34.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 27.0 + along * 34.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "SurfShack"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(3.6, 2.3, 2.7), Vector3(0.0, 1.15, 0.0), Color(0.30, 0.62, 0.60))
+	kit.box(Vector3(4.1, 0.12, 3.3), Vector3(0.0, 2.62, 0.1), Color(0.85, 0.82, 0.75), Vector3(0.14, 0.0, 0.0))
+	kit.box(Vector3(2.2, 1.25, 0.08), Vector3(-0.5, 1.25, 1.37), Color(0.10, 0.12, 0.13))
+	kit.box(Vector3(2.6, 0.09, 0.55), Vector3(-0.5, 0.72, 1.62), Color(0.70, 0.55, 0.35))
+	kit.box(Vector3(2.8, 0.5, 0.07), Vector3(0.0, 2.05, 1.40), Color(0.95, 0.80, 0.30))
+	kit.commit(root, 0.7, 0.1, true, "Hut")
+	var board_cols: Array[Color] = [Color(0.90, 0.30, 0.28), Color(0.95, 0.75, 0.25), Color(0.25, 0.60, 0.90), Color(0.95, 0.93, 0.88)]
+	for i in range(4):
+		var board := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.5
+		bm.height = 1.0
+		bm.radial_segments = 10
+		bm.rings = 6
+		board.mesh = bm
+		var bmat: StandardMaterial3D = StandardMaterial3D.new()
+		bmat.albedo_color = board_cols[i]
+		bmat.roughness = 0.35
+		board.material_override = bmat
+		board.scale = Vector3(0.62, 2.5, 0.13)
+		board.position = Vector3(1.15 + float(i) * 0.42, 1.05, 1.62)
+		board.rotation.x = 0.22
+		root.add_child(board)
+	_shack_flag = Node3D.new()
+	_shack_flag.name = "ShackFlag"
+	_shack_flag.position = Vector3(-1.6, 3.35, 0.4)
+	root.add_child(_shack_flag)
+	var fkit: MeshKit = MeshKit.new()
+	fkit.cylinder(0.02, 0.9, Vector3(-1.6, 2.95, 0.4), Color(0.35, 0.35, 0.38), 5)
+	fkit.commit(root, 0.5, 0.3, false, "FlagPole")
+	var fgkit: MeshKit = MeshKit.new()
+	fgkit.box(Vector3(0.62, 0.26, 0.02), Vector3(0.32, 0.05, 0.0), Color(0.90, 0.30, 0.28))
+	fgkit.commit(_shack_flag, 0.75, 0.0, false, "FlagMesh")
+
+
+## The shack flag flutters over the boards.
+func _update_surf_shack(delta: float) -> void:
+	if _shack_flag == null:
+		return
+	_shack_t += delta
+	_shack_flag.rotation.y = sin(_shack_t * 3.4) * 0.55
+
+
+## A beach shower by the lifeguard tower: coin-fed pole with a
+## gently pulsing arc of rinse water and a dark wet patch below.
+func _build_beach_shower() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 4.0 + along * 10.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 8.0 + along * 10.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "BeachShower"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.05, 2.35, Vector3(0.0, 1.17, 0.0), Color(0.62, 0.63, 0.66), 8)
+	kit.cylinder(0.04, 0.75, Vector3(0.0, 2.28, 0.34), Color(0.62, 0.63, 0.66), 7, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.cylinder(0.11, 0.16, Vector3(0.0, 2.28, 0.68), Color(0.40, 0.41, 0.45), 8)
+	kit.box(Vector3(0.30, 0.42, 0.12), Vector3(0.0, 1.15, 0.08), Color(0.85, 0.25, 0.20))
+	kit.cylinder(0.85, 0.04, Vector3(0.0, 0.02, 0.68), Color(0.42, 0.38, 0.30), 14)
+	kit.commit(root, 0.4, 0.6, true, "Shower")
+	_shower_cone = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.05
+	cm.bottom_radius = 0.30
+	cm.height = 2.15
+	cm.radial_segments = 10
+	cm.cap_top = false
+	cm.cap_bottom = false
+	_shower_cone.mesh = cm
+	var wmat: StandardMaterial3D = StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.albedo_color = Color(0.72, 0.88, 0.98, 0.32)
+	wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_shower_cone.material_override = wmat
+	_shower_cone.position = Vector3(0.0, 1.12, 0.68)
+	_shower_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(_shower_cone)
+
+
+## The shower pulses softly, coin not included.
+func _update_beach_shower(delta: float) -> void:
+	if _shower_cone == null:
+		return
+	_shower_t += delta
+	var p: float = 1.0 + sin(_shower_t * 3.1) * 0.13
+	_shower_cone.scale = Vector3(p, 1.0, p)
+
+
+## A fishing trawler working the bay on a slow haul: rusty hull,
+## wheelhouse, mast and boom trailing a wake — and the gulls who
+## know exactly what a working stern means.
+func _build_trawler() -> void:
+	if _ferry_a == Vector3.ZERO:
+		return
+	_trawler = Node3D.new()
+	_trawler.name = "Trawler"
+	add_child(_trawler)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(3.4, 1.5, 11.5), Vector3(0.0, 0.95, 0.4), Color(0.62, 0.28, 0.16))
+	kit.box(Vector3(3.0, 0.5, 10.5), Vector3(0.0, 1.75, 0.4), Color(0.30, 0.28, 0.27))
+	kit.box(Vector3(2.5, 2.1, 2.6), Vector3(0.0, 2.9, -2.9), Color(0.90, 0.89, 0.86))
+	kit.box(Vector3(2.3, 0.8, 0.10), Vector3(0.0, 3.35, -4.22), Color(0.16, 0.24, 0.32))
+	kit.cylinder(0.07, 5.2, Vector3(0.0, 4.4, -3.2), Color(0.35, 0.33, 0.30), 7)
+	kit.cylinder(0.06, 4.6, Vector3(0.0, 3.6, 2.8), Color(0.35, 0.33, 0.30), 7, Vector3(0.5, 0.0, 0.0))
+	kit.box(Vector3(2.8, 0.5, 1.6), Vector3(0.0, 2.2, 3.6), Color(0.75, 0.62, 0.40))
+	kit.commit(_trawler, 0.65, 0.15, true, "TrawlerMesh")
+	var wake := MeshInstance3D.new()
+	var wm := BoxMesh.new()
+	wm.size = Vector3(3.0, 0.06, 16.0)
+	wake.mesh = wm
+	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wake_mat.albedo_color = Color(0.90, 0.94, 0.96, 0.30)
+	wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wake.material_override = wake_mat
+	wake.position = Vector3(0.0, 0.10, 13.5)
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_trawler.add_child(wake)
+	var gull_mesh := BoxMesh.new()
+	gull_mesh.size = Vector3(0.16, 0.13, 0.55)
+	var wing_mesh2 := BoxMesh.new()
+	wing_mesh2.size = Vector3(0.85, 0.03, 0.24)
+	var gull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	gull_mat.albedo_color = Color(0.93, 0.93, 0.94)
+	gull_mat.roughness = 0.9
+	var wing_mat2: StandardMaterial3D = StandardMaterial3D.new()
+	wing_mat2.albedo_color = Color(0.62, 0.64, 0.68)
+	wing_mat2.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in range(3):
+		var gull: Node3D = Node3D.new()
+		gull.name = "TrawlerGull"
+		add_child(gull)
+		var body := MeshInstance3D.new()
+		body.mesh = gull_mesh
+		body.material_override = gull_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gull.add_child(body)
+		var wl: Node3D = Node3D.new()
+		wl.position = Vector3(-0.07, 0.05, 0.0)
+		gull.add_child(wl)
+		var wli := MeshInstance3D.new()
+		wli.mesh = wing_mesh2
+		wli.material_override = wing_mat2
+		wli.position = Vector3(-0.44, 0.0, 0.02)
+		wli.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wl.add_child(wli)
+		var wr: Node3D = Node3D.new()
+		wr.position = Vector3(0.07, 0.05, 0.0)
+		gull.add_child(wr)
+		var wri := MeshInstance3D.new()
+		wri.mesh = wing_mesh2
+		wri.material_override = wing_mat2
+		wri.position = Vector3(0.44, 0.0, 0.02)
+		wri.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wr.add_child(wri)
+		_trawler_gulls.append({"node": gull, "wl": wl, "wr": wr, "phase": float(i) * 2.2, "rad": 7.0 + float(i) * 2.5, "h": 4.5 + float(i) * 1.6})
+	_update_trawler(0.0)
+
+
+## Haul slowly along the bay; gulls wheel and flap at the stern.
+func _update_trawler(delta: float) -> void:
+	if _trawler == null or _ferry_a == Vector3.ZERO:
+		return
+	_trawler_t += delta
+	var route: Vector3 = _ferry_b - _ferry_a
+	var len: float = route.length()
+	if len < 50.0:
+		return
+	var out_dir: Vector2 = (Vector2(_ferry_a.x, _ferry_a.z) - RESPRAY_ANCHOR).normalized()
+	var out3: Vector3 = Vector3(out_dir.x, 0.0, out_dir.y)
+	var period: float = len * 2.0 / 4.2
+	var u: float = fmod(_trawler_t, period) / period
+	var tri: float = u * 2.0
+	var f: float = tri if tri < 1.0 else 2.0 - tri
+	var dir_sign: float = 1.0 if u < 0.5 else -1.0
+	var travel: Vector3 = route.normalized() * dir_sign
+	var pos: Vector3 = _ferry_a + route * f + out3 * 320.0
+	pos.y = 0.12 + sin(_trawler_t * 0.85) * 0.09
+	_trawler.position = pos
+	_trawler.rotation.y = atan2(-travel.x, -travel.z)
+	_trawler.rotation.z = sin(_trawler_t * 0.6) * 0.012
+	var stern: Vector3 = pos - travel * 6.0 + Vector3(0.0, 3.0, 0.0)
+	for gull_v: Variant in _trawler_gulls:
+		var gulld: Dictionary = gull_v as Dictionary
+		var node: Node3D = gulld["node"] as Node3D
+		var wl: Node3D = gulld["wl"] as Node3D
+		var wr: Node3D = gulld["wr"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(gulld["phase"])
+		var ang: float = _trawler_t * 0.55 + phase
+		var sidev: Vector3 = Vector3(-travel.z, 0.0, travel.x)
+		var gp: Vector3 = stern + travel * (cos(ang) * float(gulld["rad"])) + sidev * (sin(ang) * float(gulld["rad"]) * 0.7) + Vector3(0.0, float(gulld["h"]) + sin(_trawler_t * 0.9 + phase) * 1.2, 0.0)
+		node.position = gp
+		var gt: Vector3 = (-travel * sin(ang) + sidev * cos(ang) * 0.7).normalized()
+		node.rotation.y = atan2(-gt.x, -gt.z)
+		var flap: float = sin(_trawler_t * 7.0 + phase * 3.0) * 0.5
+		if wl != null:
+			wl.rotation.z = -flap
+		if wr != null:
+			wr.rotation.z = flap
+
+
+## The glasshouse: cast-iron ribs over a botanical hall at the
+## park's edge — great glass dome glowing faintly at night, inside
+## which tropical fronds sway in the warm still air.
+func _build_glasshouse() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x - 9.0, _pigeon_home.z + 16.0)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "Glasshouse"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = 0.5
+	add_child(root)
+	var glass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.62, 0.82, 0.86, 0.30)
+	glass_mat.roughness = 0.08
+	glass_mat.metallic = 0.25
+	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass_mat.metallic_specular = 0.9
+	var ribs: Array[Color] = [Color(0.24, 0.30, 0.27)]
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(8.6, 0.45, 6.6), Vector3(0.0, 0.22, 0.0), Color(0.55, 0.53, 0.49))
+	kit.box(Vector3(8.0, 0.18, 6.0), Vector3(0.0, 2.75, 0.0), Color(0.24, 0.30, 0.27))
+	kit.commit(root, 0.6, 0.3, true, "Base")
+	var hall := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 2.9
+	hm.height = 5.8
+	hm.radial_segments = 18
+	hm.rings = 10
+	hall.mesh = hm
+	hall.material_override = glass_mat
+	hall.scale = Vector3(1.35, 1.0, 1.02)
+	hall.position = Vector3(0.0, 2.85, 0.0)
+	hall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(hall)
+	var rkit: MeshKit = MeshKit.new()
+	for k in range(3):
+		var a: float = float(k) * PI / 3.0
+		for r2: float in [0.0, 1.4]:
+			var off: Vector3 = Vector3(sin(a) * r2, 0.0, cos(a) * r2)
+			var rib := MeshInstance3D.new()
+			var rm := TorusMesh.new()
+			rm.inner_radius = 2.83
+			rm.outer_radius = 2.92
+			rm.rings = 24
+			rm.ring_segments = 6
+			rib.mesh = rm
+			var rmat: StandardMaterial3D = StandardMaterial3D.new()
+			rmat.albedo_color = ribs[0]
+			rmat.roughness = 0.45
+			rmat.metallic = 0.5
+			rib.material_override = rmat
+			rib.rotation = Vector3(0.0, a, PI * 0.5)
+			rib.scale = Vector3(1.35, 1.02, 1.0)
+			rib.position = Vector3(0.0, 2.85, 0.0) + Vector3(off.x, 0.0, off.z * 0.99)
+			rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(rib)
+	var plant_positions: Array[Vector3] = [Vector3(-2.2, 0.45, -1.4), Vector3(2.4, 0.45, 1.2), Vector3(0.4, 0.45, -2.0), Vector3(1.8, 0.45, -1.6)]
+	for pp: Vector3 in plant_positions:
+		var dial: Node3D = Node3D.new()
+		dial.name = "TropicalSway"
+		dial.position = pp
+		root.add_child(dial)
+		_glasshouse_dials.append(dial)
+		var pkit: MeshKit = MeshKit.new()
+		pkit.cylinder(0.32, 0.5, Vector3(0.0, 0.25, 0.0), Color(0.62, 0.38, 0.24), 9)
+		pkit.commit(dial, 0.8, 0.0, true, "Pot")
+		var lkit: MeshKit = MeshKit.new()
+		for fr in range(6):
+			var fa: float = float(fr) * TAU / 6.0
+			lkit.box(Vector3(0.10, 1.7, 0.30), Vector3(sin(fa) * 0.55, 1.15, cos(fa) * 0.55), Color(0.20, 0.52, 0.24), Vector3(cos(fa) * 0.55, fa, sin(fa) * 0.55))
+		lkit.commit(dial, 0.85, 0.0, false, "Fronds")
+
+
+## The fronds sway in the still glasshouse air.
+func _update_glasshouse(delta: float) -> void:
+	if _glasshouse_dials.is_empty():
+		return
+	_glasshouse_t += delta
+	for i in range(_glasshouse_dials.size()):
+		var dial: Node3D = _glasshouse_dials[i]
+		if dial != null:
+			dial.rotation.z = sin(_glasshouse_t * 0.9 + float(i) * 1.3) * 0.045
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -5224,6 +7841,265 @@ func _selftest_tick(delta: float) -> void:
 					var prx0: float = pcrown0.rotation.x
 					_update_palms(2.3)
 					palm_ok = absf(pcrown0.rotation.z - prz0) + absf(pcrown0.rotation.x - prx0) > 0.004
+				var leaf_ok: bool = _leaves.size() >= 12
+				if leaf_ok:
+					var lnode0: MeshInstance3D = (_leaves[0] as Dictionary)["node"] as MeshInstance3D
+					var lp0: Vector3 = lnode0.position
+					_update_leaves(0.4)
+					leaf_ok = lnode0.position.distance_to(lp0) > 0.05
+				var devil_ok: bool = _devil != null
+				if devil_ok:
+					var dvp0: Vector3 = _devil.position
+					for dv_step in range(10):
+						_update_dust_devil(0.5)
+					devil_ok = _devil.position.distance_to(dvp0) > 4.0
+				var mote_ok: bool = _motes.size() >= 20
+				if mote_ok:
+					var mtnode0: MeshInstance3D = (_motes[0] as Dictionary)["node"] as MeshInstance3D
+					var mtp0: Vector3 = mtnode0.position
+					_update_motes(1.5)
+					mote_ok = mtnode0.position.distance_to(mtp0) > 0.3
+				var plane_ok: bool = _seaplane != null
+				if plane_ok:
+					var spp0: Vector3 = _seaplane.position
+					_update_seaplane(12.0)
+					plane_ok = _seaplane.position.distance_to(spp0) > 60.0
+				var statue_ok: bool = _statue_head != null
+				if statue_ok:
+					var shy0: float = _statue_head.rotation.y
+					_update_statue(5.0)
+					statue_ok = absf(_statue_head.rotation.y - shy0) > 0.05
+				var playground_ok: bool = _swings.size() >= 2 and _roundabout != null
+				if playground_ok:
+					var spiv0: Node3D = (_swings[0] as Dictionary)["node"] as Node3D
+					var srx0: float = spiv0.rotation.x
+					_update_playground(0.9)
+					playground_ok = absf(spiv0.rotation.x - srx0) > 0.05
+				var flykite_ok: bool = _kite != null and _kite_string != null
+				if flykite_ok:
+					var kp_old: Vector3 = _kite.position
+					_update_kite_flyer(2.5)
+					flykite_ok = _kite.position.distance_to(kp_old) > 1.0
+				var kayak_ok: bool = _kayak != null and _kayak_paddle != null
+				if kayak_ok:
+					var ykp0: Vector3 = _kayak.position
+					var ykr0: float = _kayak_paddle.rotation.z
+					_update_kayaker(6.0)
+					kayak_ok = _kayak.position.distance_to(ykp0) > 8.0 and absf(_kayak_paddle.rotation.z - ykr0) > 0.05
+				var cargo_ok: bool = _cargo != null
+				if cargo_ok:
+					var cgp0: Vector3 = _cargo.position
+					_update_cargo_ship(20.0)
+					cargo_ok = _cargo.position.distance_to(cgp0) > 100.0
+				var whale_ok: bool = _whale != null and _whale_back != null
+				if whale_ok:
+					var wyn: float = _whale.position.y
+					var wyf: float = wyn
+					for wy_step in range(12):
+						_update_whale(12.0)
+						wyn = minf(wyn, _whale.position.y)
+						wyf = maxf(wyf, _whale.position.y)
+					whale_ok = wyf - wyn > 0.8
+				var van_ok: bool = Sfx.stream("jingle") != null
+				var stall_ok: bool = _stall_flags.size() >= 2
+				if stall_ok:
+					var sflag0: Node3D = _stall_flags[0]
+					var sfy0: float = sflag0.rotation.y
+					_update_market_stalls(0.7)
+					stall_ok = absf(sflag0.rotation.y - sfy0) > 0.03
+				var postbox_ok: bool = _postboxes >= 2
+				var bike_ok: bool = _bikes >= 2
+				var balloon2_ok: bool = _balloon2 != null
+				if balloon2_ok:
+					var b2p0: Vector3 = _balloon2.position
+					_update_balloon2(30.0)
+					balloon2_ok = _balloon2.position.distance_to(b2p0) > 150.0
+				var gust_ok: bool = _gust_canopy != null
+				if gust_ok:
+					var gr_min: float = 99.0
+					var gr_max: float = -99.0
+					for gr_step in range(80):
+						_update_gusty_umbrella(0.5)
+						gr_min = minf(gr_min, _gust_canopy.rotation.x)
+						gr_max = maxf(gr_max, _gust_canopy.rotation.x)
+					gust_ok = gr_max - gr_min > 0.5
+				var crab_ok: bool = _crabs.size() >= 2
+				if crab_ok:
+					var cbnode0: Node3D = (_crabs[0] as Dictionary)["node"] as Node3D
+					var cbp0: Vector3 = cbnode0.position
+					var cb_best: float = 0.0
+					for cb_step in range(10):
+						_update_crabs(0.5)
+					cb_best = maxf(cb_best, cbnode0.position.distance_to(cbp0))
+					crab_ok = cb_best > 0.4
+				var dogwalk_ok: bool = _walker != null and _walker_dog != null
+				if dogwalk_ok:
+					var dwp0: Vector3 = _walker.position
+					_update_dog_walker(6.0)
+					dogwalk_ok = _walker.position.distance_to(dwp0) > 4.0 and _walker.position.distance_to(_walker_dog.position) < 10.0
+				var lampglow_ok: bool = _lamp_glow != null and _lamp_glow_mat != null
+				if lampglow_ok:
+					var lgs0: float = _lamp_glow.scale.x
+					_update_lighthouse(1.1)
+					lampglow_ok = absf(_lamp_glow.scale.x - lgs0) > 0.005
+				var wetpaint_ok: bool = car != null and is_instance_valid(car)
+				if wetpaint_ok:
+					var wp_saved: float = car.road_wetness
+					car.road_wetness = 0.0
+					car.refresh_wet_paint()
+					var wp_r0: float = car.paint_roughness()
+					car.road_wetness = 1.0
+					car.refresh_wet_paint()
+					var wp_r1: float = car.paint_roughness()
+					car.road_wetness = wp_saved
+					car.refresh_wet_paint()
+					wetpaint_ok = wp_r0 > 0.0 and wp_r1 < wp_r0 - 0.05
+				var ferrylight_ok: bool = _ferry_light_mats.size() >= 3
+				var regatta_ok: bool = _regatta.size() >= 3
+				if regatta_ok:
+					var rgbnode0: Node3D = (_regatta[0] as Dictionary)["node"] as Node3D
+					var rgbp0: Vector3 = rgbnode0.position
+					_update_regatta(20.0)
+					regatta_ok = rgbnode0.position.distance_to(rgbp0) > 80.0
+				var windsock_ok: bool = _sock_pivot != null and _sock_cone != null
+				if windsock_ok:
+					var wdy0: float = _sock_pivot.rotation.y
+					_update_windsock(3.0)
+					windsock_ok = absf(_sock_pivot.rotation.y - wdy0) > 0.03
+				var pelican_ok: bool = _pelican_heads.size() >= 2
+				if pelican_ok:
+					var plh0: float = ((_pelican_heads[0] as Dictionary)["node"] as Node3D).rotation.y
+					var pl_range: float = 0.0
+					var pl_prev: float = plh0
+					for pl_step in range(6):
+						_update_pelicans(0.9)
+						var pl_now: float = ((_pelican_heads[0] as Dictionary)["node"] as Node3D).rotation.y
+						pl_range = maxf(pl_range, absf(pl_now - pl_prev))
+						pl_prev = pl_now
+					pelican_ok = pl_range > 0.05
+				var cottage_ok: bool = _cottage != null
+				var cormorant_ok: bool = _cormorants.size() >= 1
+				if cormorant_ok:
+					var cwl0: Node3D = (_cormorants[0] as Dictionary)["wl"] as Node3D
+					var cw_range: float = 0.0
+					var cw_prev: float = cwl0.rotation.z
+					for cw_step in range(10):
+						_update_cormorants(1.3)
+						cw_range = maxf(cw_range, absf(cwl0.rotation.z - cw_prev))
+						cw_prev = cwl0.rotation.z
+					cormorant_ok = cw_range > 0.03
+				var clock_ok: bool = _clock_hour != null and _clock_min != null
+				if clock_ok:
+					var clk_saved: float = sky_controller.time_of_day
+					var clk_h0: float = _clock_hour.rotation.z
+					sky_controller.set_time(clk_saved + 3.0)
+					_update_clock_post(0.0)
+					var clk_h1: float = _clock_hour.rotation.z
+					sky_controller.set_time(clk_saved)
+					_update_clock_post(0.0)
+					clock_ok = absf(clk_h1 - clk_h0) > 0.5
+				var boardwalk_ok: bool = _boardwalk_planks >= 20 and _boardwalk_lamp_mat != null
+				var shack_ok: bool = _shack_flag != null
+				if shack_ok:
+					var sf_min: float = _shack_flag.rotation.y
+					var sf_max: float = _shack_flag.rotation.y
+					for sf_step in range(7):
+						_update_surf_shack(0.45)
+						sf_min = minf(sf_min, _shack_flag.rotation.y)
+						sf_max = maxf(sf_max, _shack_flag.rotation.y)
+					shack_ok = sf_max - sf_min > 0.1
+				var glasshouse_ok: bool = not _glasshouse_dials.is_empty()
+				if glasshouse_ok:
+					var ghdr0: float = (_glasshouse_dials[0] as Node3D).rotation.z
+					_update_glasshouse(1.6)
+					glasshouse_ok = absf((_glasshouse_dials[0] as Node3D).rotation.z - ghdr0) > 0.01
+				var trawler_ok: bool = _trawler != null and _trawler_gulls.size() >= 3
+				if trawler_ok:
+					var trp0: Vector3 = _trawler.position
+					var trg0: Node3D = (_trawler_gulls[0] as Dictionary)["node"] as Node3D
+					var trgp0: Vector3 = trg0.position
+					_update_trawler(15.0)
+					trawler_ok = _trawler.position.distance_to(trp0) > 30.0 and trg0.position.distance_to(trgp0) > 3.0
+				var shower_ok: bool = _shower_cone != null
+				if shower_ok:
+					var shs0: float = _shower_cone.scale.x
+					_update_beach_shower(0.8)
+					shower_ok = absf(_shower_cone.scale.x - shs0) > 0.01
+				var bonfire_ok: bool = _bonfire_smoke.size() >= 4 and _ember != null
+				if bonfire_ok:
+					var bfnode0: MeshInstance3D = (_bonfire_smoke[0] as Dictionary)["node"] as MeshInstance3D
+					var bfp0: Vector3 = bfnode0.position
+					_update_bonfire(3.0)
+					bonfire_ok = bfnode0.position.distance_to(bfp0) > 0.8
+				var rowboat_ok: bool = _rowboat != null
+				if rowboat_ok:
+					var rby_min: float = _rowboat.position.y
+					var rby_max: float = _rowboat.position.y
+					for rb_step in range(6):
+						_update_rowboat(0.7)
+						rby_min = minf(rby_min, _rowboat.position.y)
+						rby_max = maxf(rby_max, _rowboat.position.y)
+					rowboat_ok = rby_max - rby_min > 0.03
+				var bow_ok: bool = _fountain_bow != null and _bow_mats.size() >= 3
+				if bow_ok:
+					_update_fountain(0.1)
+					bow_ok = _bow_mats[0].albedo_color.a > 0.05
+				var taichi_ok: bool = _taichi_arms.size() >= 3
+				if taichi_ok:
+					var tcarm: Node3D = (_taichi_arms[0] as Dictionary)["r"] as Node3D
+					if tcarm == null:
+						taichi_ok = false
+					else:
+						var tar0: float = tcarm.rotation.x
+						_update_taichi(2.0)
+						taichi_ok = absf(tcarm.rotation.x - tar0) > 0.05
+				var festkite_ok: bool = _festkites.size() >= 2
+				if festkite_ok:
+					var fk0: Node3D = (_festkites[0] as Dictionary)["kite"] as Node3D
+					var fkp0: Vector3 = fk0.position
+					_update_festival_kites(2.0)
+					festkite_ok = fk0.position.distance_to(fkp0) > 1.5
+				var busstop_ok: bool = _bus_waiter != null
+				if busstop_ok:
+					var bwy0: float = _bus_waiter.rotation.y
+					_update_bus_stop(2.2)
+					busstop_ok = absf(_bus_waiter.rotation.y - bwy0) > 0.03
+				var dolphin_ok: bool = _dolphins.size() >= 2
+				if dolphin_ok:
+					var dlnode0: Node3D = (_dolphins[0] as Dictionary)["node"] as Node3D
+					var dlp0: Vector3 = dlnode0.position
+					_update_dolphins(9.0)
+					dolphin_ok = dlnode0.position.distance_to(dlp0) > 15.0
+				var castle_ok: bool = _castle_flags.size() >= 2
+				if castle_ok:
+					var cflag0: Node3D = _castle_flags[0]
+					var cf_min: float = cflag0.rotation.y
+					var cf_max: float = cflag0.rotation.y
+					for cf_step in range(9):
+						_update_sandcastles(0.45)
+						cf_min = minf(cf_min, cflag0.rotation.y)
+						cf_max = maxf(cf_max, cflag0.rotation.y)
+					castle_ok = cf_max - cf_min > 0.1
+				var glider_ok: bool = _glider != null and _glider_pilot != null
+				if glider_ok:
+					var glp0: Vector3 = _glider.position
+					_update_paraglider(10.0)
+					glider_ok = _glider.position.distance_to(glp0) > 20.0
+				var mist_ok: bool = _mists.size() >= 5 and _mist_mat != null
+				if mist_ok:
+					var mnode0: MeshInstance3D = (_mists[0] as Dictionary)["node"] as MeshInstance3D
+					_update_mist(0.0)
+					var mp0: Vector3 = mnode0.position
+					_mist_override = 0.85
+					_update_mist(2.0)
+					_mist_override = -1.0
+					mist_ok = mnode0.position.distance_to(mp0) > 1.0 and _mist_mat.albedo_color.a > 0.04
+				var flock_ok: bool = _flock_birds.size() >= 5
+				if flock_ok:
+					var fbnode0: Node3D = (_flock_birds[0] as Dictionary)["node"] as Node3D
+					var fp0: Vector3 = fbnode0.position
+					_update_flock(6.0)
+					flock_ok = fbnode0.position.distance_to(fp0) > 150.0
 				var duck_ok: bool = _ducks.size() >= 3
 				if duck_ok:
 					var dnode0: Node3D = (_ducks[0] as Dictionary)["node"] as Node3D
@@ -5353,11 +8229,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -6158,6 +9034,17 @@ func _selftest_graphics() -> bool:
 	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("rain_rings")), 0.66)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("rain_drips")), 0.66)
+	WorldMaterials.set_sun_glitter(0.8)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.water().get_shader_parameter("sun_glitter")), 0.8)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.road().get_shader_parameter("rain_amount")), 0.66)
+	WorldMaterials.building().set_shader_parameter("neon_glow", 0.5)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("neon_glow")), 0.5)
+	WorldMaterials.building().set_shader_parameter("neon_glow", 1.0)
+	WorldMaterials.set_sun_glitter(0.0)
+	if sky_controller != null and sky_controller.sky_material != null:
+		sky_controller.sky_material.set_shader_parameter("aurora", 0.7)
+		rings_ok = rings_ok and is_equal_approx(float(sky_controller.sky_material.get_shader_parameter("aurora")), 0.7)
+		sky_controller.sky_material.set_shader_parameter("aurora", 0.0)
 	WorldMaterials.set_rain_rings(0.0)
 	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
 	WorldMaterials.set_wetness(0.8)

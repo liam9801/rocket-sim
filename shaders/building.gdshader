@@ -16,6 +16,7 @@ uniform vec3 roof_color : source_color = vec3(0.26, 0.26, 0.25);
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float rain_drips : hint_range(0.0, 1.0) = 0.0;
+uniform float neon_glow : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 varying vec3 world_pos;
@@ -334,10 +335,22 @@ void fragment() {
 	facade_metal = mix(facade_metal, 0.45, roller);
 
 	float bal_cover = clamp(bal_panel + bal_rail, 0.0, 1.0);
+	// A few lit windows breathe and flicker like someone's just home.
+	if (low_detail < 0.5) {
+		float tw_seed: float = hash21(cell_id + vec2(floor(TIME * 0.6), 9.1));
+		float tw_sel: float = step(0.86, r_win) * step(r_win, 0.94);
+		lit *= mix(1.0, 0.45 + 0.55 * (0.5 + 0.5 * sin(TIME * 2.6 + tw_seed * 39.0)), tw_sel);
+	}
 	vec3 facade_emission = lit_col * lit * 1.9 * (1.0 - bal_cover);
 	vec3 shop_glow = mix(vec3(1.0, 0.86, 0.64), vec3(0.86, 0.93, 1.0), step(0.72, r_bay));
 	facade_emission += shop_glow * shop_lit * 0.62;
 	facade_emission += glass * win_u * 0.03;
+	// Neon fascia signs hum after dark; a few faulty ones blink out.
+	float neon_pulse: float = 0.74 + 0.26 * sin(TIME * 2.1 + bseed * 43.0);
+	float faulty: float = step(0.94, bseed);
+	neon_pulse *= mix(1.0, step(0.45, fract(TIME * 1.3 + bseed * 7.0)), faulty);
+	facade_emission += sign_col * fascia * night * 0.9 * neon_pulse * neon_glow;
+	facade_emission += sign_text_col * sign_text * night * 0.5 * neon_glow;
 
 	// ---- combine ----------------------------------------------------------
 	float roof_mask = max(smoothstep(0.55, 0.85, up), is_roof_tri);

@@ -18,6 +18,7 @@ uniform float cloud_speed = 0.0035;
 uniform float star_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float rainbow : hint_range(0.0, 1.0) = 0.0;
 uniform float shooting : hint_range(0.0, 1.0) = 0.0;
+uniform float aurora : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
@@ -159,6 +160,13 @@ void sky() {
 			float thick = smoothstep(hi, hi + 0.24, n);
 			cloud_col *= 1.0 - 0.24 * thick;
 		}
+		// Silver lining: cloud edges facing the sun catch fire at low sun.
+		if (low_detail < 0.5 && LIGHT0_ENABLED) {
+			float edge: float = smoothstep(0.40, 0.60, n) * (1.0 - smoothstep(0.60, 0.84, n));
+			float sunface: float = pow(clamp(dot(dir, sun_dir), 0.0, 1.0), 3.0);
+			float low_sun: float = clamp(1.0 - sun_dir.y * 2.2, 0.0, 1.0);
+			cloud_col += sun_col * edge * sunface * low_sun * (1.0 - night) * 0.85;
+		}
 
 		// Thin, stretched high cirrus streaks (High only).
 		if (low_detail < 0.5) {
@@ -189,6 +197,17 @@ void sky() {
 			float band = vnoise(vec2(dir.x * 1.9 + dir.y * 1.1, dir.z * 1.9 - dir.y * 0.7) * 2.3);
 			col += vec3(0.20, 0.26, 0.42) * smoothstep(0.50, 0.88, band) * star_amount * 0.20 * smoothstep(0.05, 0.40, up);
 		}
+	}
+
+	// Aurora curtains on clear dark nights: rippling rays along a band.
+	if (aurora > 0.01 && low_detail < 0.5 && up > 0.02) {
+		float az: float = atan(dir.x, dir.z);
+		float band_c: float = 0.30 + 0.10 * sin(az * 3.0 + TIME * 0.05);
+		float band: float = smoothstep(0.34, 0.05, abs(up - band_c));
+		float rays: float = 0.55 + 0.45 * sin(az * 46.0 + TIME * 0.7 + sin(az * 7.0 - TIME * 0.23) * 2.2);
+		float curtain: float = band * rays * aurora * smoothstep(0.02, 0.10, up) * (1.0 - smoothstep(0.42, 0.72, up));
+		vec3 acol: vec3 = mix(vec3(0.16, 1.0, 0.55), vec3(0.55, 0.30, 1.0), smoothstep(0.16, 0.48, up));
+		col += acol * curtain * 0.50;
 	}
 
 	// Occasional shooting star on clear nights: a bright head sweeps a

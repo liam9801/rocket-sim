@@ -142,10 +142,15 @@ static func set_wetness(amount: float) -> void:
 
 
 ## Rain rings on the water surface while rain is falling (0 = calm day).
+static func set_sun_glitter(amount: float) -> void:
+	water().set_shader_parameter("sun_glitter", amount)
+
+
 static func set_rain_rings(amount: float) -> void:
 	water().set_shader_parameter("rain_rings", amount)
 	ground().set_shader_parameter("rain_rings", amount)
 	building().set_shader_parameter("rain_drips", amount)
+	road().set_shader_parameter("rain_amount", amount)
 
 
 ## Drifting cloud shadows over roads and ground (strength 0..1). The

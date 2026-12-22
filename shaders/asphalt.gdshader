@@ -16,6 +16,7 @@ uniform vec3 wet_tint : source_color = vec3(0.42, 0.52, 0.64);
 uniform float wetness : hint_range(0.0, 1.0) = 0.35;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 uniform float cloud_shadow : hint_range(0.0, 1.0) = 0.0;
+uniform float rain_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 varying vec2 road_uv;
@@ -47,6 +48,21 @@ void vertex() {
 	v_class = COLOR.r;
 	v_surface = COLOR.g;
 	v_width = COLOR.b;
+}
+
+// Expanding raindrop ring in a hashed cell (same field as the water).
+float ring_height(vec2 p, float t) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	float h = hash21(cell);
+	if (h < 0.45) {
+		return 0.0;
+	}
+	float life = fract(t * (0.55 + h * 0.5) + h * 17.0);
+	vec2 c = vec2(hash21(cell + 19.19), hash21(cell + 7.31)) * 0.6 + 0.2;
+	float d = length(f - c);
+	float ring = 1.0 - smoothstep(0.0, 0.10 + life * 0.12, abs(d - life * 0.48));
+	return ring * (1.0 - life) * smoothstep(0.45, 0.8, h);
 }
 
 void fragment() {
@@ -182,6 +198,13 @@ void fragment() {
 	float rough = mix(0.86 - 0.20 * grain, 0.075, wet);
 	rough = mix(rough, 0.58, line * (1.0 - wet) * 0.55);
 	ROUGHNESS = rough;
+	// Rain stipples the wet road: ring rims turn locally glossy and
+	// glint as they expand, like the harbour rings but on tarmac.
+	if (rain_amount > 0.01 && low_detail < 0.5) {
+		float rr: float = clamp(ring_height(wp * 1.35, TIME) * rain_amount, 0.0, 1.0);
+		ROUGHNESS = mix(ROUGHNESS, 0.05, rr * 0.65);
+		ALBEDO *= 1.0 - 0.10 * rr;
+	}
 	SPECULAR = mix(mix(0.42, 0.80, wet), 0.55, line * (1.0 - wet) * 0.5);
 	METALLIC = 0.0;
 }

@@ -44,6 +44,9 @@ var _last_cloud_shadow: float = -1.0
 var _flash_level: float = 0.0
 var _flash_timer: float = 3.0
 var _rainbow: float = 0.0
+var _aurora: float = 0.0
+var _aurora_target: float = 0.0
+var _last_aurora: float = -1.0
 var _rainbow_target: float = 0.0
 var _last_rainbow: float = -1.0
 
@@ -82,6 +85,7 @@ func _process(delta: float) -> void:
 	_fog_multiplier = lerpf(_fog_multiplier, _target_fog_multiplier, blend)
 	_sun_multiplier = lerpf(_sun_multiplier, _target_sun_multiplier, blend)
 	_rainbow = lerpf(_rainbow, _rainbow_target, 1.0 - exp(-0.45 * delta))
+	_aurora = lerpf(_aurora, _aurora_target, 1.0 - exp(-0.30 * delta))
 	_update_lightning(delta)
 	apply()
 
@@ -252,6 +256,11 @@ func apply() -> void:
 	if absf(_rainbow - _last_rainbow) > 0.01:
 		_last_rainbow = _rainbow
 		sky_material.set_shader_parameter("rainbow", _rainbow)
+	_aurora_target = clampf(night * (1.0 - cloud_amount * 0.85) * (1.0 - rain_amount * 1.5), 0.0, 1.0)
+	if absf(_aurora - _last_aurora) > 0.01:
+		_last_aurora = _aurora
+		sky_material.set_shader_parameter("aurora", _aurora)
+	WorldMaterials.set_sun_glitter(clampf(daylight, 0.0, 1.0) * clampf(1.0 - rain_amount * 0.7, 0.0, 1.0))
 
 	# Atmosphere: the night stays readable (dim blue ambient, lifted exposure),
 	# fog takes the horizon colour so distant city blocks melt into the sky.
