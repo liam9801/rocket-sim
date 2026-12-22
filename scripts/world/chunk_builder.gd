@@ -163,6 +163,10 @@ var dock_count: int = 0
 var terrace_count: int = 0
 var fireesc_count: int = 0
 var reargarage_count: int = 0
+## Verandas, garden beds and backyard play gear.
+var veranda_count: int = 0
+var garden_count: int = 0
+var play_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -923,6 +927,78 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			var rgd_c: Vector3 = rg3 - fout3 * 1.64 + Vector3(0.0, 1.03, 0.0)
 			_prop_box(rgd_c, Vector3(2.6, 2.06, 0.08), fyaw, Color(0.64, 0.65, 0.66))
 			reargarage_count += 1
+		# Cottage veranda over the path section: chamfered posts and a
+		# skillion roof sloping out from the wall (weatherboard homes
+		# and some others wear one).
+		if f_len >= 7.0 and (b.material == 3 or _hash01(b.center + Vector2(59.7, 31.1)) < 0.35):
+			var vs_c: float = path_side * f_len * 0.16
+			var vw_c: float = 1.8
+			for ps_v in [-1.0, 1.0]:
+				var post_v: Vector2 = fmid + fdir * (vs_c + ps_v * vw_c) + f_nrm * 1.55
+				_prop_box(Vector3(post_v.x, 1.25, post_v.y), Vector3(0.10, 2.5, 0.10), fyaw, Color(0.90, 0.89, 0.85))
+			var vw0l: Vector2 = fmid + fdir * (vs_c - vw_c - 0.3)
+			var vw0r: Vector2 = fmid + fdir * (vs_c + vw_c + 0.3)
+			var vq_a: Vector3 = Vector3(vw0l.x + f_nrm.x * 0.05, 2.95, vw0l.y + f_nrm.y * 0.05)
+			var vq_b: Vector3 = Vector3(vw0r.x + f_nrm.x * 0.05, 2.95, vw0r.y + f_nrm.y * 0.05)
+			var vq_c: Vector3 = Vector3(vw0r.x + f_nrm.x * 1.75, 2.52, vw0r.y + f_nrm.y * 1.75)
+			var vq_d: Vector3 = Vector3(vw0l.x + f_nrm.x * 1.75, 2.52, vw0l.y + f_nrm.y * 1.75)
+			var vq_n: Vector3 = (Vector3(f_nrm.x, 0.0, f_nrm.y) * -0.42 + Vector3.UP).normalized()
+			_quad(flat_st, vq_a, vq_b, vq_c, vq_d, vq_n, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.60, 0.61, 0.60))
+			var val_c: Vector2 = fmid + fdir * vs_c + f_nrm * 1.72
+			_prop_box(Vector3(val_c.x, 2.36, val_c.y), Vector3(vw_c * 2.0 + 0.7, 0.20, 0.05), fyaw, Color(0.92, 0.91, 0.87))
+			veranda_count += 1
+		# Garden beds along the front wall: soil strip with shrubs and
+		# the odd flower clump, gaps at bay, path and garage.
+		if _hash01(b.center + Vector2(83.3, 47.9)) < 0.6:
+			var bed_gaps: Array[Vector2] = [Vector2(bay_off - 1.35, bay_off + 1.35), Vector2(path_side * f_len * 0.16 - 0.85, path_side * f_len * 0.16 + 0.85)]
+			if has_garage:
+				bed_gaps.append(Vector2(gar_off - 1.6, gar_off + 1.6))
+			var bed_spans: Array[Vector2] = []
+			var cur_g: float = -f_len * 0.36
+			bed_gaps.sort()
+			for gap_g: Vector2 in bed_gaps:
+				if gap_g.x > cur_g:
+					bed_spans.append(Vector2(cur_g, gap_g.x))
+				cur_g = maxf(cur_g, gap_g.y)
+			if f_len * 0.36 > cur_g:
+				bed_spans.append(Vector2(cur_g, f_len * 0.36))
+			var shrub_cols: Array[Color] = [Color(0.18, 0.34, 0.16), Color(0.24, 0.40, 0.18), Color(0.15, 0.28, 0.20)]
+			var flower_cols: Array[Color] = [Color(0.85, 0.30, 0.35), Color(0.92, 0.72, 0.20), Color(0.55, 0.35, 0.75)]
+			for span_g: Vector2 in bed_spans:
+				var glen: float = span_g.y - span_g.x
+				if glen < 0.7:
+					continue
+				var gmid: Vector2 = fmid + fdir * ((span_g.x + span_g.y) * 0.5) + f_nrm * 0.48
+				_prop_box(Vector3(gmid.x, 0.07, gmid.y), Vector3(glen, 0.14, 0.66), fyaw, Color(0.24, 0.17, 0.11))
+				var n_sh: int = maxi(1, int(glen / 1.1))
+				for si_g in range(n_sh):
+					var ss_g: float = lerpf(span_g.x + 0.35, span_g.y - 0.35, (float(si_g) + 0.5) / float(n_sh)) if n_sh > 1 else (span_g.x + span_g.y) * 0.5
+					var sh_c: Vector2 = fmid + fdir * ss_g + f_nrm * 0.48
+					var sh_h: float = _hash01(b.center + Vector2(ss_g * 3.7, 9.3))
+					_prop_box(Vector3(sh_c.x, 0.32 + sh_h * 0.1, sh_c.y), Vector3(0.58, 0.42 + sh_h * 0.25, 0.46), fyaw + sh_h * 0.6, shrub_cols[si_g % shrub_cols.size()])
+					if sh_h < 0.42:
+						_prop_box(Vector3(sh_c.x, 0.62 + sh_h * 0.25, sh_c.y), Vector3(0.16, 0.14, 0.16), fyaw, flower_cols[si_g % flower_cols.size()])
+				garden_count += 1
+		# Backyard play gear: trampoline or a cubby house by the lane.
+		var play_h: float = _hash01(b.center + Vector2(37.7, 71.9))
+		if play_h < 0.38:
+			var tr_c: Vector2 = rear_pt - fdir * 3.9
+			var tr3: Vector3 = Vector3(tr_c.x, 0.0, tr_c.y)
+			_prop_box(tr3 + Vector3(0.0, 0.78, 0.0), Vector3(3.3, 0.22, 3.3), fyaw, Color(0.16, 0.22, 0.45))
+			_prop_box(tr3 + Vector3(0.0, 0.92, 0.0), Vector3(3.0, 0.06, 3.0), fyaw, Color(0.07, 0.07, 0.08))
+			for lx_g in [-1.45, 1.45]:
+				for lz_g in [-1.45, 1.45]:
+					var leg_o: Vector3 = Vector3(cos(fyaw) * lx_g + sin(fyaw) * lz_g, 0.0, -sin(fyaw) * lx_g + cos(fyaw) * lz_g)
+					_prop_box(tr3 + leg_o + Vector3(0.0, 0.39, 0.0), Vector3(0.10, 0.78, 0.10), fyaw, Color(0.55, 0.56, 0.57))
+			play_count += 1
+		elif play_h < 0.55:
+			var cu_c: Vector2 = rear_pt - fdir * 3.9 - f_nrm * 0.8
+			var cu3: Vector3 = Vector3(cu_c.x, 0.0, cu_c.y)
+			_prop_box(cu3 + Vector3(0.0, 0.75, 0.0), Vector3(1.7, 1.5, 1.7), fyaw, Color(0.72, 0.62, 0.45))
+			_prop_box(cu3 + Vector3(0.0, 1.78, 0.0), Vector3(2.05, 0.55, 2.05), fyaw + PI * 0.25, Color(0.62, 0.36, 0.24))
+			var cud_c: Vector3 = cu3 + fout3 * 0.88 + Vector3(0.0, 0.62, 0.0)
+			_prop_box(cud_c, Vector3(0.55, 1.05, 0.06), fyaw, Color(0.30, 0.20, 0.12))
+			play_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
