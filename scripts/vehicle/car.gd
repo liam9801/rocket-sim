@@ -680,12 +680,37 @@ func _update_road_floor() -> void:
 ## Lowest corner of the chassis above the surface under it, in metres.
 ## Negative means the body is below the road. Used by the crash self-test.
 func chassis_clearance() -> float:
-	var xf: Transform3D = global_transform
+	return _clearance_at(global_transform)
+
+
+## Lowest body corner above the surface for a hypothetical transform.
+func _clearance_at(xf: Transform3D) -> float:
 	var lo: float = 999.0
 	for c: Vector3 in BODY_CHECK_CORNERS:
 		var w: Vector3 = xf * c
 		lo = minf(lo, w.y - WorldData.driving_surface_height(Vector2(w.x, w.z)))
 	return lo
+
+
+## True when placing the car at xf would wedge it inside a building
+## footprint (probes at the nose, centre and tail).
+func _placement_blocked(xf: Transform3D) -> bool:
+	var origin2: Vector2 = Vector2(xf.origin.x, xf.origin.z)
+	var fwd2: Vector2 = Vector2(-xf.basis.z.x, -xf.basis.z.z).normalized()
+	var probes: Array[Vector2] = [origin2 - fwd2 * 1.6, origin2, origin2 + fwd2 * 1.6]
+	var base: Vector2i = WorldData.chunk_of(origin2)
+	for cx in range(base.x - 1, base.x + 2):
+		for cz in range(base.y - 1, base.y + 2):
+			var data: Dictionary = WorldData.chunk_data(Vector2i(cx, cz))
+			if data.is_empty():
+				continue
+			for idx: Variant in data.get("buildings", []) as Array:
+				var b: BuildingData = WorldData.buildings[int(idx)]
+				var grown: Rect2 = b.bounds.grow(1.15)
+				for probe: Vector2 in probes:
+					if grown.has_point(probe):
+						return true
+	return false
 
 
 ## Wedge recovery: a car squeezed between buildings can end up sunk
@@ -1575,18 +1600,26 @@ func toggle_headlights() -> void:
 
 
 func reset_to_road() -> void:
-	var hit: Dictionary = WorldData.nearest_road(Vector2(global_position.x, global_position.z), 400.0)
-	if hit.is_empty():
-		respawn()
-		return
-	var road: RoadData = hit["road"] as RoadData
-	var offset: float = float(hit["offset"])
-	var point: Vector2 = road.point_at_offset(offset)
-	var dir: Vector2 = road.direction_at_offset(offset)
-	_spawn = Transform3D(
-		Basis(Vector3.UP, atan2(-dir.x, -dir.y)),
-		Vector3(point.x, WorldData.driving_surface_height(point) + 0.12, point.y)
-	)
+	var from2: Vector2 = Vector2(global_position.x, global_position.z)
+	var candidates: Array[Transform3D] = []
+	var hit: Dictionary = WorldData.nearest_road(from2, 400.0)
+	if not hit.is_empty():
+		var road: RoadData = hit["road"] as RoadData
+		var base_offset: float = float(hit["offset"])
+		for along: float in [0.0, 16.0, -16.0, 34.0, -34.0]:
+			var off: float = clampf(base_offset + along, 0.0, road.length)
+			var point: Vector2 = road.point_at_offset(off)
+			var dir: Vector2 = road.direction_at_offset(off)
+			candidates.append(Transform3D(
+				Basis(Vector3.UP, atan2(-dir.x, -dir.y)),
+				Vector3(point.x, WorldData.driving_surface_height(point) + 0.12, point.y)))
+	candidates.append(WorldData.spawn_transform())
+	for cand: Transform3D in candidates:
+		if _clearance_at(cand) > -0.05 and not _placement_blocked(cand):
+			_spawn = cand
+			respawn()
+			return
+	_spawn = candidates[candidates.size() - 1]
 	respawn()
 
 
