@@ -219,6 +219,8 @@ var oriel_count: int = 0
 ## Power poles and sagging wires.
 var pole_count: int = 0
 var wire_count: int = 0
+## Kerbside parked cars.
+var parkedcar_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -335,6 +337,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 		_build_roadworks(road, road_index, half, lift, chunk_rect)
 		_build_street_props(road, chunk_rect, road_index)
 		_build_power_lines(road, chunk_rect, road_index)
+		_build_parked_cars(road, chunk_rect, road_index)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -2415,6 +2418,36 @@ func _build_power_lines(road: RoadData, chunk_rect: Rect2, road_index: int) -> v
 		prev_attach = attach
 		prev_base = base
 		offs += 48.0
+
+
+## Cars parked parallel along the kerb: simple bodies with
+## glasshouses in street-parked colours, clear of junctions.
+func _build_parked_cars(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
+	var lat: float = road.width * 0.5 - 1.2
+	if lat < 1.2:
+		return
+	var phase: float = _noise01(float(road_index) * 0.53, float(road_index) * 0.31) * 26.0
+	var car_cols_p: Array[Color] = [Color(0.55, 0.16, 0.14), Color(0.20, 0.32, 0.55), Color(0.75, 0.75, 0.73), Color(0.16, 0.17, 0.19), Color(0.62, 0.63, 0.65), Color(0.18, 0.42, 0.30)]
+	var offs: float = phase
+	while offs < road.length:
+		if offs > 15.0 and offs < road.length - 15.0:
+			var pt: Vector2 = road.point_at_offset(offs)
+			if chunk_rect.grow(3.0).has_point(pt) and _noise01(pt.x * 0.09 + 3.0, pt.y * 0.09) < 0.38:
+				var dirv: Vector2 = road.direction_at_offset(offs)
+				var perp: Vector2 = Vector2(-dirv.y, dirv.x)
+				var side: float = 1.0 if _noise01(pt.x * 0.17 + 9.0, pt.y * 0.17) > 0.45 else -1.0
+				var base: Vector2 = pt + perp * lat * side
+				var y: float = road.height_at_offset(offs) + ROAD_Y
+				var yaw_c: float = atan2(-dirv.y, dirv.x) + (PI if side < 0.0 else 0.0)
+				var ci: int = int(_noise01(pt.x * 0.21, pt.y * 0.21) * 5.99) % car_cols_p.size()
+				var body_col: Color = car_cols_p[ci]
+				var cen: Vector3 = Vector3(base.x, y, base.y)
+				_prop_box(cen + Vector3(0.0, 0.18, 0.0), Vector3(4.35, 0.30, 1.78), yaw_c, Color(0.08, 0.08, 0.09))
+				_prop_box(cen + Vector3(0.0, 0.42, 0.0), Vector3(4.3, 0.55, 1.75), yaw_c, body_col)
+				var gh_off: Vector3 = Vector3(dirv.x, 0.0, dirv.y) * -0.15
+				_prop_box(cen + gh_off + Vector3(0.0, 0.88, 0.0), Vector3(2.1, 0.48, 1.60), yaw_c, Color(0.13, 0.16, 0.20))
+				parkedcar_count += 1
+		offs += 26.0
 
 
 ## Simple park benches (slatted seat + backrest) on larger green areas.
