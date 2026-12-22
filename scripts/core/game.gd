@@ -11810,6 +11810,7 @@ func _selftest_tick(delta: float) -> void:
 					sp_pts.append(RESPRAY_ANCHOR + sp_p)
 				var bd_sp: BuildingData = BuildingData.new()
 				bd_sp.setup(sp_pts, 12.0, 4, -1, -1, 1, 2)
+				bd_sp.roof_shape = 2
 				var cb_sp: ChunkBuilder = ChunkBuilder.new(WorldData)
 				cb_sp._build_building(bd_sp, Rect2(RESPRAY_ANCHOR - Vector2(60.0, 60.0), Vector2(120.0, 120.0)))
 				spire_ok2 = cb_sp.spire_count > 0
