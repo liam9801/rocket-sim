@@ -208,6 +208,20 @@ var _balloon2: Node3D = null
 var _balloon2_t: float = 0.0
 var _festkites: Array[Dictionary] = []
 var _fest_t: float = 0.0
+var _gust_canopy: Node3D = null
+var _gust_t: float = 0.0
+var _crabs: Array[Dictionary] = []
+var _crab_t: float = 0.0
+var _walker: PedMesh = null
+var _walker_dog: Node3D = null
+var _dog_tail: Node3D = null
+var _leash_pivot: Node3D = null
+var _leash_strand: MeshInstance3D = null
+var _walker_t: float = 0.0
+var _walker_rx: float = 16.0
+var _walker_rz: float = 11.0
+var _taichi_arms: Array[Dictionary] = []
+var _taichi_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -629,6 +643,10 @@ func _build_world_life() -> void:
 	_build_bicycles()
 	_build_balloon2()
 	_build_festival_kites()
+	_build_gusty_umbrella()
+	_build_crabs()
+	_build_dog_walker()
+	_build_taichi()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -956,6 +974,10 @@ func _physics_process(_delta: float) -> void:
 	_update_bus_stop(_delta)
 	_update_balloon2(_delta)
 	_update_festival_kites(_delta)
+	_update_gusty_umbrella(_delta)
+	_update_crabs(_delta)
+	_update_dog_walker(_delta)
+	_update_taichi(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -5365,6 +5387,250 @@ func _update_festival_kites(delta: float) -> void:
 			strand.position = Vector3(0.0, 0.0, -len * 0.5)
 
 
+## One beach umbrella with a mind of its own: every half minute a
+## gust catches it and flips the canopy inside-out before it settles.
+func _build_gusty_umbrella() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 5.0 - along * 11.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 9.0 - along * 11.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "GustyUmbrella"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.035, 2.2, Vector3(0.0, 1.1, 0.0), Color(0.80, 0.80, 0.83), 7, Vector3(0.10, 0.0, 0.06))
+	kit.commit(root, 0.5, 0.3, true, "Pole")
+	_gust_canopy = Node3D.new()
+	_gust_canopy.name = "Canopy"
+	_gust_canopy.position = Vector3(0.10, 2.18, 0.0)
+	root.add_child(_gust_canopy)
+	var ckit: MeshKit = MeshKit.new()
+	ckit.cylinder(1.25, 0.5, Vector3(0.0, 0.16, 0.0), Color(0.92, 0.30, 0.28), 9, Vector3.ZERO, 0.05)
+	ckit.cylinder(0.06, 0.30, Vector3(0.0, 0.48, 0.0), Color(0.85, 0.85, 0.88), 6)
+	ckit.commit(_gust_canopy, 0.7, 0.0, true, "CanopyMesh")
+
+
+## The gust cycle: calm, then *whump* — canopy inverted, then shakes back.
+func _update_gusty_umbrella(delta: float) -> void:
+	if _gust_canopy == null:
+		return
+	_gust_t += delta
+	var cyc: float = fmod(_gust_t, 35.0)
+	var flip: float = 0.0
+	if cyc < 1.5:
+		var pr: float = cyc / 1.5
+		flip = sin(pr * PI) * 2.5 * (1.0 - pr * 0.25)
+	_gust_canopy.rotation.x = flip
+	_gust_canopy.rotation.z = sin(_gust_t * 0.8) * 0.015
+
+
+## Sand crabs working the waterline: freeze, sideways dart, freeze —
+## the busy little rhythm of the tideline, three abreast.
+func _build_crabs() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 1357
+	for i in range(3):
+		var crab: Node3D = Node3D.new()
+		crab.name = "SandCrab"
+		add_child(crab)
+		var kit: MeshKit = MeshKit.new()
+		kit.sphere(0.16, Vector3.ZERO, Color(0.78, 0.38, 0.20), 8, 5)
+		kit.sphere(0.09, Vector3(-0.20, 0.02, -0.10), Color(0.85, 0.45, 0.25), 7, 4)
+		kit.sphere(0.09, Vector3(0.20, 0.02, -0.10), Color(0.85, 0.45, 0.25), 7, 4)
+		for sx: float in [-1.0, 1.0]:
+			for li in range(3):
+				kit.box(Vector3(0.16, 0.025, 0.03), Vector3(sx * 0.22, -0.05, -0.08 + float(li) * 0.09), Color(0.65, 0.30, 0.16), Vector3(0.0, 0.0, sx * 0.5))
+		kit.commit(crab, 0.7, 0.0, false, "CrabMesh")
+		crab.scale = Vector3(1.3, 0.55, 1.0)
+		var start2: Vector2 = _beach_land + _beach_dir * 3.0 + along * (-18.0 + float(i) * 15.0)
+		_crabs.append({"node": crab, "pos2": start2, "along_off": -18.0 + float(i) * 15.0, "timer": rng.randf_range(0.5, 2.0), "darting": false, "from": Vector2.ZERO, "to": Vector2.ZERO, "dart_t": 0.0, "phase": rng.randf_range(0.0, TAU)})
+
+
+## Crabs freeze, then scuttle sideways along the shore, then freeze.
+func _update_crabs(delta: float) -> void:
+	if _crabs.is_empty() or _beach_land == Vector2.ZERO:
+		return
+	_crab_t += delta
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	for crab_v: Variant in _crabs:
+		var crabd: Dictionary = crab_v as Dictionary
+		var node: Node3D = crabd["node"] as Node3D
+		if node == null:
+			continue
+		var timer: float = float(crabd["timer"]) - delta
+		var off: float = float(crabd["along_off"])
+		var p2: Vector2 = crabd["pos2"] as Vector2
+		if bool(crabd["darting"]):
+			var dt: float = float(crabd["dart_t"]) + delta / 0.38
+			var from_p: Vector2 = crabd["from"] as Vector2
+			var to_p: Vector2 = crabd["to"] as Vector2
+			p2 = from_p.lerp(to_p, clampf(dt, 0.0, 1.0))
+			off = clampf(off + (to_p - from_p).dot(along), -34.0, 34.0)
+			crabd["dart_t"] = dt
+			if dt >= 1.0:
+				crabd["darting"] = false
+				crabd["timer"] = 0.8 + fmod(float(crabd["phase"]) * 7.0 + _crab_t, 2.2)
+		else:
+			if timer <= 0.0:
+				var dirn: float = 1.0 if sin(_crab_t * 0.7 + float(crabd["phase"])) > 0.0 else -1.0
+				var dist: float = 1.2 + fmod(absf(float(crabd["phase"])) * 3.1, 1.6)
+				crabd["from"] = p2
+				crabd["to"] = p2 + along * dirn * dist
+				crabd["darting"] = true
+				crabd["dart_t"] = 0.0
+			else:
+				crabd["timer"] = timer
+		crabd["pos2"] = p2
+		crabd["along_off"] = off
+		var gy: float = WorldData.driving_surface_height(p2)
+		node.position = Vector3(p2.x, gy + 0.09, p2.y)
+		node.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+		node.rotation.z = sin(_crab_t * 22.0 + float(crabd["phase"])) * (0.06 if bool(crabd["darting"]) else 0.0)
+
+
+## A dog walker doing the plaza loop with her small dog trotting on
+## the leash behind — same circuit, every morning, rain or shine.
+func _build_dog_walker() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	for sc: float in [1.0, 0.7, 0.45]:
+		var ok_all: bool = true
+		for ai in range(8):
+			var ang: float = TAU * float(ai) / 8.0
+			var tp: Vector2 = Vector2(_pigeon_home.x + cos(ang) * 16.0 * sc, _pigeon_home.z + sin(ang) * 11.0 * sc)
+			if WorldData.is_water(tp):
+				ok_all = false
+				break
+		if ok_all:
+			_walker_rx = 16.0 * sc
+			_walker_rz = 11.0 * sc
+			break
+	_walker = PedMesh.new()
+	_walker.setup(Color(0.65, 0.30, 0.55), Color(0.25, 0.25, 0.30), Color(0.74, 0.54, 0.40), Color(0.40, 0.22, 0.12), true, 2, 5162)
+	add_child(_walker)
+	_walker_dog = Node3D.new()
+	_walker_dog.name = "Dog"
+	add_child(_walker_dog)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(0.24, 0.26, 0.55), Vector3(0.0, 0.34, 0.0), Color(0.78, 0.62, 0.40))
+	kit.box(Vector3(0.22, 0.22, 0.26), Vector3(0.0, 0.46, -0.38), Color(0.78, 0.62, 0.40))
+	kit.box(Vector3(0.07, 0.14, 0.05), Vector3(-0.10, 0.62, -0.34), Color(0.55, 0.42, 0.26))
+	kit.box(Vector3(0.07, 0.14, 0.05), Vector3(0.10, 0.62, -0.34), Color(0.55, 0.42, 0.26))
+	kit.box(Vector3(0.26, 0.07, 0.10), Vector3(0.0, 0.48, -0.30), Color(0.80, 0.20, 0.18))
+	for lx: float in [-0.08, 0.08]:
+		for lz: float in [-0.18, 0.18]:
+			kit.cylinder(0.028, 0.30, Vector3(lx, 0.15, lz), Color(0.70, 0.55, 0.36), 5)
+	kit.commit(_walker_dog, 0.85, 0.0, true, "DogMesh")
+	_dog_tail = Node3D.new()
+	_dog_tail.name = "Tail"
+	_dog_tail.position = Vector3(0.0, 0.42, 0.28)
+	_walker_dog.add_child(_dog_tail)
+	var tkit: MeshKit = MeshKit.new()
+	tkit.cylinder(0.022, 0.26, Vector3(0.0, 0.10, 0.08), Color(0.70, 0.55, 0.36), 5, Vector3(0.7, 0.0, 0.0))
+	tkit.commit(_dog_tail, 0.85, 0.0, false, "TailMesh")
+	_leash_pivot = Node3D.new()
+	_leash_pivot.name = "Leash"
+	add_child(_leash_pivot)
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.010
+	sm.bottom_radius = 0.010
+	sm.height = 1.0
+	sm.radial_segments = 4
+	_leash_strand = MeshInstance3D.new()
+	_leash_strand.name = "Strand"
+	_leash_strand.mesh = sm
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.albedo_color = Color(0.75, 0.20, 0.18)
+	_leash_strand.material_override = smat
+	_leash_strand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_leash_strand.rotation.x = PI * 0.5
+	_leash_pivot.add_child(_leash_strand)
+	_update_dog_walker(0.0)
+
+
+## Walk the loop; the dog trots a lag behind, tail wagging, leash taut.
+func _update_dog_walker(delta: float) -> void:
+	if _walker == null or _pigeon_home == Vector3.ZERO:
+		return
+	_walker_t += delta
+	_walker.animate(delta, 1.6, false, 0.0, false, false)
+	var ang: float = _walker_t * 0.14
+	var pos2: Vector2 = Vector2(_pigeon_home.x + cos(ang) * _walker_rx, _pigeon_home.z + sin(ang) * _walker_rz)
+	var gy: float = WorldData.driving_surface_height(pos2)
+	_walker.position = Vector3(pos2.x, gy, pos2.y)
+	var tangent: Vector3 = Vector3(-sin(ang) * _walker_rx, 0.0, cos(ang) * _walker_rz).normalized()
+	_walker.rotation.y = atan2(-tangent.x, -tangent.z)
+	if _walker_dog != null:
+		var dang: float = ang - 0.30
+		var dpos2: Vector2 = Vector2(_pigeon_home.x + cos(dang) * (_walker_rx + 0.4), _pigeon_home.z + sin(dang) * (_walker_rz + 0.4))
+		var dgy: float = WorldData.driving_surface_height(dpos2)
+		var dtan: Vector3 = Vector3(-sin(dang) * _walker_rx, 0.0, cos(dang) * _walker_rz).normalized()
+		_walker_dog.position = Vector3(dpos2.x, dgy + absf(sin(_walker_t * 9.0)) * 0.03, dpos2.y)
+		_walker_dog.rotation.y = atan2(-dtan.x, -dtan.z)
+	_var_placeholder: int = 0
+	if _dog_tail != null:
+		_dog_tail.rotation.y = sin(_walker_t * 10.0) * 0.55
+	if _leash_pivot != null and _leash_strand != null and _walker_dog != null:
+		var hand: Vector3 = _walker.position + Vector3(0.32, 0.95, 0.0)
+		var neck: Vector3 = _walker_dog.position + Vector3(0.0, 0.48, 0.0)
+		_leash_pivot.global_position = hand
+		_leash_pivot.look_at(neck, Vector3.UP)
+		var llen: float = hand.distance_to(neck)
+		_leash_strand.scale = Vector3(1.0, llen, 1.0)
+		_leash_strand.position = Vector3(0.0, 0.0, -llen * 0.5)
+
+
+## Dawn tai chi in the plaza corner: four neighbours in a circle,
+## arms rising and falling together in the slow form.
+func _build_taichi() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var centre2: Vector2 = Vector2(_pigeon_home.x - 10.0, _pigeon_home.z + 6.0)
+	if WorldData.is_water(centre2):
+		return
+	var cols: Array[Color] = [Color(0.88, 0.86, 0.80), Color(0.70, 0.75, 0.65), Color(0.85, 0.75, 0.60), Color(0.75, 0.70, 0.72)]
+	for i in range(4):
+		var ang: float = TAU * float(i) / 4.0 + 0.4
+		var p2: Vector2 = centre2 + Vector2(cos(ang) * 2.3, sin(ang) * 2.3)
+		var gy: float = WorldData.driving_surface_height(p2)
+		var ped: PedMesh = PedMesh.new()
+		ped.setup(cols[i], Color(0.40, 0.38, 0.35), Color(0.72, 0.52, 0.38), Color(0.30, 0.25, 0.20), i % 2 == 0, i, 5170 + i)
+		ped.position = Vector3(p2.x, gy, p2.y)
+		ped.rotation.y = atan2(-(centre2.x - p2.x), -(centre2.y - p2.y))
+		add_child(ped)
+		ped.animate(0.2, 0.0, true, 0.0, false, false)
+		var arml: Node3D = ped.get_node_or_null("Rig/ArmLeft") as Node3D
+		var armr: Node3D = ped.get_node_or_null("Rig/ArmRight") as Node3D
+		_taichi_arms.append({"l": arml, "r": armr, "phase": float(i) * 0.35})
+
+
+## Breathe in, arms rise; breathe out, arms sink — together.
+func _update_taichi(delta: float) -> void:
+	if _taichi_arms.is_empty():
+		return
+	_taichi_t += delta
+	for arm_v: Variant in _taichi_arms:
+		var armd: Dictionary = arm_v as Dictionary
+		var phase: float = float(armd["phase"])
+		var lift: float = 0.55 + sin(_taichi_t * 0.55 + phase) * 0.45
+		var arml: Node3D = armd["l"] as Node3D
+		var armr: Node3D = armd["r"] as Node3D
+		if arml != null:
+			arml.rotation.x = -lift
+		if armr != null:
+			armr.rotation.x = -lift * 0.85 - 0.15
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -6648,6 +6914,36 @@ func _selftest_tick(delta: float) -> void:
 					var b2p0: Vector3 = _balloon2.position
 					_update_balloon2(30.0)
 					balloon2_ok = _balloon2.position.distance_to(b2p0) > 150.0
+				var gust_ok: bool = _gust_canopy != null
+				if gust_ok:
+					var gr_min: float = 99.0
+					var gr_max: float = -99.0
+					for gr_step in range(14):
+						_update_gusty_umbrella(2.6)
+						gr_min = minf(gr_min, _gust_canopy.rotation.x)
+						gr_max = maxf(gr_max, _gust_canopy.rotation.x)
+					gust_ok = gr_max - gr_min > 0.5
+				var crab_ok: bool = _crabs.size() >= 2
+				if crab_ok:
+					var cbnode0: Node3D = (_crabs[0] as Dictionary)["node"] as Node3D
+					var cbp0: Vector3 = cbnode0.position
+					for cb_step in range(8):
+						_update_crabs(0.5)
+					crab_ok = crab_ok and cbnode0.position.distance_to(cbp0) > 0.4
+				var dogwalk_ok: bool = _walker != null and _walker_dog != null
+				if dogwalk_ok:
+					var dwp0: Vector3 = _walker.position
+					_update_dog_walker(6.0)
+					dogwalk_ok = _walker.position.distance_to(dwp0) > 4.0 and _walker.position.distance_to(_walker_dog.position) < 10.0
+				var taichi_ok: bool = _taichi_arms.size() >= 3
+				if taichi_ok:
+					var tcarm: Node3D = (_taichi_arms[0] as Dictionary)["r"] as Node3D
+					if tcarm == null:
+						taichi_ok = false
+					else:
+						var tar0: float = tcarm.rotation.x
+						_update_taichi(2.0)
+						taichi_ok = absf(tcarm.rotation.x - tar0) > 0.05
 				var festkite_ok: bool = _festkites.size() >= 2
 				if festkite_ok:
 					var fk0: Node3D = (_festkites[0] as Dictionary)["kite"] as Node3D
@@ -6820,11 +7116,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
