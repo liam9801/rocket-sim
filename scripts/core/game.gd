@@ -11365,11 +11365,11 @@ func _selftest_tick(delta: float) -> void:
 					ripple_ok = ripple_seen >= 8
 					sky_controller.rain_amount = rain_save
 				var site_ok: bool = get_node_or_null("ConstructionSite") != null
-				var deliv_ok2: bool = false
+				var delivery_ok: bool = false
 				if traffic != null:
 					for de: Dictionary in traffic._cars:
 						if bool(de.get("hazards", false)):
-							deliv_ok2 = true
+							delivery_ok = true
 							break
 				var flashlight_ok: bool = false
 				var flame_ok: bool = false
