@@ -1746,6 +1746,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.13, 0.13, 0.26), Vector3(0.82, roof_top + 0.56, cabin_z - cabin_len * 0.5 + 0.24), dark, Vector3(0.15, 0.0, 0.0))
 		kit.box(Vector3(0.09, 0.35, 0.09), Vector3(0.82, body_y + 0.45, cabin_z - cabin_len * 0.5 + 0.30), dark)
 		body.set_meta("snorkel", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		for sx_ss2: float in [-0.98, 0.98]:
+			kit.box(Vector3(0.16, 0.055, cabin_len - 0.7), Vector3(sx_ss2, body_y - body_h * 0.30, cabin_z), dark)
+		body.set_meta("side_steps", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
