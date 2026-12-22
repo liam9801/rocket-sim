@@ -93,6 +93,8 @@ var _balloon_t: float = 0.0
 var _gull_cry_timer: float = 4.0
 var _foghorns_played: int = 0
 var _beach_sets: int = 0
+var _beach_land: Vector2 = Vector2.ZERO
+var _beach_dir: Vector2 = Vector2.ZERO
 var _beach_tried: int = 0
 var _cat: Node3D = null
 var _cat_tail: Node3D = null
@@ -120,6 +122,12 @@ var _yacht_t: float = 0.0
 var _kiter: Node3D = null
 var _kiter_kite: Node3D = null
 var _kiter_t: float = 0.0
+var _pedalos: Array[Dictionary] = []
+var _pedalo_t: float = 0.0
+var _volley_ball: MeshInstance3D = null
+var _volley_a: Vector3 = Vector3.ZERO
+var _volley_b: Vector3 = Vector3.ZERO
+var _volley_t: float = 0.0
 var _turbine_hubs: Array[Node3D] = []
 var _turbine_angle: float = 0.0
 var _lighthouse_beam: Node3D = null
@@ -509,6 +517,8 @@ func _build_world_life() -> void:
 	_build_buoys()
 	_build_yacht()
 	_build_kitesurfer()
+	_build_pedalos()
+	_build_volleyball()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -806,6 +816,8 @@ func _physics_process(_delta: float) -> void:
 	_update_buoys(_delta)
 	_update_yacht(_delta)
 	_update_kitesurfer(_delta)
+	_update_pedalos(_delta)
+	_update_volleyball(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -2646,6 +2658,8 @@ func _build_beach_props() -> void:
 			break
 	if not found:
 		return
+	_beach_land = shore_land
+	_beach_dir = to_water
 	var base_pt: Vector2 = shore_land - to_water * 4.0
 	var along: Vector2 = Vector2(-to_water.y, to_water.x)
 	var umb_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.75, 0.20), Color(0.20, 0.60, 0.85), Color(0.30, 0.80, 0.50)]
@@ -3261,6 +3275,127 @@ func _update_kitesurfer(delta: float) -> void:
 		_kiter_kite.position = pos + Vector3(travel.x * 1.5 + cross.x * 1.5 * dir_sign, 9.0 + sin(_kiter_t * 1.4) * 0.5, travel.z * 1.5 + cross.z * 1.5 * dir_sign)
 		_kiter_kite.rotation.y = atan2(-travel.x, -travel.z)
 		_kiter_kite.rotation.z = 0.3 * dir_sign
+
+
+## Two paddle boats moored just off the beach: striped hulls, bench
+## seats and little paddle wheels turning lazily in the shallows.
+func _build_pedalos() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var cols: Array[Color] = [Color(0.90, 0.45, 0.15), Color(0.20, 0.60, 0.80)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 888
+	for k in range(2):
+		var wp2: Vector2 = _beach_land + _beach_dir * 16.0 + along * (float(k) * 9.0 - 4.0)
+		var boat: Node3D = Node3D.new()
+		boat.name = "Pedalo"
+		boat.position = Vector3(wp2.x, 0.14, wp2.y)
+		boat.rotation.y = rng.randf_range(0.0, TAU)
+		add_child(boat)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(1.5, 0.55, 2.3), Vector3(0.0, 0.30, 0.0), cols[k])
+		kit.box(Vector3(1.3, 0.12, 0.5), Vector3(0.0, 0.62, 0.55), Color(0.95, 0.93, 0.88))
+		kit.box(Vector3(0.09, 0.75, 0.09), Vector3(-0.55, 0.95, -0.85), Color(0.80, 0.80, 0.82))
+		kit.box(Vector3(0.09, 0.75, 0.09), Vector3(0.55, 0.95, -0.85), Color(0.80, 0.80, 0.82))
+		kit.box(Vector3(1.35, 0.08, 1.0), Vector3(0.0, 1.32, -0.65), cols[k].lightened(0.25), Vector3(0.12, 0.0, 0.0))
+		kit.commit(boat, 0.55, 0.05, true, "Hull")
+		var wheel: Node3D = Node3D.new()
+		wheel.name = "PaddleWheel"
+		wheel.position = Vector3(0.0, 0.28, 1.25)
+		boat.add_child(wheel)
+		var wkit: MeshKit = MeshKit.new()
+		for i in range(6):
+			var a: float = TAU * float(i) / 6.0
+			wkit.box(Vector3(1.15, 0.05, 0.22), Vector3(0.0, sin(a) * 0.30, cos(a) * 0.30), Color(0.92, 0.92, 0.90), Vector3(a, 0.0, 0.0))
+		wkit.commit(wheel, 0.6, 0.0, false, "WheelMesh")
+		_pedalos.append({"node": boat, "wheel": wheel, "phase": rng.randf_range(0.0, TAU), "yaw0": boat.rotation.y, "y0": boat.position.y})
+
+
+## Paddle boats bob, slew gently at their moorings and churn their wheels.
+func _update_pedalos(delta: float) -> void:
+	if _pedalos.is_empty():
+		return
+	_pedalo_t += delta
+	for boat_v: Variant in _pedalos:
+		var boat: Dictionary = boat_v as Dictionary
+		var node: Node3D = boat["node"] as Node3D
+		var wheel: Node3D = boat["wheel"] as Node3D
+		if node == null:
+			continue
+		var phase: float = float(boat["phase"])
+		node.position.y = float(boat["y0"]) + sin(_pedalo_t * 1.25 + phase) * 0.05
+		node.rotation.y = float(boat["yaw0"]) + sin(_pedalo_t * 0.11 + phase) * 0.20
+		node.rotation.x = sin(_pedalo_t * 0.9 + phase) * 0.03
+		if wheel != null:
+			wheel.rotation.x += delta * 1.6
+
+
+## A beach volleyball net strung on the sand behind the umbrellas, ball
+## arcing back and forth over it as if an invisible rally never ends.
+func _build_volleyball() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 12.0 + along * 16.0
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Volleyball"
+	root.position = Vector3(centre2.x, gy, centre2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.05, 2.3, Vector3(-4.5, 1.15, 0.0), Color(0.85, 0.85, 0.87), 8)
+	kit.cylinder(0.05, 2.3, Vector3(4.5, 1.15, 0.0), Color(0.85, 0.85, 0.87), 8)
+	kit.box(Vector3(9.2, 0.10, 0.06), Vector3(0.0, 2.05, 0.0), Color(0.95, 0.95, 0.95))
+	kit.box(Vector3(0.35, 0.06, 0.35), Vector3(-4.5, 0.03, 0.0), Color(0.30, 0.28, 0.26))
+	kit.box(Vector3(0.35, 0.06, 0.35), Vector3(4.5, 0.03, 0.0), Color(0.30, 0.28, 0.26))
+	kit.commit(root, 0.6, 0.0, true, "Posts")
+	var net_mat: StandardMaterial3D = StandardMaterial3D.new()
+	net_mat.albedo_color = Color(0.92, 0.94, 0.96, 0.35)
+	net_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	net_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	net_mat.roughness = 0.8
+	var net := MeshInstance3D.new()
+	var nm := BoxMesh.new()
+	nm.size = Vector3(9.0, 0.95, 0.03)
+	net.mesh = nm
+	net.material_override = net_mat
+	net.position = Vector3(0.0, 1.52, 0.0)
+	net.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(net)
+	_volley_ball = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.17
+	sm.height = 0.34
+	sm.radial_segments = 12
+	sm.rings = 8
+	_volley_ball.mesh = sm
+	var ball_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ball_mat.albedo_color = Color(0.94, 0.93, 0.90)
+	ball_mat.roughness = 0.55
+	_volley_ball.material_override = ball_mat
+	_volley_ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_volley_ball)
+	var side: Vector3 = Vector3(along.x, 0.0, along.y)
+	_volley_a = Vector3(centre2.x, gy, centre2.y) + side * (-5.5) + Vector3(0.0, 1.0, 0.0)
+	_volley_b = Vector3(centre2.x, gy, centre2.y) + side * 5.5 + Vector3(0.0, 1.0, 0.0)
+
+
+## The endless rally: the ball arcs over the net, touches down, comes back.
+func _update_volleyball(delta: float) -> void:
+	if _volley_ball == null:
+		return
+	_volley_t += delta
+	var half_period: float = 1.9
+	var ph: float = fmod(_volley_t, half_period * 2.0) / half_period
+	var f: float = ph if ph < 1.0 else 2.0 - ph
+	var from_p: Vector3 = _volley_a if ph < 1.0 else _volley_b
+	var to_p: Vector3 = _volley_b if ph < 1.0 else _volley_a
+	var pos: Vector3 = from_p.lerp(to_p, f)
+	pos.y += sin(f * PI) * 2.6
+	_volley_ball.position = pos
+	_volley_ball.rotation.x += delta * 3.0
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -4460,6 +4595,17 @@ func _selftest_tick(delta: float) -> void:
 						var bnode: Node3D = bird_d["node"] as Node3D
 						bnode.position = bird_d["home"]
 						bnode.rotation = Vector3.ZERO
+				var pedalo_ok: bool = _pedalos.size() >= 2
+				if pedalo_ok:
+					var pnode0: Node3D = (_pedalos[0] as Dictionary)["node"] as Node3D
+					var py0: float = pnode0.position.y
+					_update_pedalos(0.7)
+					pedalo_ok = absf(pnode0.position.y - py0) > 0.002
+				var volley_ok: bool = _volley_ball != null
+				if volley_ok:
+					var vb0: Vector3 = _volley_ball.position
+					_update_volleyball(0.8)
+					volley_ok = _volley_ball.position.distance_to(vb0) > 0.5
 				var yacht_ok: bool = _yacht != null
 				if yacht_ok:
 					var yp0: Vector3 = _yacht.position
@@ -4538,11 +4684,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
