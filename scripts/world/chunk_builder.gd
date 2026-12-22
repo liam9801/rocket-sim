@@ -237,6 +237,9 @@ var grate_count: int = 0
 ## Street name signs and street libraries.
 var sign_count: int = 0
 var library_count: int = 0
+## External stairs and balcony screens.
+var extstair_count: int = 0
+var balscreen_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1387,6 +1390,12 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				var rail_c: Vector3 = Vector3(bc_a.x + f_nrm.x * 1.14, y_slab + 0.42, bc_a.y + f_nrm.y * 1.14)
 				var rail_col: Color = Color(0.45, 0.62, 0.68) if _hash01(b.center + Vector2(float(ba_a) * 3.1, float(fl_a) * 7.7)) < 0.5 else Color(0.16, 0.17, 0.19)
 				_prop_box(rail_c, Vector3(3.0, 0.62, 0.05), fyaw_a, rail_col)
+				if _hash01(b.center + Vector2(float(ba_a) * 6.3 + 3.0, float(fl_a) * 4.9)) < 0.4:
+					var scr_col: Color = Color(0.45, 0.38, 0.30) if _hash01(b.center + Vector2(float(ba_a) * 2.7, float(fl_a) * 9.1)) < 0.5 else Color(0.25, 0.27, 0.29)
+					for sd_a in [-1.47, 1.47]:
+						var scr_c: Vector3 = slab_c + Vector3(fdir_a.x, 0.0, fdir_a.y) * sd_a + Vector3(0.0, 0.50, 0.0)
+						_prop_box(scr_c, Vector3(0.05, 0.85, 1.12), fyaw_a, scr_col)
+					balscreen_count += 1
 				balcony_count += 1
 		if f_len >= 6.0:
 			var can_c: Vector3 = Vector3(fmid_a.x + f_nrm.x * 0.75, 2.95, fmid_a.y + f_nrm.y * 0.75)
@@ -1426,6 +1435,33 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		var owtr2: Vector3 = owtr + Vector3(0.0, 0.24, 0.0)
 		_quad(building_st, owtl2, owtr2, ootr, ootl, oroof_n, Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), Vector2(-2.0, 0.0), color)
 		oriel_count += 1
+	# External walk-up stairs: steel flight with treads climbing
+	# the frontage to a first-floor landing by the unit doors.
+	if f_found and b.kind == 1 and height >= 4.5 and height <= 11.0 and f_len >= 8.0 and _hash01(b.center + Vector2(71.9, 58.4)) < 0.30:
+		var fdir_t: Vector2 = (f_b - f_a).normalized()
+		var fout_t: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
+		var steel_t: Color = Color(0.35, 0.38, 0.42)
+		var n_tr: int = 9
+		var rise_t: float = 3.35 / float(n_tr)
+		var run_t: float = 0.30
+		var s_top: float = f_len * 0.62
+		var land_c: Vector2 = f_a + fdir_t * s_top + f_nrm * 0.85
+		_prop_box(Vector3(land_c.x, 3.35, land_c.y), Vector3(1.7, 0.12, 1.5), atan2(-fdir_t.y, fdir_t.x), steel_t.darkened(0.1))
+		for st_i in range(n_tr):
+			var ascen: float = float(st_i + 1)
+			var tread_s: float = s_top - ascen * run_t - 0.8
+			var tp_c: Vector2 = f_a + fdir_t * tread_s + f_nrm * 0.85
+			_prop_box(Vector3(tp_c.x, ascen * rise_t - 0.06, tp_c.y), Vector3(0.34, 0.08, 1.15), atan2(-fdir_t.y, fdir_t.x), steel_t)
+		var low_t: Vector2 = f_a + fdir_t * (s_top - float(n_tr) * run_t - 0.8) + f_nrm * 0.85
+		var p_lo: Vector3 = Vector3(low_t.x, 0.15, low_t.y)
+		var p_hi: Vector3 = Vector3(land_c.x - fdir_t.x * 0.8, 3.05, land_c.y - fdir_t.y * 0.8)
+		var p_lo2: Vector3 = p_lo + fout_t * 0.55
+		var p_hi2: Vector3 = p_hi + fout_t * 0.55
+		_flat_quad(p_lo, p_hi, p_hi2, p_lo2, steel_t.darkened(0.25), Vector3(f_nrm.x, 0.0, f_nrm.y))
+		for lp_t in [-0.6, 0.6]:
+			var post_t: Vector2 = land_c + fdir_t * lp_t + f_nrm * 0.7
+			_prop_box(Vector3(post_t.x, 1.65, post_t.y), Vector3(0.09, 3.3, 0.09), atan2(-fdir_t.y, fdir_t.x), steel_t.darkened(0.15))
+		extstair_count += 1
 	# Warehouses and sheds: raised loading dock with a canopy on the
 	# street face, yellow edge line, roller doors above it.
 	if f_found and (b.kind == 2 or b.kind == 5) and f_len >= 8.0:
