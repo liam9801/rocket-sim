@@ -236,6 +236,8 @@ var _backfire_total: int = 0
 var _beam_left: MeshInstance3D = null
 var _beam_right: MeshInstance3D = null
 var _beam_mat: StandardMaterial3D = null
+var _disc_mat: StandardMaterial3D = null
+var _brake_heat: float = 0.0
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -480,11 +482,30 @@ func _ready() -> void:
 	swheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_steer_wheel_spin.add_child(swheel)
 
+	_disc_mat = StandardMaterial3D.new()
+	_disc_mat.albedo_color = Color(0.32, 0.32, 0.35)
+	_disc_mat.metallic = 0.85
+	_disc_mat.roughness = 0.35
+	_disc_mat.emission_enabled = true
+	_disc_mat.emission = Color(1.0, 0.32, 0.06)
+	_disc_mat.emission_energy_multiplier = 0.0
+	var disc_mesh := CylinderMesh.new()
+	disc_mesh.top_radius = 0.155
+	disc_mesh.bottom_radius = 0.155
+	disc_mesh.height = 0.035
+	disc_mesh.radial_segments = 14
 	for i in range(4):
 		var pivot: Node3D = CarMesh.create_wheel(self, WHEEL_RADIUS, WHEEL_WIDTH)
 		pivot.position = WHEEL_LOCAL[i] - Vector3(0.0, REST_LENGTH, 0.0)
 		_wheel_pivots.append(pivot)
 		_wheel_spins.append(pivot.get_node("Spin") as Node3D)
+		var disc := MeshInstance3D.new()
+		disc.name = "BrakeDisc"
+		disc.mesh = disc_mesh
+		disc.material_override = _disc_mat
+		disc.rotation.z = PI * 0.5
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(_wheel_spins[i] as Node3D).add_child(disc)
 
 	for side: float in [-1.0, 1.0]:
 		var light: SpotLight3D = SpotLight3D.new()
@@ -2454,6 +2475,13 @@ func _update_car_dressing(delta: float) -> void:
 		_spawn_smoke_puff(epos3, evel3, 0.30, _steam_mat, 0.45, 3.0)
 		_backfire_total += 1
 	_dress_gear = maxi(gear, 0)
+	# Brake discs heat up under hard braking and glow dull orange.
+	var speed_ratio3: float = clampf(absf(speed_mps) / 25.0, 0.0, 1.0)
+	var heat_in: float = brake_input * speed_ratio3 * 0.55
+	var heat_out: float = 0.05 + speed_ratio3 * 0.30
+	_brake_heat = clampf(_brake_heat + (heat_in - heat_out) * delta, 0.0, 1.0)
+	if _disc_mat != null:
+		_disc_mat.emission_energy_multiplier = _brake_heat * _brake_heat * 3.2
 
 
 ## One blast of the horn (G): positional 3D, rate-limited. Returns false
