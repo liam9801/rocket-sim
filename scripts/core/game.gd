@@ -249,6 +249,14 @@ var _corm_t: float = 0.0
 var _bonfire_smoke: Array[Dictionary] = []
 var _ember: MeshInstance3D = null
 var _bonfire_t: float = 0.0
+var _clock_hour: Node3D = null
+var _clock_min: Node3D = null
+var _boardwalk_lamp_mat: StandardMaterial3D = null
+var _boardwalk_planks: int = 0
+var _shack_flag: Node3D = null
+var _shack_t: float = 0.0
+var _shower_cone: MeshInstance3D = null
+var _shower_t: float = 0.0
 var _steam_vents: Array[Dictionary] = []
 var _pigeons: Array[Dictionary] = []
 var _pigeon_home: Vector3 = Vector3.ZERO
@@ -677,6 +685,10 @@ func _build_world_life() -> void:
 	_build_keeper_cottage()
 	_build_breakwater()
 	_build_bonfire()
+	_build_clock_post()
+	_build_boardwalk()
+	_build_surf_shack()
+	_build_beach_shower()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -1014,6 +1026,10 @@ func _physics_process(_delta: float) -> void:
 	_update_pelicans(_delta)
 	_update_cormorants(_delta)
 	_update_bonfire(_delta)
+	_update_clock_post(_delta)
+	_update_boardwalk(_delta)
+	_update_surf_shack(_delta)
+	_update_beach_shower(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -6158,6 +6174,249 @@ func _update_bonfire(delta: float) -> void:
 			mat.albedo_color.a = (1.0 - p) * 0.26
 
 
+## The plaza clock post: cast-iron column, twin faces, and hands
+## that faithfully track the game's time of day.
+func _build_clock_post() -> void:
+	if _pigeon_home == Vector3.ZERO:
+		return
+	var spot2: Vector2 = Vector2(_pigeon_home.x + 7.5, _pigeon_home.z - 3.5)
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "ClockPost"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = 0.6
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.09, 3.3, Vector3(0.0, 1.65, 0.0), Color(0.16, 0.20, 0.20), 10)
+	kit.cylinder(0.30, 0.25, Vector3(0.0, 0.12, 0.0), Color(0.16, 0.20, 0.20), 10)
+	kit.box(Vector3(1.15, 1.15, 0.42), Vector3(0.0, 3.75, 0.0), Color(0.16, 0.20, 0.20))
+	kit.sphere(0.16, Vector3(0.0, 4.48, 0.0), Color(0.75, 0.60, 0.25), 9, 6)
+	kit.commit(root, 0.45, 0.55, true, "Post")
+	var face_mat: StandardMaterial3D = StandardMaterial3D.new()
+	face_mat.albedo_color = Color(0.94, 0.92, 0.85)
+	face_mat.roughness = 0.5
+	var hand_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hand_mat.albedo_color = Color(0.10, 0.10, 0.12)
+	hand_mat.roughness = 0.5
+	for fz: float in [0.23, -0.23]:
+		var face := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.47
+		fm.bottom_radius = 0.47
+		fm.height = 0.05
+		fm.radial_segments = 18
+		face.mesh = fm
+		face.material_override = face_mat
+		face.rotation.x = PI * 0.5
+		face.position = Vector3(0.0, 3.75, fz)
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(face)
+	var hour_p: Node3D = Node3D.new()
+	hour_p.name = "HourHand"
+	hour_p.position = Vector3(0.0, 3.75, 0.27)
+	root.add_child(hour_p)
+	var hh := MeshInstance3D.new()
+	var hhm := BoxMesh.new()
+	hhm.size = Vector3(0.07, 0.30, 0.02)
+	hh.mesh = hhm
+	hh.material_override = hand_mat
+	hh.position = Vector3(0.0, 0.13, 0.0)
+	hh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hour_p.add_child(hh)
+	var min_p: Node3D = Node3D.new()
+	min_p.name = "MinuteHand"
+	min_p.position = Vector3(0.0, 3.75, 0.29)
+	root.add_child(min_p)
+	var mh := MeshInstance3D.new()
+	var mhm := BoxMesh.new()
+	mhm.size = Vector3(0.045, 0.44, 0.02)
+	mh.mesh = mhm
+	mh.material_override = hand_mat
+	mh.position = Vector3(0.0, 0.19, 0.0)
+	mh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	min_p.add_child(mh)
+	_clock_hour = hour_p
+	_clock_min = min_p
+	_update_clock_post(0.0)
+
+
+## Point the hands at the actual game time.
+func _update_clock_post(_delta: float) -> void:
+	if _clock_hour == null or _clock_min == null or sky_controller == null:
+		return
+	var t: float = sky_controller.time_of_day
+	_clock_hour.rotation.z = -(t / 12.0) * TAU
+	_clock_min.rotation.z = -fmod(t, 1.0) * TAU
+
+
+## A boardwalk along the back of the beach: weathered planks on
+## stubby posts, lamps warming up as dusk comes down.
+func _build_boardwalk() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var centre2: Vector2 = _beach_land - _beach_dir * 7.0
+	var gy: float = WorldData.driving_surface_height(centre2)
+	var root: Node3D = Node3D.new()
+	root.name = "Boardwalk"
+	root.position = Vector3(centre2.x, gy + 0.28, centre2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	_boardwalk_lamp_mat = MeshKit.glow_material(Color(1.0, 0.80, 0.50), 0.6)
+	var kit: MeshKit = MeshKit.new()
+	var tones: Array[Color] = [Color(0.62, 0.48, 0.32), Color(0.56, 0.43, 0.29), Color(0.66, 0.52, 0.35)]
+	for i in range(40):
+		var lz: float = -30.0 + float(i) * 1.55
+		kit.box(Vector3(2.4, 0.09, 1.42), Vector3(0.0, 0.0, lz), tones[i % 3])
+		_boardwalk_planks += 1
+		if i % 4 == 0:
+			kit.box(Vector3(0.18, 0.55, 0.18), Vector3(-1.0, -0.30, lz), Color(0.45, 0.35, 0.24))
+			kit.box(Vector3(0.18, 0.55, 0.18), Vector3(1.0, -0.30, lz), Color(0.45, 0.35, 0.24))
+	for sx: float in [-1.16, 1.16]:
+		kit.box(Vector3(0.10, 0.07, 60.0), Vector3(sx, 0.10, 0.0), tones[1])
+	kit.commit(root, 0.85, 0.0, true, "Deck")
+	var pkit: MeshKit = MeshKit.new()
+	for lz2: float in [-24.0, -8.0, 8.0, 24.0]:
+		pkit.cylinder(0.045, 2.5, Vector3(-1.35, 1.45, lz2), Color(0.22, 0.24, 0.26), 7)
+	pkit.commit(root, 0.5, 0.4, true, "LampPosts")
+	for lz3: float in [-24.0, -8.0, 8.0, 24.0]:
+		var bulb := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.13
+		bm.height = 0.26
+		bm.radial_segments = 9
+		bm.rings = 6
+		bulb.mesh = bm
+		bulb.material_override = _boardwalk_lamp_mat
+		bulb.position = Vector3(-1.35, 2.78, lz3)
+		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bulb)
+
+
+## Boardwalk lamps glow up as night falls.
+func _update_boardwalk(_delta: float) -> void:
+	if _boardwalk_lamp_mat == null or sky_controller == null:
+		return
+	_boardwalk_lamp_mat.emission_energy_multiplier = lerpf(0.35, 2.4, clampf(sky_controller.night_factor, 0.0, 1.0))
+
+
+## The surf shack behind the beach: corrugated hut, boards leaning
+## out front, little flag snapping on the roof.
+func _build_surf_shack() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 20.0 + along * 34.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 27.0 + along * 34.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "SurfShack"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(_beach_dir.x, _beach_dir.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.box(Vector3(3.6, 2.3, 2.7), Vector3(0.0, 1.15, 0.0), Color(0.30, 0.62, 0.60))
+	kit.box(Vector3(4.1, 0.12, 3.3), Vector3(0.0, 2.62, 0.1), Color(0.85, 0.82, 0.75), Vector3(0.14, 0.0, 0.0))
+	kit.box(Vector3(2.2, 1.25, 0.08), Vector3(-0.5, 1.25, 1.37), Color(0.10, 0.12, 0.13))
+	kit.box(Vector3(2.6, 0.09, 0.55), Vector3(-0.5, 0.72, 1.62), Color(0.70, 0.55, 0.35))
+	kit.box(Vector3(2.8, 0.5, 0.07), Vector3(0.0, 2.05, 1.40), Color(0.95, 0.80, 0.30))
+	kit.commit(root, 0.7, 0.1, true, "Hut")
+	var board_cols: Array[Color] = [Color(0.90, 0.30, 0.28), Color(0.95, 0.75, 0.25), Color(0.25, 0.60, 0.90), Color(0.95, 0.93, 0.88)]
+	for i in range(4):
+		var board := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.5
+		bm.height = 1.0
+		bm.radial_segments = 10
+		bm.rings = 6
+		board.mesh = bm
+		var bmat: StandardMaterial3D = StandardMaterial3D.new()
+		bmat.albedo_color = board_cols[i]
+		bmat.roughness = 0.35
+		board.material_override = bmat
+		board.scale = Vector3(0.62, 2.5, 0.13)
+		board.position = Vector3(1.15 + float(i) * 0.42, 1.05, 1.62)
+		board.rotation.x = 0.22
+		root.add_child(board)
+	_shack_flag = Node3D.new()
+	_shack_flag.name = "ShackFlag"
+	_shack_flag.position = Vector3(-1.6, 3.35, 0.4)
+	root.add_child(_shack_flag)
+	var fkit: MeshKit = MeshKit.new()
+	fkit.cylinder(0.02, 0.9, Vector3(-1.6, 2.95, 0.4), Color(0.35, 0.35, 0.38), 5)
+	fkit.commit(root, 0.5, 0.3, false, "FlagPole")
+	var fgkit: MeshKit = MeshKit.new()
+	fgkit.box(Vector3(0.62, 0.26, 0.02), Vector3(0.32, 0.05, 0.0), Color(0.90, 0.30, 0.28))
+	fgkit.commit(_shack_flag, 0.75, 0.0, false, "FlagMesh")
+
+
+## The shack flag flutters over the boards.
+func _update_surf_shack(delta: float) -> void:
+	if _shack_flag == null:
+		return
+	_shack_t += delta
+	_shack_flag.rotation.y = sin(_shack_t * 3.4) * 0.55
+
+
+## A beach shower by the lifeguard tower: coin-fed pole with a
+## gently pulsing arc of rinse water and a dark wet patch below.
+func _build_beach_shower() -> void:
+	if _beach_land == Vector2.ZERO:
+		return
+	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+	var spot2: Vector2 = _beach_land - _beach_dir * 4.0 + along * 10.0
+	if WorldData.is_water(spot2):
+		spot2 = _beach_land - _beach_dir * 8.0 + along * 10.0
+	if WorldData.is_water(spot2):
+		return
+	var gy: float = WorldData.driving_surface_height(spot2)
+	var root: Node3D = Node3D.new()
+	root.name = "BeachShower"
+	root.position = Vector3(spot2.x, gy, spot2.y)
+	root.rotation.y = atan2(along.x, along.y)
+	add_child(root)
+	var kit: MeshKit = MeshKit.new()
+	kit.cylinder(0.05, 2.35, Vector3(0.0, 1.17, 0.0), Color(0.62, 0.63, 0.66), 8)
+	kit.cylinder(0.04, 0.75, Vector3(0.0, 2.28, 0.34), Color(0.62, 0.63, 0.66), 7, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.cylinder(0.11, 0.16, Vector3(0.0, 2.28, 0.68), Color(0.40, 0.41, 0.45), 8)
+	kit.box(Vector3(0.30, 0.42, 0.12), Vector3(0.0, 1.15, 0.08), Color(0.85, 0.25, 0.20))
+	kit.cylinder(0.85, 0.04, Vector3(0.0, 0.02, 0.68), Color(0.42, 0.38, 0.30), 14)
+	kit.commit(root, 0.4, 0.6, true, "Shower")
+	_shower_cone = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.05
+	cm.bottom_radius = 0.30
+	cm.height = 2.15
+	cm.radial_segments = 10
+	cm.cap_top = false
+	cm.cap_bottom = false
+	_shower_cone.mesh = cm
+	var wmat: StandardMaterial3D = StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.albedo_color = Color(0.72, 0.88, 0.98, 0.32)
+	wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_shower_cone.material_override = wmat
+	_shower_cone.position = Vector3(0.0, 1.12, 0.68)
+	_shower_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(_shower_cone)
+
+
+## The shower pulses softly, coin not included.
+func _update_beach_shower(delta: float) -> void:
+	if _shower_cone == null:
+		return
+	_shower_t += delta
+	var p: float = 1.0 + sin(_shower_t * 3.1) * 0.13
+	_shower_cone.scale = Vector3(p, 1.0, p)
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -7515,6 +7774,31 @@ func _selftest_tick(delta: float) -> void:
 						cw_range = maxf(cw_range, absf(cwl0.rotation.z - cw_prev))
 						cw_prev = cwl0.rotation.z
 					cormorant_ok = cw_range > 0.03
+				var clock_ok: bool = _clock_hour != null and _clock_min != null
+				if clock_ok:
+					var clk_saved: float = sky_controller.time_of_day
+					var clk_h0: float = _clock_hour.rotation.z
+					sky_controller.set_time(clk_saved + 3.0)
+					_update_clock_post(0.0)
+					var clk_h1: float = _clock_hour.rotation.z
+					sky_controller.set_time(clk_saved)
+					_update_clock_post(0.0)
+					clock_ok = absf(clk_h1 - clk_h0) > 0.5
+				var boardwalk_ok: bool = _boardwalk_planks >= 20 and _boardwalk_lamp_mat != null
+				var shack_ok: bool = _shack_flag != null
+				if shack_ok:
+					var sf_min: float = _shack_flag.rotation.y
+					var sf_max: float = _shack_flag.rotation.y
+					for sf_step in range(7):
+						_update_surf_shack(0.45)
+						sf_min = minf(sf_min, _shack_flag.rotation.y)
+						sf_max = maxf(sf_max, _shack_flag.rotation.y)
+					shack_ok = sf_max - sf_min > 0.1
+				var shower_ok: bool = _shower_cone != null
+				if shower_ok:
+					var shs0: float = _shower_cone.scale.x
+					_update_beach_shower(0.8)
+					shower_ok = absf(_shower_cone.scale.x - shs0) > 0.01
 				var bonfire_ok: bool = _bonfire_smoke.size() >= 4 and _ember != null
 				if bonfire_ok:
 					var bfnode0: MeshInstance3D = (_bonfire_smoke[0] as Dictionary)["node"] as MeshInstance3D
@@ -7719,11 +8003,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
