@@ -221,6 +221,9 @@ var pole_count: int = 0
 var wire_count: int = 0
 ## Kerbside parked cars.
 var parkedcar_count: int = 0
+## Newspaper boxes and speed humps.
+var newsbox_count: int = 0
+var hump_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -338,6 +341,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 		_build_street_props(road, chunk_rect, road_index)
 		_build_power_lines(road, chunk_rect, road_index)
 		_build_parked_cars(road, chunk_rect, road_index)
+		_build_speed_humps(road, chunk_rect, road_index)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -2356,11 +2360,19 @@ func _build_street_props(road: RoadData, chunk_rect: Rect2, road_index: int) -> 
 				# litter bin: dark green body + lid band
 				_prop_box(Vector3(base2.x, y, base2.y), Vector3(0.52, 0.92, 0.52), yaw, Color(0.10, 0.22, 0.14))
 				_prop_box(Vector3(base2.x, y + 0.92, base2.y), Vector3(0.58, 0.07, 0.58), yaw, Color(0.16, 0.30, 0.20))
-			else:
+			elif roll < 0.82:
 				# fire hydrant: dark base, red body, yellow cap
 				_prop_box(Vector3(base2.x, y, base2.y), Vector3(0.34, 0.18, 0.34), yaw, Color(0.12, 0.12, 0.13))
 				_prop_box(Vector3(base2.x, y + 0.18, base2.y), Vector3(0.30, 0.42, 0.30), yaw, Color(0.78, 0.12, 0.08))
 				_prop_box(Vector3(base2.x, y + 0.60, base2.y), Vector3(0.34, 0.10, 0.34), yaw, Color(0.90, 0.72, 0.10))
+			else:
+				# newspaper vending box on a stand: bright body,
+				# dark window band facing the footpath and a cap.
+				_prop_box(Vector3(base2.x, y + 0.30, base2.y), Vector3(0.40, 0.60, 0.36), yaw, Color(0.30, 0.30, 0.32))
+				_prop_box(Vector3(base2.x, y + 0.78, base2.y), Vector3(0.46, 0.38, 0.40), yaw, Color(0.75, 0.20, 0.16))
+				_prop_box(Vector3(base2.x - perp.x * side * 0.21, y + 0.80, base2.y - perp.y * side * 0.21), Vector3(0.04, 0.22, 0.34), atan2(-perp.y, perp.x), Color(0.12, 0.13, 0.15))
+				_prop_box(Vector3(base2.x, y + 1.0, base2.y), Vector3(0.50, 0.06, 0.44), yaw, Color(0.20, 0.20, 0.21))
+				newsbox_count += 1
 			_street_props += 1
 		offs += 40.0
 
@@ -2448,6 +2460,32 @@ func _build_parked_cars(road: RoadData, chunk_rect: Rect2, road_index: int) -> v
 				_prop_box(cen + gh_off + Vector3(0.0, 0.88, 0.0), Vector3(2.1, 0.48, 1.60), yaw_c, Color(0.13, 0.16, 0.20))
 				parkedcar_count += 1
 		offs += 26.0
+
+
+## Speed humps across local streets: alternating yellow and
+## dark segments every 55 m or so, clear of junction ends.
+func _build_speed_humps(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
+	if road.road_class != 3 and road.road_class != 4:
+		return
+	var phase: float = _noise01(float(road_index) * 0.71, float(road_index) * 0.47) * 55.0
+	var offs: float = phase
+	while offs < road.length:
+		if offs > 18.0 and offs < road.length - 18.0:
+			var pt: Vector2 = road.point_at_offset(offs)
+			if chunk_rect.grow(3.0).has_point(pt):
+				var dirv: Vector2 = road.direction_at_offset(offs)
+				var perp: Vector2 = Vector2(-dirv.y, dirv.x)
+				var y: float = road.height_at_offset(offs) + ROAD_Y
+				var yaw_h: float = atan2(-perp.y, perp.x)
+				var n_seg: int = 6
+				var seg_w: float = road.width / float(n_seg)
+				for sg_h in range(n_seg):
+					var lat_h: float = -road.width * 0.5 + seg_w * (float(sg_h) + 0.5)
+					var seg_c: Vector2 = pt + perp * lat_h
+					var hcol: Color = Color(0.85, 0.70, 0.12) if sg_h % 2 == 0 else Color(0.16, 0.16, 0.17)
+					_prop_box(Vector3(seg_c.x, y + 0.045, seg_c.y), Vector3(seg_w + 0.02, 0.09, 0.55), yaw_h, hcol)
+				hump_count += 1
+		offs += 55.0
 
 
 ## Simple park benches (slatted seat + backrest) on larger green areas.
