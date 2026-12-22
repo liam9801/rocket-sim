@@ -15,6 +15,8 @@ var player: Player
 
 var _routes: Array = []
 var _trams: Array = []
+var _lamp_head_mat: StandardMaterial3D = null
+var _lamp_tail_mat: StandardMaterial3D = null
 var _ready_done: bool = false
 
 
@@ -147,6 +149,30 @@ func _build_tram() -> RigidBody3D:
 	kit.box(Vector3(0.07, 0.85, 0.07), Vector3(0.45, 3.10, 0.55), dark, Vector3(-0.55, 0.0, 0.0))
 	kit.box(Vector3(0.50, 0.18, 0.60), Vector3(0.0, 3.02, 0.0), roof_c)
 	kit.commit(body, 0.42, 0.18, true, "TramMesh")
+	# Glowing end lamps (separate so the lit end can swap with direction).
+	if _lamp_head_mat == null:
+		_lamp_head_mat = StandardMaterial3D.new()
+		_lamp_head_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_lamp_head_mat.albedo_color = Color(2.1, 2.0, 1.7)
+		_lamp_tail_mat = StandardMaterial3D.new()
+		_lamp_tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_lamp_tail_mat.albedo_color = Color(2.2, 0.25, 0.2)
+	var lamp_specs: Array = [
+		["HeadLampFront", Vector3(0.0, 1.32, -7.06), _lamp_head_mat],
+		["TailLampFront", Vector3(0.0, 0.98, -7.06), _lamp_tail_mat],
+		["HeadLampRear", Vector3(0.0, 1.32, 7.06), _lamp_head_mat],
+		["TailLampRear", Vector3(0.0, 0.98, 7.06), _lamp_tail_mat],
+	]
+	for spec_l: Array in lamp_specs:
+		var lamp_i := MeshInstance3D.new()
+		lamp_i.name = String(spec_l[0])
+		var lm := BoxMesh.new()
+		lm.size = Vector3(1.9, 0.26, 0.05)
+		lamp_i.mesh = lm
+		lamp_i.material_override = spec_l[2] as Material
+		lamp_i.position = spec_l[1] as Vector3
+		lamp_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(lamp_i)
 	return body
 
 
@@ -206,6 +232,19 @@ func _physics_process(delta: float) -> void:
 		# A tram left far behind the player jumps back onto the part of its
 		# route nearest them, so the corridor stays alive wherever you are.
 		var tp: Vector3 = body.global_position
+		var fwd_t: bool = float(t["dir"]) > 0.0
+		var hl_f: MeshInstance3D = body.get_node_or_null("HeadLampFront") as MeshInstance3D
+		if hl_f != null:
+			hl_f.visible = fwd_t
+		var tl_f: MeshInstance3D = body.get_node_or_null("TailLampFront") as MeshInstance3D
+		if tl_f != null:
+			tl_f.visible = not fwd_t
+		var hl_r: MeshInstance3D = body.get_node_or_null("HeadLampRear") as MeshInstance3D
+		if hl_r != null:
+			hl_r.visible = not fwd_t
+		var tl_r: MeshInstance3D = body.get_node_or_null("TailLampRear") as MeshInstance3D
+		if tl_r != null:
+			tl_r.visible = fwd_t
 		var bell_cd: float = float(t.get("bell_t", 0.0)) - delta
 		t["bell_t"] = bell_cd
 		if bell_cd <= 0.0:
