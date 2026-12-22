@@ -229,6 +229,10 @@ var _settle_v: float = 0.0
 var _lamp_broken: bool = false
 var _cracked_mat: StandardMaterial3D = null
 var _steam_mat: StandardMaterial3D = null
+var _drift_smoke_t: float = 0.0
+var _dress_gear: int = 1
+var _drift_puff_total: int = 0
+var _backfire_total: int = 0
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -2385,6 +2389,24 @@ func _update_car_dressing(delta: float) -> void:
 		var blend: float = clampf(delta * 7.0, 0.0, 1.0)
 		_body_instance.rotation.x = lerpf(_body_instance.rotation.x, pitch_target, blend)
 		_body_instance.rotation.z = lerpf(_body_instance.rotation.z, roll_target, blend)
+	# Tyre smoke when drifting on the handbrake or spinning up.
+	_drift_smoke_t -= delta
+	var spinning: bool = wheelspin > 0.35 and throttle > 0.5
+	var drifting: bool = handbrake and absf(speed_mps) > 7.0
+	if (spinning or drifting) and _drift_smoke_t <= 0.0 and _fx_dust_mat != null:
+		_drift_smoke_t = 0.07
+		for sx3: float in [-0.72, 0.72]:
+			var wpos3: Vector3 = to_global(Vector3(sx3, 0.06, 1.35))
+			var wvel3: Vector3 = -global_transform.basis.z * randf_range(0.4, 1.2) + Vector3.UP * randf_range(0.3, 0.9)
+			_spawn_smoke_puff(wpos3, wvel3, randf_range(0.28, 0.42), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
+			_drift_puff_total += 1
+	# Backfire pop on a hard upshift.
+	if gear > _dress_gear and throttle > 0.6 and _steam_mat != null:
+		var epos3: Vector3 = to_global(Vector3(0.44 if _exhaust_flip else -0.44, 0.32, 2.18))
+		var evel3: Vector3 = global_transform.basis.z * randf_range(2.0, 3.5) + Vector3.UP * 0.4
+		_spawn_smoke_puff(epos3, evel3, 0.30, _steam_mat, 0.45, 3.0)
+		_backfire_total += 1
+	_dress_gear = maxi(gear, 0)
 
 
 ## One blast of the horn (G): positional 3D, rate-limited. Returns false
