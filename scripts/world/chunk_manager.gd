@@ -60,6 +60,10 @@ var built_triangles: int = 0
 ## Street lamps in the loaded chunks (self-test reads it).
 var built_lamps: int = 0
 var built_props: int = 0
+## Cat's-eye reflector studs in the loaded chunks (self-test reads it).
+var built_cateyes: int = 0
+## Traffic cones at roadworks sites in the loaded chunks (self-test).
+var built_cones: int = 0
 
 var build_radius: float = BUILD_RADIUS
 var unload_radius: float = UNLOAD_RADIUS
@@ -188,6 +192,8 @@ func _refresh(p: Vector2) -> void:
 			built_triangles = maxi(0, built_triangles - int(entry.get("tris", 0)))
 			built_lamps = maxi(0, built_lamps - int(entry.get("lamps", 0)))
 			built_props = maxi(0, built_props - int(entry.get("props", 0)))
+			built_cateyes = maxi(0, built_cateyes - int(entry.get("cateyes", 0)))
+			built_cones = maxi(0, built_cones - int(entry.get("cones", 0)))
 			_chunks.erase(key)
 			_store_cached(key, entry, p)
 
@@ -289,6 +295,8 @@ func _restore_cached(key: Vector2i) -> bool:
 	built_triangles += int(entry.get("tris", 0))
 	built_lamps += int(entry.get("lamps", 0))
 	built_props += int(entry.get("props", 0))
+	built_cateyes += int(entry.get("cateyes", 0))
+	built_cones += int(entry.get("cones", 0))
 	return true
 
 
@@ -317,6 +325,10 @@ func _build_chunk(key: Vector2i) -> void:
 	built_lamps += lamps
 	var props: int = int(result.get("props", 0))
 	built_props += props
+	var cateyes: int = int(result.get("cateyes", 0))
+	built_cateyes += cateyes
+	var cones: int = int(result.get("cones", 0))
+	built_cones += cones
 	add_child(node)
 	_chunks[key] = {
 		"node": node,
@@ -324,6 +336,8 @@ func _build_chunk(key: Vector2i) -> void:
 		"tris": tri_count,
 		"lamps": lamps,
 		"props": props,
+		"cateyes": cateyes,
+		"cones": cones,
 		"colliders": result["colliders"],
 		"body": null,
 	}

@@ -65,6 +65,8 @@ var sky: SkyController
 var max_civilians: int = MAX_CIVILIANS
 
 var _peds: Array[Dictionary] = []
+var _rain_umbrellas: bool = false
+var _umbrellas_up: int = 0
 ## Named mission actors (Finn, Oscar...) live apart from _peds so they never
 ## count toward the civilian cap, despawn, or answer talk/raycast queries.
 var _actors: Dictionary = {}
@@ -259,6 +261,8 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 		"yaw": yaw, "health": 100.0, "attack_cd": 0.0, "punch_t": 0.0, "reported": false,
 		"name": NAMES[randi() % NAMES.size()], "line_seed": randi() % TALK_LINES.size(),
 	})
+	if _rain_umbrellas and node.set_umbrella(true):
+		_umbrellas_up += 1
 	return true
 
 
@@ -783,6 +787,23 @@ func _update_fx(delta: float) -> void:
 		else:
 			entry["ttl"] = ttl
 			_fx[i] = entry
+
+
+## Rainy weather: walking civilians raise their umbrellas, cops and
+## anyone with an umbrella mesh missing keep their hands free.
+func set_rain_umbrellas(on: bool) -> void:
+	_rain_umbrellas = on
+	_umbrellas_up = 0
+	for ped: Dictionary in _peds:
+		if str(ped.get("kind", "")) != "civilian":
+			continue
+		var node: PedMesh = ped.get("node", null) as PedMesh
+		if on and node != null and node.set_umbrella(on):
+			_umbrellas_up += 1
+
+
+func umbrellas_up() -> int:
+	return _umbrellas_up
 
 
 func ped_count() -> int:

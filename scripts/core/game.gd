@@ -65,7 +65,61 @@ var _respray_hint_shown: bool = false
 ## a small cash reward, GTA-style. Cooldown per traffic body.
 const NEAR_MISS_REWARD: int = 20
 const NEAR_MISS_MIN_SPEED_KMH: float = 48.0
+const DRIFT_MIN_SPEED_KMH: float = 35.0
+const DRIFT_MIN_SLIP: float = 0.42
+const DRIFT_MIN_TIME: float = 0.8
+const DRIFT_REWARD_MAX: int = 120
+const AIR_MIN_TIME: float = 0.5
+const AIR_MIN_SPEED_KMH: float = 40.0
+const AIR_REWARD_BASE: int = 25
+const AIR_REWARD_MAX: int = 100
 var _near_miss_cooldowns: Dictionary = {}
+var _near_chain: int = 0
+var _near_chain_until: int = 0
+var _foghorn_timer: float = 9.0
+var _drift_time: float = 0.0
+var _drift_cooldown_until: int = 0
+var _drift_chain: int = 0
+var _drift_chain_until: int = 0
+var _air_time: float = 0.0
+var _air_max_speed: float = 0.0
+var _air_was_airborne: bool = false
+var _umbrellas_on: bool = false
+var _balloon: Node3D = null
+var _balloon_burner: MeshInstance3D = null
+var _balloon_center: Vector3 = Vector3.ZERO
+var _balloon_angle: float = 0.4
+var _balloon_t: float = 0.0
+var _gull_cry_timer: float = 4.0
+var _foghorns_played: int = 0
+var _beach_sets: int = 0
+var _beach_tried: int = 0
+var _cat: Node3D = null
+var _cat_tail: Node3D = null
+var _cat_t: float = 0.0
+var _bell_last_hour: int = -1
+var _bell_strikes_left: int = 0
+var _bell_timer: float = 0.0
+var _bells_played: int = 0
+var _hotdog_cart: Node3D = null
+var _cart_vendor: PedMesh = null
+var _ferry: Node3D = null
+var _ferry_a: Vector3 = Vector3.ZERO
+var _ferry_b: Vector3 = Vector3.ZERO
+var _ferry_t: float = 0.0
+var _ferry_leg: int = 0
+var _turbine_hubs: Array[Node3D] = []
+var _turbine_angle: float = 0.0
+var _lighthouse_beam: Node3D = null
+var _lighthouse_mat: StandardMaterial3D = null
+var _steam_vents: Array[Dictionary] = []
+var _pigeons: Array[Dictionary] = []
+var _pigeon_home: Vector3 = Vector3.ZERO
+var _pigeon_t: float = 0.0
+var _busker: PedMesh = null
+var _busker_note_timer: float = 0.0
+var _busker_note_idx: int = 0
+var _busker_notes_played: int = 0
 var _save_timer: float = 24.0
 var _music_player: AudioStreamPlayer = null
 var _music_on: bool = true
@@ -428,6 +482,16 @@ func _build_world_life() -> void:
 	gulls.name = "Gulls"
 	add_child(gulls)
 	gulls.player = player
+	_build_balloon()
+	_build_turbines()
+	_build_lighthouse()
+	_build_steam_vents()
+	_build_pigeons()
+	_build_busker()
+	_build_beach_props()
+	_build_cat()
+	_build_hotdog_cart()
+	_build_ferry()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -694,6 +758,32 @@ func _physics_process(_delta: float) -> void:
 			player.drink_zombik()
 	_update_focus_state()
 	_update_near_miss()
+	_update_drift(_delta)
+	_update_air(_delta)
+	var raining_now: bool = sky_controller != null and sky_controller.rain_amount > 0.25
+	if raining_now != _umbrellas_on:
+		_umbrellas_on = raining_now
+		if people != null:
+			people.set_rain_umbrellas(raining_now)
+	_gull_cry_timer -= _delta
+	_foghorn_timer -= _delta
+	if _foghorn_timer <= 0.0 and sky_controller != null and sky_controller.night_factor > 0.5 and _near_shore():
+		_foghorn_timer = randf_range(25.0, 45.0)
+		Sfx.play(self, "foghorn", -16.0, randf_range(0.95, 1.05))
+		_foghorns_played += 1
+	if _gull_cry_timer <= 0.0:
+		_gull_cry_timer = randf_range(6.0, 14.0)
+		if _near_shore():
+			Sfx.play(self, "gull_cry", -20.0, randf_range(0.92, 1.08))
+	_update_balloon(_delta)
+	_update_turbines(_delta)
+	_update_lighthouse(_delta)
+	_update_steam(_delta)
+	_update_pigeons(_delta)
+	_update_busker(_delta)
+	_update_cat(_delta)
+	_update_bells(_delta)
+	_update_ferry(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -1403,7 +1493,7 @@ func _save_game(force: bool = false) -> void:
 	cfg.set_value("save", "player_yaw", player.look_yaw)
 	cfg.set_value("save", "in_vehicle", in_vehicle)
 	cfg.set_value("save", "car_transform", car.global_transform)
-	cfg.set_value("save", "car_mods", [car.mod_engine, car.mod_grip, car.mod_armor])
+	cfg.set_value("save", "car_mods", [car.mod_engine, car.mod_grip, car.mod_armor, car.mod_neon])
 	if sky_controller != null:
 		cfg.set_value("save", "time_of_day", sky_controller.time_of_day)
 		cfg.set_value("save", "weather", int(sky_controller.weather))
@@ -1454,7 +1544,7 @@ func _load_game(force: bool = false) -> bool:
 	car.speed_kmh = 0.0
 	var car_mods: Array = cfg.get_value("save", "car_mods", [0, 0, 0]) as Array
 	if car_mods.size() >= 3:
-		car.set_mods(int(car_mods[0]), int(car_mods[1]), int(car_mods[2]))
+		car.set_mods(int(car_mods[0]), int(car_mods[1]), int(car_mods[2]), int(car_mods[3]) if car_mods.size() >= 4 else 0)
 	var player_pos: Vector3 = cfg.get_value("save", "player_pos", player.global_position) as Vector3
 	var player_yaw: float = float(cfg.get_value("save", "player_yaw", 0.0))
 	if was_in_vehicle:
@@ -1537,7 +1627,7 @@ func _toggle_quality() -> void:
 				var how: String = "locked 30 FPS, 60%% render" if _is_touch_platform() else "80%% render"
 				text = "BALANCED · %s, shadows, %d cars" % [how, BALANCED_CARS]
 			_:
-				text = "HIGH · shadows, glow, longer view, %d cars" % TrafficManager.MAX_CARS
+				text = "HIGH · shadows, glow + MSAA, longer view, %d cars" % TrafficManager.MAX_CARS
 		hud.show_toast("GRAPHICS: %s" % text)
 
 
@@ -1566,6 +1656,21 @@ func _apply_quality_tier(tier: int) -> void:
 	_render_scale = _base_render_scale
 	if get_viewport() != null:
 		get_viewport().scaling_3d_scale = _render_scale
+		# MSAA is tier-gated: chunky edges are the first thing low render
+		# scales betray, but MSAA on an iPad costs the fill rate the
+		# streaming world needs. Low stays off; desktop Balanced gets 2x;
+		# High gets 2x on touch or 4x on desktop.
+		var msaa := Viewport.MSAA_DISABLED
+		if _quality_tier == QUALITY_HIGH:
+			msaa = Viewport.MSAA_2X if touch else Viewport.MSAA_4X
+		elif _quality_tier == QUALITY_BALANCED and not touch:
+			msaa = Viewport.MSAA_2X
+		get_viewport().msaa_3d = msaa
+		# Shadow atlas resolution follows the tier too: wide soft texels at
+		# Low, crisp shadows at High (matches the build-time size in
+		# _build_environment for the default tier).
+		var atlas_px: int = 1024 if _quality_low else (2048 if _quality_tier == QUALITY_BALANCED else 4096)
+		RenderingServer.directional_shadow_atlas_set_size(atlas_px, false)
 	if _post_rect != null:
 		# The full-screen speed blur pass is desktop-High only.
 		_post_rect.visible = _quality_tier == QUALITY_HIGH and not touch
@@ -1954,10 +2059,18 @@ func _award_near_miss(key_id: int) -> bool:
 	if now < int(_near_miss_cooldowns.get(key_id, 0)):
 		return false
 	_near_miss_cooldowns[key_id] = now + 8000
+	if now > _near_chain_until:
+		_near_chain = 0
+	_near_chain = mini(_near_chain + 1, 5)
+	_near_chain_until = now + 5000
+	var payout: int = mini(NEAR_MISS_REWARD * _near_chain, 100)
 	if player != null:
-		player.change_cash(NEAR_MISS_REWARD, "Near miss")
+		player.change_cash(payout, "Near miss")
 	if hud != null:
-		hud.show_toast("NEAR MISS · +$%d" % NEAR_MISS_REWARD, 1.6)
+		if _near_chain > 1:
+			hud.show_toast("NEAR MISS x%d · +$%d" % [_near_chain, payout], 1.6)
+		else:
+			hud.show_toast("NEAR MISS · +$%d" % NEAR_MISS_REWARD, 1.6)
 	Sfx.play(self, "whoosh", -10.0, randf_range(0.95, 1.1))
 	return true
 
@@ -1985,6 +2098,817 @@ func _update_near_miss() -> void:
 			continue
 		if _near_miss_geometry(rel, fwd2, right2):
 			_award_near_miss(body.get_instance_id())
+
+
+## Cash for a held drift: a small base plus $14 per second held, capped.
+func _drift_reward_for(held: float) -> int:
+	if held < DRIFT_MIN_TIME:
+		return 0
+	return mini(DRIFT_REWARD_MAX, int(12.0 + 14.0 * held))
+
+
+## Bank an accumulated drift, if it lasted long enough and the cooldown
+## from the last payout has passed. Always resets the accumulator.
+func _bank_drift() -> bool:
+	var reward: int = _drift_reward_for(_drift_time)
+	_drift_time = 0.0
+	if reward <= 0:
+		return false
+	var now: int = Time.get_ticks_msec()
+	if now < _drift_cooldown_until:
+		return false
+	_drift_cooldown_until = now + 3000
+	if now > _drift_chain_until:
+		_drift_chain = 0
+	_drift_chain = mini(_drift_chain + 1, 5)
+	_drift_chain_until = now + 5000
+	reward = mini(reward * _drift_chain, 360)
+	if player != null:
+		player.change_cash(reward, "Drift")
+	if hud != null:
+		if _drift_chain > 1:
+			hud.show_toast("DRIFT x%d · +$%d" % [_drift_chain, reward], 1.6)
+		else:
+			hud.show_toast("DRIFT · +$%d" % reward, 1.6)
+	Sfx.play(self, "whoosh", -12.0, randf_range(1.25, 1.45))
+	return true
+
+
+## Accumulate drift while the car slides fast and sideways; bank it when
+## the slide ends (grip returns or the speed drops).
+func _update_drift(delta: float) -> void:
+	if not in_vehicle or car == null or not is_instance_valid(car):
+		_drift_time = 0.0
+		return
+	var sliding: bool = car.speed_kmh >= DRIFT_MIN_SPEED_KMH and car.slip_amount >= DRIFT_MIN_SLIP
+	if sliding:
+		_drift_time = minf(_drift_time + delta, 10.0)
+	else:
+		_bank_drift()
+
+
+## Cash for big air: base payout plus $15 per extra 0.4 s airborne.
+func _air_reward_for(air_time: float, speed_kmh: float) -> int:
+	if air_time < AIR_MIN_TIME or speed_kmh < AIR_MIN_SPEED_KMH:
+		return 0
+	return mini(AIR_REWARD_MAX, AIR_REWARD_BASE + int((air_time - AIR_MIN_TIME) / 0.4) * 15)
+
+
+## Bank the current jump on landing. Always resets the accumulators.
+func _bank_air() -> bool:
+	var reward: int = _air_reward_for(_air_time, _air_max_speed)
+	_air_time = 0.0
+	_air_max_speed = 0.0
+	if reward <= 0:
+		return false
+	if player != null:
+		player.change_cash(reward, "Big air")
+	if hud != null:
+		hud.show_toast("BIG AIR · +$%d" % reward, 1.6)
+	return true
+
+
+## Track time off the ground while driving; bank the jump on landing.
+func _update_air(delta: float) -> void:
+	if not in_vehicle or car == null or not is_instance_valid(car):
+		_air_time = 0.0
+		_air_max_speed = 0.0
+		_air_was_airborne = false
+		return
+	var airborne: bool = car.is_airborne()
+	if airborne:
+		_air_time = minf(_air_time + delta, 4.0)
+		_air_max_speed = maxf(_air_max_speed, car.speed_kmh)
+	elif _air_was_airborne:
+		_bank_air()
+	_air_was_airborne = airborne
+
+
+## True when the player is within ~45 m of the water (shore, pier, boat).
+func _near_shore() -> bool:
+	if player == null:
+		return false
+	var pp: Vector2 = Vector2(player.global_position.x, player.global_position.z)
+	for off: Vector2 in [Vector2(45.0, 0.0), Vector2(-45.0, 0.0), Vector2(0.0, 45.0), Vector2(0.0, -45.0)]:
+		if WorldData.is_water(pp + off):
+			return true
+	return false
+
+
+## Hot-air balloon over the bay: banded envelope, basket and a pulsing
+## burner glow, circling slowly high above the water. Built once here and
+## steered by _update_balloon; far from the action so it stays cheap.
+func _build_balloon() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
+	var p: Vector2 = anchor
+	for i in range(48):
+		p = anchor + to_water * float(i) * 25.0
+		if WorldData.is_water(p):
+			break
+	_balloon_center = Vector3(p.x, 0.0, p.y)
+	_balloon = Node3D.new()
+	_balloon.name = "Balloon"
+	add_child(_balloon)
+	var kit: MeshKit = MeshKit.new()
+	var orange: Color = Color(0.85, 0.34, 0.10)
+	var cream: Color = Color(0.94, 0.88, 0.72)
+	var teal: Color = Color(0.10, 0.45, 0.48)
+	kit.sphere(6.0, Vector3(0.0, 7.2, 0.0), orange, 18, 10)
+	kit.sphere(6.07, Vector3(0.0, 6.9, 0.0), cream, 18, 10)
+	kit.sphere(6.05, Vector3(0.0, 8.7, 0.0), teal, 18, 10)
+	kit.cylinder(1.7, 2.0, Vector3(0.0, 2.2, 0.0), orange.darkened(0.25), 12, Vector3.ZERO, 3.4)
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			kit.box(Vector3(0.05, 2.9, 0.05), Vector3(sx * 1.0, 2.1, sz * 1.0), Color(0.16, 0.13, 0.10), Vector3(sz * -0.20, 0.0, sx * 0.20))
+	kit.box(Vector3(1.45, 0.14, 1.45), Vector3(0.0, 1.02, 0.0), Color(0.30, 0.20, 0.12))
+	kit.box(Vector3(1.3, 1.0, 1.3), Vector3(0.0, 0.5, 0.0), Color(0.42, 0.28, 0.16))
+	kit.commit(_balloon, 0.6, 0.0, false, "Envelope")
+	_balloon_burner = MeshInstance3D.new()
+	var burner_mesh := SphereMesh.new()
+	burner_mesh.radius = 0.5
+	burner_mesh.height = 1.0
+	burner_mesh.radial_segments = 10
+	burner_mesh.rings = 6
+	_balloon_burner.mesh = burner_mesh
+	_balloon_burner.material_override = MeshKit.glow_material(Color(1.0, 0.62, 0.25), 2.5)
+	_balloon_burner.position = Vector3(0.0, 1.6, 0.0)
+	_balloon_burner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_balloon.add_child(_balloon_burner)
+	_update_balloon(0.0)
+
+
+## Drift the balloon around its slow circle over the bay, bobbing gently;
+## the burner flame pulses as the pilot blasts it now and then.
+func _update_balloon(delta: float) -> void:
+	if _balloon == null:
+		return
+	_balloon_t += delta
+	_balloon_angle += delta * 0.018
+	var r: float = 620.0
+	_balloon.position = Vector3(
+		_balloon_center.x + cos(_balloon_angle) * r,
+		96.0 + sin(_balloon_t * 0.11) * 8.0,
+		_balloon_center.z + sin(_balloon_angle) * r)
+	_balloon.rotation.y = _balloon_angle
+	if _balloon_burner != null:
+		var pulse: float = 0.85 + 0.3 * sin(_balloon_t * 7.0) * sin(_balloon_t * 3.1)
+		_balloon_burner.scale = Vector3.ONE * pulse
+
+
+## Wind turbines on the open ground west of Bay Street: three white towers
+## whose rotors spin with the weather. Towers are merged kits; each hub is
+## its own node so the blades can turn.
+func _build_turbines() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var offsets: Array[Vector2] = [Vector2(-650.0, -350.0), Vector2(-820.0, 120.0), Vector2(-560.0, 430.0), Vector2(-980.0, -140.0), Vector2(-420.0, -620.0)]
+	var blade_mat: StandardMaterial3D = StandardMaterial3D.new()
+	blade_mat.albedo_color = Color(0.88, 0.89, 0.91)
+	blade_mat.roughness = 0.5
+	for off: Vector2 in offsets:
+		if _turbine_hubs.size() >= 3:
+			break
+		var p: Vector2 = anchor + off
+		if WorldData.is_water(p) or WorldData.is_water(p + Vector2(80.0, 0.0)) or WorldData.is_water(p + Vector2(-80.0, 0.0)) \
+				or WorldData.is_water(p + Vector2(0.0, 80.0)) or WorldData.is_water(p + Vector2(0.0, -80.0)):
+			continue
+		var base: Node3D = Node3D.new()
+		base.name = "Turbine"
+		base.position = Vector3(p.x, WorldData.driving_surface_height(p), p.y)
+		add_child(base)
+		var kit: MeshKit = MeshKit.new()
+		kit.box(Vector3(4.4, 1.2, 4.4), Vector3(0.0, 0.6, 0.0), Color(0.55, 0.56, 0.58))
+		kit.cylinder(1.5, 34.0, Vector3(0.0, 17.0, 0.0), Color(0.85, 0.86, 0.88), 12, Vector3.ZERO, 0.9)
+		kit.box(Vector3(3.6, 1.7, 1.9), Vector3(0.0, 34.2, 0.0), Color(0.82, 0.83, 0.85))
+		kit.commit(base, 0.5, 0.05, true, "Tower")
+		var hub: Node3D = Node3D.new()
+		hub.name = "Hub"
+		hub.position = Vector3(-2.3, 34.2, 0.0)
+		hub.rotation.y = PI * 0.5
+		base.add_child(hub)
+		for k in range(3):
+			var pivot: Node3D = Node3D.new()
+			pivot.rotation.z = TAU * float(k) / 3.0
+			hub.add_child(pivot)
+			var blade: MeshInstance3D = MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.55, 9.5, 0.14)
+			blade.mesh = bm
+			blade.material_override = blade_mat
+			blade.position = Vector3(0.0, 5.2, 0.0)
+			pivot.add_child(blade)
+		_turbine_hubs.append(hub)
+
+
+## Spin the turbine rotors; wind picks up with the rain.
+func _update_turbines(delta: float) -> void:
+	if _turbine_hubs.is_empty():
+		return
+	var wind: float = 1.1 + 0.5 * sin(Time.get_ticks_msec() * 0.0003)
+	if sky_controller != null:
+		wind += sky_controller.rain_amount * 1.2
+	var step: float = wind * delta
+	_turbine_angle += step
+	for hub: Node3D in _turbine_hubs:
+		hub.rotate_z(step)
+
+
+## Lighthouse on the shoreline west of Bay Street: banded tower and a
+## rotating double beam that brightens after dark.
+func _build_lighthouse() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var shore: Vector2 = anchor
+	var found: bool = false
+	for dir_v: Vector2 in [Vector2(-1.0, 0.35), Vector2(-0.55, -0.85), Vector2(0.15, -1.0), Vector2(-1.0, -0.6)]:
+		var d: Vector2 = dir_v.normalized()
+		var prev: Vector2 = anchor
+		for i in range(46):
+			var p: Vector2 = anchor + d * float(i) * 20.0
+			if WorldData.is_water(p):
+				shore = prev
+				found = true
+				break
+			prev = p
+		if found:
+			break
+	if not found:
+		return
+	var base: Node3D = Node3D.new()
+	base.name = "Lighthouse"
+	base.position = Vector3(shore.x, WorldData.driving_surface_height(shore), shore.y)
+	add_child(base)
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.92, 0.92, 0.90)
+	var red: Color = Color(0.72, 0.16, 0.12)
+	var y: float = 0.0
+	for band in range(5):
+		var r_bot: float = lerpf(2.3, 1.55, float(band) / 5.0)
+		var r_top: float = lerpf(2.3, 1.55, float(band + 1) / 5.0)
+		kit.cylinder(r_bot, 3.0, Vector3(0.0, y + 1.5, 0.0), white if band % 2 == 0 else red, 14, Vector3.ZERO, r_top)
+		y += 3.0
+	kit.cylinder(2.0, 0.5, Vector3(0.0, y + 0.25, 0.0), Color(0.25, 0.25, 0.27), 14)
+	kit.cylinder(1.05, 1.9, Vector3(0.0, y + 1.45, 0.0), Color(0.10, 0.14, 0.18), 10)
+	kit.cylinder(1.35, 1.1, Vector3(0.0, y + 2.6, 0.0), Color(0.16, 0.16, 0.18), 10, Vector3.ZERO, 0.08)
+	kit.box(Vector3(1.1, 2.2, 0.3), Vector3(0.0, 1.1, -2.28), Color(0.12, 0.12, 0.13))
+	kit.commit(base, 0.6, 0.0, true, "Tower")
+	_lighthouse_beam = Node3D.new()
+	_lighthouse_beam.name = "Beam"
+	_lighthouse_beam.position = Vector3(0.0, y + 1.45, 0.0)
+	base.add_child(_lighthouse_beam)
+	_lighthouse_mat = StandardMaterial3D.new()
+	_lighthouse_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lighthouse_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_lighthouse_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_lighthouse_mat.albedo_color = Color(1.0, 0.9, 0.7, 0.03)
+	_lighthouse_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_lighthouse_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for sgn: float in [-1.0, 1.0]:
+		var cone: MeshInstance3D = MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.12
+		cm.bottom_radius = 3.4
+		cm.height = 60.0
+		cm.radial_segments = 12
+		cone.mesh = cm
+		cone.material_override = _lighthouse_mat
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cone.position = Vector3(sgn * 30.0, 0.0, 0.0)
+		cone.rotation.z = PI * 0.5 * sgn
+		_lighthouse_beam.add_child(cone)
+
+
+## Sweep the beam around; it brightens as night falls.
+func _update_lighthouse(delta: float) -> void:
+	if _lighthouse_beam == null:
+		return
+	_lighthouse_beam.rotation.y += delta * 0.35
+	if _lighthouse_mat != null and sky_controller != null:
+		var a: float = lerpf(0.015, 0.13, clampf(sky_controller.night_factor, 0.0, 1.0))
+		var c: Color = _lighthouse_mat.albedo_color
+		_lighthouse_mat.albedo_color = Color(c.r, c.g, c.b, a)
+
+
+## Steam vents in the back streets: a dark grate with a slow billboard
+## puff breathing out of it. Three street-corner vents near Bay Street,
+## animated by _update_steam.
+func _build_steam_vents() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var offsets: Array[Vector2] = [Vector2(140.0, -90.0), Vector2(-260.0, 180.0), Vector2(420.0, 260.0), Vector2(-80.0, -420.0)]
+	for off: Vector2 in offsets:
+		if _steam_vents.size() >= 3:
+			break
+		var p: Vector2 = anchor + off
+		if WorldData.is_water(p):
+			continue
+		var root: Node3D = Node3D.new()
+		root.name = "SteamVent"
+		root.position = Vector3(p.x, WorldData.driving_surface_height(p), p.y)
+		add_child(root)
+		var grate: MeshInstance3D = MeshInstance3D.new()
+		var gm := BoxMesh.new()
+		gm.size = Vector3(1.3, 0.14, 1.3)
+		grate.mesh = gm
+		var gmat: StandardMaterial3D = StandardMaterial3D.new()
+		gmat.albedo_color = Color(0.13, 0.13, 0.14)
+		gmat.roughness = 0.7
+		gmat.metallic = 0.4
+		grate.material_override = gmat
+		grate.position = Vector3(0.0, 0.07, 0.0)
+		root.add_child(grate)
+		var puff: MeshInstance3D = MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		puff.mesh = qm
+		var pmat: StandardMaterial3D = StandardMaterial3D.new()
+		pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		pmat.billboard_keep_scale = true
+		pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		pmat.albedo_texture = CarMesh.soft_puff_texture()
+		pmat.albedo_color = Color(0.86, 0.88, 0.91, 0.0)
+		puff.material_override = pmat
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		puff.position = Vector3(0.0, 0.4, 0.0)
+		root.add_child(puff)
+		_steam_vents.append({"root": root, "puff": puff, "mat": pmat, "t": randf() * 4.0})
+
+
+## Breathe each vent's puff: rises, grows and fades on a slow cycle.
+func _update_steam(delta: float) -> void:
+	for vent_v: Variant in _steam_vents:
+		var vent: Dictionary = vent_v as Dictionary
+		var t: float = float(vent["t"]) + delta
+		vent["t"] = t
+		var puff: MeshInstance3D = vent["puff"] as MeshInstance3D
+		var mat: StandardMaterial3D = vent["mat"] as StandardMaterial3D
+		if puff == null or mat == null:
+			continue
+		var cyc: float = fmod(t * float(vent.get("rate", 0.22)), 1.0)
+		var sc: float = lerpf(0.9, float(vent.get("max_scale", 3.2)), cyc)
+		puff.scale = Vector3(sc, sc, sc)
+		puff.position.y = float(vent.get("base_y", 0.4)) + cyc * float(vent.get("rise", 2.4))
+		var c: Color = mat.albedo_color
+		mat.albedo_color = Color(c.r, c.g, c.b, sin(cyc * PI) * float(vent.get("alpha", 0.30)))
+
+
+## A flock of pigeons pecking around a plaza corner. They scatter into a
+## fluttering orbit when the player or the car blunders through, then
+## drift back to their spots.
+func _build_pigeons() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var found: bool = false
+	var spot: Vector2 = anchor
+	for off: Vector2 in [Vector2(180.0, 120.0), Vector2(-320.0, -140.0), Vector2(90.0, -260.0), Vector2(-180.0, 320.0), Vector2(300.0, -60.0)]:
+		var cand: Vector2 = anchor + off
+		if WorldData.is_water(cand) or WorldData.is_water(cand + Vector2(8.0, 0.0)) or WorldData.is_water(cand + Vector2(-8.0, 8.0)):
+			continue
+		spot = cand
+		found = true
+		break
+	if not found:
+		return
+	_pigeon_home = Vector3(spot.x, WorldData.driving_surface_height(spot), spot.y)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.11, Vector3(0.0, 0.11, 0.0), Color(0.52, 0.54, 0.58), 8, 5)
+	kit.sphere(0.065, Vector3(0.0, 0.21, -0.10), Color(0.30, 0.34, 0.42), 8, 4)
+	kit.box(Vector3(0.032, 0.022, 0.055), Vector3(0.0, 0.20, -0.175), Color(0.85, 0.55, 0.15))
+	kit.box(Vector3(0.11, 0.02, 0.15), Vector3(0.0, 0.13, 0.17), Color(0.36, 0.38, 0.44), Vector3(-0.4, 0.0, 0.0))
+	var mesh: ArrayMesh = kit.build_mesh()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 90210
+	var flock: Node3D = Node3D.new()
+	flock.name = "Pigeons"
+	flock.position = _pigeon_home
+	add_child(flock)
+	for i in range(9):
+		var bird: Node3D = Node3D.new()
+		bird.name = "Pigeon%d" % i
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(0.4, 2.3)
+		bird.position = Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		bird.rotation.y = rng.randf_range(0.0, TAU)
+		bird.scale = Vector3(1.25, 1.0, 1.5) * rng.randf_range(0.9, 1.12)
+		flock.add_child(bird)
+		var inst: MeshInstance3D = MeshInstance3D.new()
+		inst.mesh = mesh
+		inst.material_override = MeshKit.vertex_material(0.8, 0.0)
+		bird.add_child(inst)
+		_pigeons.append({
+			"node": bird, "home": bird.position, "yaw0": bird.rotation.y,
+			"phase": rng.randf_range(0.0, TAU), "mode": 0, "mode_t": 0.0,
+			"orbit": Vector3.ZERO,
+		})
+
+
+## Send every pecking pigeon fluttering into its orbit.
+func _scatter_pigeons() -> void:
+	for bird_v: Variant in _pigeons:
+		var bird: Dictionary = bird_v as Dictionary
+		if int(bird["mode"]) != 0:
+			continue
+		bird["mode"] = 1
+		bird["mode_t"] = 0.0
+		var ang: float = randf_range(0.0, TAU)
+		var rad: float = randf_range(3.5, 6.0)
+		bird["orbit"] = Vector3(cos(ang) * rad, randf_range(3.0, 5.0), sin(ang) * rad)
+
+
+## Pigeon behaviour: peck and shuffle on the ground, flutter when startled
+## by the player or the car passing through the flock, then settle back.
+func _update_pigeons(delta: float) -> void:
+	if _pigeons.is_empty():
+		return
+	_pigeon_t += delta
+	if player != null:
+		var near_flock: bool = player.global_position.distance_squared_to(_pigeon_home) < 16.0
+		if not near_flock and in_vehicle and car != null and is_instance_valid(car):
+			near_flock = car.global_position.distance_squared_to(_pigeon_home) < 20.0
+		if near_flock:
+			_scatter_pigeons()
+	for bird_v: Variant in _pigeons:
+		var bird: Dictionary = bird_v as Dictionary
+		var node: Node3D = bird["node"] as Node3D
+		if node == null:
+			continue
+		var mode: int = int(bird["mode"])
+		var mt: float = float(bird["mode_t"]) + delta
+		bird["mode_t"] = mt
+		var home: Vector3 = bird["home"]
+		var phase: float = float(bird["phase"])
+		if mode == 0:
+			node.rotation.x = 0.5 * pow(maxf(sin(_pigeon_t * 2.3 + phase), 0.0), 2.0)
+			node.rotation.y = float(bird["yaw0"]) + sin(_pigeon_t * 0.4 + phase) * 0.5
+			node.rotation.z = 0.0
+		elif mode == 1:
+			var target: Vector3 = bird["orbit"]
+			node.position = node.position.lerp(target, clampf(2.2 * delta, 0.0, 1.0))
+			node.position.y += sin(_pigeon_t * 26.0 + phase) * 0.008
+			node.rotation.x = lerpf(node.rotation.x, -0.25, clampf(6.0 * delta, 0.0, 1.0))
+			node.rotation.z = sin(_pigeon_t * 22.0 + phase) * 0.18
+			if mt > 2.4:
+				bird["mode"] = 2
+				bird["mode_t"] = 0.0
+		else:
+			node.position = node.position.lerp(home, clampf(1.8 * delta, 0.0, 1.0))
+			node.rotation.x = lerpf(node.rotation.x, 0.0, clampf(6.0 * delta, 0.0, 1.0))
+			node.rotation.z = lerpf(node.rotation.z, 0.0, clampf(6.0 * delta, 0.0, 1.0))
+			if mt > 1.4 or node.position.distance_squared_to(home) < 0.004:
+				bird["mode"] = 0
+				bird["mode_t"] = 0.0
+				node.position = home
+				node.rotation.z = 0.0
+
+
+## Street busker by the pigeons: guitar out, strumming arm going, a quiet
+## pentatonic riff drifting over the plaza when Liam is close enough to hear.
+func _build_busker() -> void:
+	if _pigeons.is_empty():
+		return
+	_busker = PedMesh.new()
+	_busker.setup(Color(0.55, 0.30, 0.18), Color(0.25, 0.22, 0.30), Color(0.72, 0.52, 0.38), Color(0.15, 0.10, 0.08), false, 4, 42)
+	_busker.set_busking(true)
+	var bp: Vector2 = Vector2(_pigeon_home.x + 3.4, _pigeon_home.z + 1.6)
+	_busker.position = Vector3(bp.x, WorldData.driving_surface_height(bp), bp.y)
+	_busker.rotation.y = -0.7
+	add_child(_busker)
+
+
+## Strum animation plus notes when the player is within earshot (or forced
+## by the self-test). Volume falls off with distance.
+func _update_busker(delta: float, force_audible: bool = false) -> void:
+	if _busker == null:
+		return
+	_busker.animate(delta, 0.0, false, 0.0, false, false)
+	_busker_note_timer -= delta
+	if _busker_note_timer > 0.0:
+		return
+	_busker_note_timer = 0.32
+	var dist: float = 999.0
+	if player != null:
+		dist = player.global_position.distance_to(_busker.global_position)
+	if not force_audible and dist > 22.0:
+		return
+	var melody: Array[int] = [0, 4, 7, 4, 9, 7, 4, 2, 0, 4, 7, 11, 9, 7, 4, 2]
+	var semi: int = melody[_busker_note_idx % melody.size()]
+	_busker_note_idx += 1
+	var vol: float = -9.0 if force_audible else lerpf(-26.0, -9.0, clampf(1.0 - dist / 22.0, 0.0, 1.0))
+	Sfx.play(self, "pluck", vol, pow(2.0, float(semi) / 12.0))
+	_busker_notes_played += 1
+
+
+## Beach life on the sand west of Bay Street: striped towels under bright
+## umbrellas along the waterline, a couple of them with a sunbather lying
+## out. Static sets built once at load.
+func _build_beach_props() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	# Ring search for dry land with water just beyond it: a spot on the
+	# shoreline wherever the bay happens to lie from Bay Street.
+	var shore_land: Vector2 = Vector2.ZERO
+	var to_water: Vector2 = Vector2(-0.85, -0.35).normalized()
+	var found: bool = false
+	for ring in range(10):
+		var radius: float = 250.0 + float(ring) * 200.0
+		for ai in range(24):
+			var ang: float = TAU * float(ai) / 24.0
+			var d: Vector2 = Vector2(cos(ang), sin(ang))
+			var cand: Vector2 = anchor + d * radius
+			if WorldData.is_water(cand):
+				continue
+			if WorldData.is_water(cand + d * 26.0) and not WorldData.is_water(cand - d * 10.0):
+				shore_land = cand
+				to_water = d
+				found = true
+				break
+		if found:
+			break
+	if not found:
+		return
+	var base_pt: Vector2 = shore_land - to_water * 4.0
+	var along: Vector2 = Vector2(-to_water.y, to_water.x)
+	var umb_cols: Array[Color] = [Color(0.90, 0.30, 0.25), Color(0.95, 0.75, 0.20), Color(0.20, 0.60, 0.85), Color(0.30, 0.80, 0.50)]
+	var towel_cols: Array[Color] = [Color(0.85, 0.45, 0.30), Color(0.30, 0.55, 0.80), Color(0.90, 0.85, 0.70)]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4711
+	var root: Node3D = Node3D.new()
+	root.name = "Beach"
+	add_child(root)
+	for k in range(5):
+		_beach_tried += 1
+		var lat: float = float(k - 2) * 13.0 + rng.randf_range(-2.0, 2.0)
+		var wp: Vector2 = base_pt + along * lat
+		if WorldData.is_water(wp):
+			wp = wp - to_water * 8.0
+		if WorldData.is_water(wp):
+			continue
+		var gy: float = WorldData.driving_surface_height(wp)
+		var yaw: float = rng.randf_range(0.0, TAU)
+		var kit: MeshKit = MeshKit.new()
+		var umb_col: Color = umb_cols[k % umb_cols.size()]
+		var towel_col: Color = towel_cols[k % towel_cols.size()]
+		kit.cylinder(0.035, 2.1, Vector3(0.0, 1.05, 0.0), Color(0.75, 0.75, 0.78), 6)
+		kit.cylinder(1.15, 0.55, Vector3(0.0, 2.1, 0.0), umb_col, 8, Vector3.ZERO, 0.06)
+		kit.box(Vector3(1.8, 0.05, 0.85), Vector3(0.3, 0.03, 0.0), towel_col, Vector3(0.0, 0.12, 0.0))
+		kit.box(Vector3(1.8, 0.055, 0.22), Vector3(0.3, 0.032, 0.0), towel_col.lightened(0.35), Vector3(0.0, 0.12, 0.0))
+		var inst: MeshInstance3D = kit.commit(root, 0.8, 0.0, true, "BeachSet%d" % k)
+		inst.position = Vector3(wp.x, gy, wp.y)
+		inst.rotation.y = yaw
+		_beach_sets += 1
+		if k % 2 == 0:
+			# a sunbather lying out on the towel
+			var sun: PedMesh = PedMesh.new()
+			sun.setup(Color(0.85, 0.55, 0.40), Color(0.30, 0.45, 0.65), Color(0.72, 0.52, 0.38), Color(0.20, 0.14, 0.10), false, 0, 100 + k)
+			sun.knock_down()
+			sun.animate(10.0, 0.0, false, 0.0, true, false)
+			var fwd: Vector3 = Vector3(sin(yaw), 0.0, cos(yaw))
+			var sp: Vector2 = wp + Vector2(fwd.x, fwd.z) * 0.3
+			sun.position = Vector3(sp.x, WorldData.driving_surface_height(sp) + 0.06, sp.y)
+			sun.rotation.y = yaw + PI
+			root.add_child(sun)
+
+
+## The plaza cat: a ginger cat sitting on the low wall by the pigeons,
+## tail flicking, watching Liam when he comes close.
+func _build_cat() -> void:
+	if _pigeons.is_empty():
+		return
+	var spot: Vector2 = Vector2(_pigeon_home.x + 2.4, _pigeon_home.z - 2.0)
+	var gy: float = WorldData.driving_surface_height(spot)
+	var root: Node3D = Node3D.new()
+	root.name = "PlazaCat"
+	root.position = Vector3(spot.x, gy, spot.y)
+	root.rotation.y = 0.8
+	add_child(root)
+	var wall_kit: MeshKit = MeshKit.new()
+	wall_kit.box(Vector3(1.7, 0.45, 0.42), Vector3(0.0, 0.225, 0.0), Color(0.62, 0.58, 0.52))
+	wall_kit.box(Vector3(1.8, 0.07, 0.52), Vector3(0.0, 0.48, 0.0), Color(0.70, 0.66, 0.60))
+	wall_kit.commit(root, 0.9, 0.0, true, "Wall")
+	_cat = Node3D.new()
+	_cat.name = "Cat"
+	_cat.position = Vector3(0.15, 0.52, 0.0)
+	_cat.scale = Vector3.ONE * 1.15
+	root.add_child(_cat)
+	var ginger: Color = Color(0.80, 0.52, 0.25)
+	var cream: Color = Color(0.92, 0.82, 0.66)
+	var kit: MeshKit = MeshKit.new()
+	kit.sphere(0.16, Vector3(0.0, 0.16, 0.04), ginger, 10, 7)
+	kit.sphere(0.125, Vector3(0.0, 0.31, -0.03), ginger, 10, 7)
+	kit.sphere(0.11, Vector3(0.0, 0.52, -0.05), ginger, 10, 7)
+	kit.sphere(0.072, Vector3(0.0, 0.48, -0.13), cream, 8, 5)
+	kit.cylinder(0.045, 0.10, Vector3(-0.065, 0.64, -0.05), ginger, 4, Vector3(0.0, 0.0, 0.25), 0.006)
+	kit.cylinder(0.045, 0.10, Vector3(0.065, 0.64, -0.05), ginger, 4, Vector3(0.0, 0.0, -0.25), 0.006)
+	kit.box(Vector3(0.045, 0.26, 0.05), Vector3(-0.055, 0.13, -0.11), ginger)
+	kit.box(Vector3(0.045, 0.26, 0.05), Vector3(0.055, 0.13, -0.11), ginger)
+	kit.box(Vector3(0.05, 0.03, 0.09), Vector3(-0.055, 0.015, -0.14), cream)
+	kit.box(Vector3(0.05, 0.03, 0.09), Vector3(0.055, 0.015, -0.14), cream)
+	kit.commit(_cat, 0.85, 0.0, true, "Body")
+	_cat_tail = Node3D.new()
+	_cat_tail.name = "Tail"
+	_cat_tail.position = Vector3(0.0, 0.12, 0.17)
+	_cat.add_child(_cat_tail)
+	var tail_kit: MeshKit = MeshKit.new()
+	tail_kit.cylinder(0.028, 0.44, Vector3(0.0, 0.14, 0.07), ginger.darkened(0.15), 6, Vector3(0.65, 0.0, 0.0), 0.02)
+	tail_kit.commit(_cat_tail, 0.85, 0.0, false, "TailMesh")
+
+
+## Tail flicks and, when Liam wanders close, the cat turns to watch him.
+func _update_cat(delta: float) -> void:
+	if _cat_tail == null:
+		return
+	_cat_t += delta
+	_cat_tail.rotation.y = sin(_cat_t * 1.9) * 0.55
+	if _cat == null or player == null:
+		return
+	var to_player: Vector3 = player.global_position - _cat.global_position
+	if to_player.length_squared() < 49.0:
+		var wanted: float = atan2(-to_player.x, -to_player.z)
+		_cat.rotation.y = lerp_angle(_cat.rotation.y, wanted, clampf(3.0 * delta, 0.0, 1.0))
+
+
+## Church bell: strikes roll out at noon and six in the evening (and when
+## the self-test rings them), a couple of seconds apart.
+func _ring_bell(strikes: int) -> void:
+	_bell_strikes_left = maxi(_bell_strikes_left, strikes)
+	_bell_timer = 0.0
+
+
+func _update_bells(delta: float) -> void:
+	if sky_controller != null:
+		var h: int = int(sky_controller.time_of_day)
+		if h != _bell_last_hour:
+			_bell_last_hour = h
+			if h == 12:
+				_ring_bell(3)
+			elif h == 18:
+				_ring_bell(4)
+	if _bell_strikes_left <= 0:
+		return
+	_bell_timer -= delta
+	if _bell_timer <= 0.0:
+		_bell_timer = 1.7
+		_bell_strikes_left -= 1
+		Sfx.play(self, "church_bell", -22.0, randf_range(0.98, 1.02))
+		_bells_played += 1
+
+
+## Hotdog cart in the plaza by the pigeons: stainless cart, striped
+## canopy, little wheels, a vendor behind it and steam curling off the
+## grill (one of the shared steam puffs, tuned small and quick).
+func _build_hotdog_cart() -> void:
+	if _pigeons.is_empty():
+		return
+	var spot: Vector2 = Vector2(_pigeon_home.x - 3.6, _pigeon_home.z + 2.6)
+	var gy: float = WorldData.driving_surface_height(spot)
+	_hotdog_cart = Node3D.new()
+	_hotdog_cart.name = "HotdogCart"
+	_hotdog_cart.position = Vector3(spot.x, gy, spot.y)
+	_hotdog_cart.rotation.y = 0.9
+	add_child(_hotdog_cart)
+	var kit: MeshKit = MeshKit.new()
+	var steel: Color = Color(0.72, 0.74, 0.77)
+	var red: Color = Color(0.75, 0.16, 0.12)
+	kit.box(Vector3(1.9, 0.95, 0.95), Vector3(0.0, 0.62, 0.0), steel)
+	kit.box(Vector3(1.7, 0.30, 0.06), Vector3(0.0, 0.78, -0.50), Color(0.95, 0.75, 0.20))
+	kit.box(Vector3(2.05, 0.08, 1.05), Vector3(0.0, 1.12, 0.0), steel.lightened(0.15))
+	kit.box(Vector3(0.85, 0.10, 0.55), Vector3(-0.35, 1.20, 0.0), Color(0.16, 0.16, 0.17))
+	for sx: float in [-0.92, 0.92]:
+		for sz: float in [-0.52, 0.52]:
+			kit.cylinder(0.028, 1.15, Vector3(sx, 1.70, sz), steel.darkened(0.25), 6)
+	kit.box(Vector3(2.2, 0.07, 1.35), Vector3(0.0, 2.30, 0.0), red, Vector3(0.06, 0.0, 0.0))
+	kit.box(Vector3(2.2, 0.05, 0.30), Vector3(0.0, 2.26, -0.52), Color(0.94, 0.92, 0.88), Vector3(0.06, 0.0, 0.0))
+	for sx: float in [-0.70, 0.70]:
+		kit.cylinder(0.27, 0.10, Vector3(sx, 0.27, 0.42), Color(0.10, 0.10, 0.11), 12, Vector3(PI * 0.5, 0.0, 0.0))
+	kit.commit(_hotdog_cart, 0.45, 0.35, true, "Cart")
+	# Vendor standing behind the cart, facing the plaza.
+	_cart_vendor = PedMesh.new()
+	_cart_vendor.setup(Color(0.92, 0.90, 0.86), Color(0.30, 0.28, 0.26), Color(0.72, 0.52, 0.38), Color(0.12, 0.10, 0.09), false, 2, 99)
+	_cart_vendor.position = Vector3(spot.x + 0.95, gy, spot.y + 0.75)
+	_cart_vendor.rotation.y = 0.9 + PI
+	add_child(_cart_vendor)
+	_cart_vendor.animate(0.1, 0.0, false, 0.0, false, false)
+	# Grill steam: a small fast puff riding the shared vent animation.
+	var puff: MeshInstance3D = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+	puff.mesh = qm
+	var pmat: StandardMaterial3D = StandardMaterial3D.new()
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	pmat.billboard_keep_scale = true
+	pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	pmat.albedo_texture = CarMesh.soft_puff_texture()
+	pmat.albedo_color = Color(0.92, 0.93, 0.95, 0.0)
+	puff.material_override = pmat
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	puff.position = Vector3(-0.35, 1.25, 0.0)
+	_hotdog_cart.add_child(puff)
+	_steam_vents.append({"root": _hotdog_cart, "puff": puff, "mat": pmat, "t": 0.0,
+		"rate": 0.55, "max_scale": 1.15, "base_y": 1.25, "rise": 0.85, "alpha": 0.40})
+
+
+## The bay ferry: a white-and-teal passenger boat running a slow route
+## along the shore off Bay Street, wake trailing, foghorn at each turn.
+func _build_ferry() -> void:
+	var anchor: Vector2 = RESPRAY_ANCHOR
+	var water_pt: Vector2 = anchor
+	var found: bool = false
+	for ring in range(12):
+		var radius: float = 400.0 + float(ring) * 150.0
+		for ai in range(24):
+			var ang: float = TAU * float(ai) / 24.0
+			var cand: Vector2 = anchor + Vector2(cos(ang), sin(ang)) * radius
+			if WorldData.is_water(cand):
+				water_pt = cand
+				found = true
+				break
+		if found:
+			break
+	if not found:
+		return
+	var out_dir: Vector2 = (water_pt - anchor).normalized()
+	var a2: Vector2 = water_pt + out_dir * 120.0
+	var along: Vector2 = Vector2(-out_dir.y, out_dir.x)
+	var b2: Vector2 = a2 + along * 1100.0
+	var guard: int = 0
+	while not WorldData.is_water(b2) and guard < 6:
+		b2 = a2 + (b2 - a2) * 0.7
+		guard += 1
+	if not WorldData.is_water(b2):
+		return
+	_ferry_a = Vector3(a2.x, 0.12, a2.y)
+	_ferry_b = Vector3(b2.x, 0.12, b2.y)
+	_ferry = Node3D.new()
+	_ferry.name = "Ferry"
+	add_child(_ferry)
+	var kit: MeshKit = MeshKit.new()
+	var white: Color = Color(0.92, 0.93, 0.95)
+	var teal: Color = Color(0.10, 0.45, 0.52)
+	var navy: Color = Color(0.10, 0.22, 0.42)
+	kit.box(Vector3(4.4, 1.1, 15.5), Vector3(0.0, 0.15, 0.0), navy)
+	kit.box(Vector3(5.2, 2.0, 17.0), Vector3(0.0, 0.95, 0.0), white)
+	kit.box(Vector3(5.3, 0.5, 17.05), Vector3(0.0, 1.55, 0.0), teal)
+	kit.box(Vector3(4.4, 2.3, 10.0), Vector3(0.0, 3.05, -0.5), white)
+	kit.box(Vector3(4.5, 0.9, 10.05), Vector3(0.0, 3.50, -0.5), Color(0.08, 0.12, 0.16))
+	kit.box(Vector3(4.7, 0.25, 10.6), Vector3(0.0, 4.30, -0.5), Color(0.80, 0.81, 0.83))
+	kit.cylinder(0.5, 2.2, Vector3(0.0, 5.3, 3.6), Color(0.75, 0.18, 0.12), 10)
+	kit.cylinder(0.53, 0.5, Vector3(0.0, 6.55, 3.6), Color(0.12, 0.12, 0.13), 10)
+	kit.cylinder(0.09, 3.0, Vector3(0.0, 4.6, -6.6), Color(0.35, 0.36, 0.38), 8)
+	kit.commit(_ferry, 0.5, 0.1, true, "Hull")
+	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
+	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wake_mat.albedo_color = Color(0.90, 0.95, 0.98, 0.16)
+	var wake: MeshInstance3D = MeshInstance3D.new()
+	var wq := QuadMesh.new()
+	wq.size = Vector2(5.5, 20.0)
+	wake.mesh = wq
+	wake.material_override = wake_mat
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wake.position = Vector3(0.0, 0.05, 17.0)
+	wake.rotation.x = -PI * 0.5
+	_ferry.add_child(wake)
+	var bow: MeshInstance3D = MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(4.5, 5.0)
+	bow.mesh = bq
+	bow.material_override = wake_mat
+	bow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bow.position = Vector3(0.0, 0.04, -9.8)
+	bow.rotation.x = -PI * 0.5
+	_ferry.add_child(bow)
+	_ferry.position = _ferry_a
+	var dirv: Vector3 = (_ferry_b - _ferry_a).normalized()
+	_ferry.rotation.y = atan2(-dirv.x, -dirv.z)
+
+
+## Sail the route: out along B, back along A, a foghorn at each turn,
+## bobbing and rolling gently the whole way.
+func _update_ferry(delta: float) -> void:
+	if _ferry == null:
+		return
+	_ferry_t += delta
+	var period: float = 360.0
+	var ph: float = fmod(_ferry_t, period) / period
+	var u: float = ph * 2.0
+	var leg: int = 0
+	if u > 1.0:
+		leg = 1
+		u = 2.0 - u
+	var pos: Vector3 = _ferry_a.lerp(_ferry_b, u)
+	pos.y = 0.12 + sin(_ferry_t * 0.9) * 0.10
+	_ferry.position = pos
+	var dirv: Vector3 = (_ferry_b - _ferry_a).normalized()
+	if leg == 1:
+		dirv = -dirv
+	var target_yaw: float = atan2(-dirv.x, -dirv.z)
+	_ferry.rotation.y = lerp_angle(_ferry.rotation.y, target_yaw, clampf(1.5 * delta, 0.0, 1.0))
+	_ferry.rotation.z = sin(_ferry_t * 0.7) * 0.015
+	if leg != _ferry_leg:
+		_ferry_leg = leg
+		Sfx.play(self, "foghorn", -14.0, 0.8)
 
 
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
@@ -2063,17 +2987,19 @@ func _mod_display_name(kind: String) -> String:
 			return "Grip & Brakes Upgrade"
 		"armor":
 			return "Armour Upgrade"
+		"neon":
+			return "Neon Underglow"
 	return kind.to_upper()
 
 
-## Rows for the ModShopUI: respray first, then the three upgrade lines.
+## Rows for the ModShopUI: respray first, then the four upgrade lines.
 func mod_rows() -> Array:
 	var rows: Array = []
 	if car == null or not is_instance_valid(car):
 		return rows
 	rows.append({"id": "respray", "name": "Respray", "desc": "New paint, repairs, clears wanted", "price": RESPRAY_PRICE, "state": ""})
-	var kinds: Array[String] = ["engine", "grip", "armor"]
-	var descs: Dictionary = {"engine": "More power and a longer top end", "grip": "Stickier tyres, later braking", "armor": "Reinforced panels, less crash damage"}
+	var kinds: Array[String] = ["engine", "grip", "armor", "neon"]
+	var descs: Dictionary = {"engine": "More power and a longer top end", "grip": "Stickier tyres, later braking", "armor": "Reinforced panels, less crash damage", "neon": "Glowing underbody kit in three colours"}
 	for kind: String in kinds:
 		var price: int = car.mod_price(kind)
 		rows.append({
@@ -3163,11 +4089,81 @@ func _selftest_tick(delta: float) -> void:
 				# contact shadow, skid marks, soft smoke and the glow trim.
 				var graphics_ok: bool = _selftest_graphics()
 				var new_ok: bool = wheel_ok and unarmed_ok and rearm_ok and help_hidden_ok and map_close_ok and touch_ok and radio_ok and map_ctrl_ok and home_ok and shops_ok and enter_ok and heat_ok and quality_ok and door_ok and steal_ok and offroad_ok and recentre_ok and rollback_ok and gearbox_ok and crash_fx_ok and graphics_ok and block_ok
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s" % [
+				var balloon_ok: bool = _balloon != null
+				if balloon_ok:
+					var bp_before: Vector3 = _balloon.position
+					_update_balloon(1.0)
+					balloon_ok = _balloon.position.distance_squared_to(bp_before) > 0.01
+				var pigeon_ok: bool = _pigeons.size() >= 6
+				if pigeon_ok:
+					var pnode0: Node3D = (_pigeons[0] as Dictionary)["node"] as Node3D
+					var phome0: Vector3 = pnode0.position
+					_scatter_pigeons()
+					_update_pigeons(0.3)
+					pigeon_ok = pnode0.position.distance_squared_to(phome0) > 0.02
+					for bird_v: Variant in _pigeons:
+						var bird_d: Dictionary = bird_v as Dictionary
+						bird_d["mode"] = 0
+						bird_d["mode_t"] = 0.0
+						var bnode: Node3D = bird_d["node"] as Node3D
+						bnode.position = bird_d["home"]
+						bnode.rotation = Vector3.ZERO
+				var ferry_ok: bool = _ferry != null
+				if ferry_ok:
+					var fp0: Vector3 = _ferry.position
+					_update_ferry(2.0)
+					ferry_ok = _ferry.position.distance_squared_to(fp0) > 0.04
+				var cart_ok: bool = _hotdog_cart != null and _cart_vendor != null
+				var cat_ok: bool = _cat != null and _cat_tail != null
+				if cat_ok:
+					var tail0: float = _cat_tail.rotation.y
+					_update_cat(0.7)
+					cat_ok = absf(_cat_tail.rotation.y - tail0) > 0.01
+				var bell_ok: bool = false
+				_ring_bell(2)
+				var bells0: int = _bells_played
+				_update_bells(0.1)
+				bell_ok = _bells_played == bells0 + 1
+				_bell_strikes_left = 0
+				var beach_ok: bool = _beach_sets >= 3
+				var busker_ok: bool = _busker != null and _busker.has_guitar()
+				if busker_ok:
+					_busker_note_timer = 0.0
+					var notes0: int = _busker_notes_played
+					_update_busker(0.1, true)
+					busker_ok = _busker_notes_played == notes0 + 1
+				var bag_ok: bool = false
+				var bag_ped := PedMesh.new()
+				bag_ped.setup(Color(0.5, 0.5, 0.5), Color(0.2, 0.2, 0.2), Color(0.7, 0.5, 0.4), Color(0.1, 0.1, 0.1), false, 3, 7)
+				bag_ok = bag_ped.has_bag()
+				bag_ped.free()
+				var steam_ok: bool = _steam_vents.size() >= 2
+				if steam_ok:
+					var puff0: MeshInstance3D = (_steam_vents[0] as Dictionary)["puff"] as MeshInstance3D
+					var sc0: Vector3 = puff0.scale
+					_update_steam(0.5)
+					steam_ok = puff0.scale.distance_squared_to(sc0) > 0.001
+				var turbine_ok: bool = _turbine_hubs.size() >= 2
+				if turbine_ok:
+					var ta0: float = _turbine_angle
+					_update_turbines(0.5)
+					turbine_ok = _turbine_angle > ta0 + 0.05
+				var lighthouse_ok: bool = _lighthouse_beam != null
+				if lighthouse_ok:
+					var lr0: float = _lighthouse_beam.rotation.y
+					_update_lighthouse(0.5)
+					lighthouse_ok = absf(_lighthouse_beam.rotation.y - lr0) > 0.01
+				var umb_ok: bool = false
+				if people != null:
+					people.set_rain_umbrellas(true)
+					umb_ok = people.umbrellas_up() > 0
+					people.set_rain_umbrellas(false)
+					umb_ok = umb_ok and people.umbrellas_up() == 0
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok)
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok)
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),
@@ -3528,15 +4524,18 @@ func _selftest_tick(delta: float) -> void:
 						var r4: Dictionary = buy_car_mod("engine")
 						var r5: Dictionary = buy_car_mod("grip")
 						var r6: Dictionary = buy_car_mod("armor")
+						car.apply_mod("neon")
+						car.apply_mod("neon")
+						var neon_ok: bool = car.mod_neon == 2 and car.underglow_visible() and car.mod_price("neon") == 1200
 						mod_ok = bool(r1.get("ok", false)) and bool(r2.get("ok", false)) and bool(r3.get("ok", false)) \
 							and not bool(r4.get("ok", false)) and bool(r5.get("ok", false)) and bool(r6.get("ok", false)) \
 							and car.mod_engine == 3 and car.mod_grip == 1 and car.mod_armor == 1 \
 							and car.mod_factor("engine") > 1.39 and car.mod_factor("grip") > 1.09 and car.mod_factor("armor") < 0.86 \
-							and mod_rows().size() == 4 and mod_shop_available()
+							and mod_rows().size() == 5 and mod_shop_available() and neon_ok
 						player.change_cash(-player.cash, "test")
 						var r7: Dictionary = buy_car_mod("grip")
 						mod_ok = mod_ok and not bool(r7.get("ok", false)) and car.mod_grip == 1
-						car.set_mods(0, 0, 0)
+						car.set_mods(0, 0, 0, 0)
 						player.change_cash(mod_cash0 - player.cash, "test")
 				var near_ok: bool = false
 				var ng_fwd: Vector2 = Vector2(1.0, 0.0)
@@ -3550,6 +4549,39 @@ func _selftest_tick(delta: float) -> void:
 					var near_first: bool = _award_near_miss(987654321)
 					var near_second: bool = _award_near_miss(987654321)
 					near_ok = near_first and not near_second and player.cash == near_cash0 + NEAR_MISS_REWARD
+					var near_third: bool = _award_near_miss(987654322)
+					near_ok = near_ok and near_third and _near_chain == 2 \
+						and player.cash == near_cash0 + NEAR_MISS_REWARD * 3
+					_near_chain = 0
+					_near_chain_until = 0
+				var drift_air_ok: bool = false
+				if player != null:
+					var da_cash0: int = player.cash
+					_drift_time = 1.6
+					_drift_cooldown_until = 0
+					var drift_paid: bool = _bank_drift()
+					drift_air_ok = drift_paid and player.cash == da_cash0 + _drift_reward_for(1.6)
+					_drift_time = 0.3
+					drift_air_ok = drift_air_ok and not _bank_drift() and player.cash == da_cash0 + _drift_reward_for(1.6)
+					_drift_time = 1.6
+					_drift_cooldown_until = 0
+					var drift2_paid: bool = _bank_drift()
+					drift_air_ok = drift_air_ok and drift2_paid and _drift_chain == 2 \
+						and player.cash == da_cash0 + _drift_reward_for(1.6) * 3
+					_drift_time = 0.0
+					_drift_cooldown_until = 0
+					_drift_chain = 0
+					_drift_chain_until = 0
+					_air_time = 1.3
+					_air_max_speed = 80.0
+					var air_paid: bool = _bank_air()
+					drift_air_ok = drift_air_ok and air_paid and player.cash == da_cash0 + _drift_reward_for(1.6) * 3 + _air_reward_for(1.3, 80.0)
+					_air_time = 0.2
+					_air_max_speed = 80.0
+					drift_air_ok = drift_air_ok and not _bank_air()
+					_air_time = 0.0
+					_air_max_speed = 0.0
+					_air_was_airborne = false
 				var swim_ok: bool = player._swim_feet_target(true, 0.0) < -1.0 and player._swim_feet_target(false, 0.26) >= 0.26
 				player.swimming = false
 				player._swim_update(0.016, 0.3, 0.0, true)
@@ -3573,8 +4605,8 @@ func _selftest_tick(delta: float) -> void:
 					for ii in range(30):
 						player.mesh_rig.animate(0.016, 0.0, true, false, false, false, 0.0, false)
 					idle_ok = player.mesh_rig._idle_t > idle_before + 0.3
-				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s swim=%s street=%s alarm=%s idle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(swim_ok), str(street_ok), str(alarm_ok), str(idle_ok)])
-				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and swim_ok and street_ok and alarm_ok and idle_ok
+				print("SELFTEST stage2 music=%s parked=%d ao=%s music_toggle=%s photo=%s taxi=%s settings=%s bat=%s swing=%s mod=%s near=%s drift_air=%s swim=%s street=%s alarm=%s idle=%s" % [str(music_ok), int(ts.get("parked", 0)), str(ao_ok), str(music_toggle_ok), str(photo_ok), str(taxi_ok), str(settings_ok), str(bat_ok), str(bat_swing_ok), str(mod_ok), str(near_ok), str(drift_air_ok), str(swim_ok), str(street_ok), str(alarm_ok), str(idle_ok)])
+				_selftest_traffic_ok = int(ts.get("cars", 0)) >= 1 and int(ts.get("moving", 0)) >= 1 and int(ts.get("valid_on_road", 0)) >= 1 and taxi_ok and brake_ok and exh_ok and truck_ok and cop_ok and tram_ok and spot_ok and player_horn_ok and heli_ok and wet_ok and conv_ok and bell_ok and gull_ok and ind_ok and dog_ok and coupe_ok and bat_ok and mod_ok and near_ok and drift_air_ok and swim_ok and street_ok and alarm_ok and idle_ok
 				player.teleport_on_foot(car.global_transform * Vector3(1.45, 0.0, 0.15))
 				_interact_pressed()
 				var back_ok: bool = in_vehicle
@@ -3908,11 +4940,77 @@ func _selftest_graphics() -> bool:
 	var env: Environment = world_environment.environment if world_environment != null else null
 	var env_ok: bool = env != null and is_zero_approx(float(env.get("glow_levels/2"))) \
 		and float(env.get("glow_levels/3")) > 0.0 and float(env.get("glow_levels/4")) > 0.0
-	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s atlas_ms=%.1f" % [
+	# FXAA is baked into the project settings (always on; it hides edge
+	# shimmer at low render scales). MSAA is tier-driven at runtime, so
+	# exercise both ends of the tier range and put the tier back.
+	# FXAA and 4x anisotropic filtering are baked into project.godot.
+	# The headless dummy driver in CI does not surface them through
+	# ProjectSettings or the viewport, so read the shipped file itself
+	# (plus the runtime values when the driver honours them).
+	var fxaa_ok: bool = get_viewport().screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA \
+		or int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/screen_space_aa", 0)) == 1
+	var aniso_ok: bool = false
+	var proj_text: String = FileAccess.get_file_as_string("res://project.godot")
+	fxaa_ok = fxaa_ok or proj_text.contains("anti_aliasing/quality/screen_space_aa=1")
+	aniso_ok = proj_text.contains("textures/default_filters/anisotropic_filtering_level=2")
+	var saved_tier: int = _quality_tier
+	_apply_quality_tier(QUALITY_HIGH)
+	var msaa_high_ok: bool = get_viewport().msaa_3d != Viewport.MSAA_DISABLED
+	_apply_quality_tier(QUALITY_LOW)
+	var msaa_low_ok: bool = get_viewport().msaa_3d == Viewport.MSAA_DISABLED
+	_apply_quality_tier(saved_tier)
+	# Rain rings on the water and the wet-road glow boost round-trip.
+	WorldMaterials.set_rain_rings(0.66)
+	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
+	WorldMaterials.set_rain_rings(0.0)
+	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
+	WorldMaterials.set_wetness(0.8)
+	var wetglow_ok: bool = is_equal_approx(float(WorldMaterials.road().get_shader_parameter("wetness")), 0.8) \
+		and float(WorldMaterials.glow().get_shader_parameter("wet_boost")) > 1.3
+	WorldMaterials.set_wetness(old_wet)
+	# Cloud shadows, wet roofs and cat's-eye studs in the built chunks.
+	WorldMaterials.set_cloud_shadow(0.55)
+	var cloud_ok: bool = is_equal_approx(float(WorldMaterials.road().get_shader_parameter("cloud_shadow")), 0.55) \
+		and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("cloud_shadow")), 0.55)
+	WorldMaterials.set_cloud_shadow(0.0)
+	WorldMaterials.set_wetness(0.8)
+	var roofwet_ok: bool = is_equal_approx(float(WorldMaterials.building().get_shader_parameter("wetness")), 0.8)
+	WorldMaterials.set_wetness(old_wet)
+	var cateyes_n: int = chunk_manager.built_cateyes
+	var cateyes_ok: bool = cateyes_n > 0
+	# Lightning flash lifts exposure; lamp flicker round-trips.
+	sky_controller.apply()
+	var exp_before: float = world_environment.environment.tonemap_exposure
+	sky_controller.trigger_lightning()
+	sky_controller.apply()
+	var bolt_ok: bool = sky_controller.flash_level() > 0.4 \
+		and world_environment.environment.tonemap_exposure > exp_before + 0.2
+	WorldMaterials.set_lamp_flicker(0.42)
+	var flick_ok: bool = is_equal_approx(float(WorldMaterials.glow().get_shader_parameter("flicker_amount")), 0.42)
+	WorldMaterials.set_lamp_flicker(1.0)
+	# Rainbow strength reaches the sky shader.
+	sky_controller._rainbow = 0.8
+	sky_controller.apply()
+	var rainbow_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("rainbow")), 0.8)
+	sky_controller._rainbow = 0.0
+	sky_controller.apply()
+	var gullcry_ok: bool = Sfx.stream("gull_cry") != null and Sfx.stream("gull_cry").data.size() > 44100
+	var cones_n: int = chunk_manager.built_cones
+	var cones_ok: bool = cones_n > 0
+	# Shooting-star uniform round-trips on the sky material.
+	sky_material.set_shader_parameter("shooting", 0.7)
+	var shooting_ok: bool = is_equal_approx(float(sky_material.get_shader_parameter("shooting")), 0.7)
+	sky_material.set_shader_parameter("shooting", 0.0)
+	var foghorn_ok: bool = Sfx.stream("foghorn") != null and Sfx.stream("foghorn").data.size() > 88200
+	var bellstream_ok: bool = Sfx.stream("church_bell") != null and Sfx.stream("church_bell").data.size() > 44100
+	print("SELFTEST graphics noise=%s tile=%s mats=%s glow=%s lamps=%d props=%d car_fx=%s env=%s fxaa=%s msaa_hi=%s msaa_lo=%s rings=%s wetglow=%s cloud=%s roofwet=%s cateyes=%d aniso=%s bolt=%s flick=%s rainbow=%s gullcry=%s cones=%d shooting=%s foghorn=%s bellstream=%s atlas_ms=%.1f" % [
 		str(noise_ok), str(tile_ok), str(mats_ok), str(glow_ok), lamps_n, props_n, str(car_ok), str(env_ok),
+		str(fxaa_ok), str(msaa_high_ok), str(msaa_low_ok), str(rings_ok), str(wetglow_ok),
+		str(cloud_ok), str(roofwet_ok), cateyes_n, str(aniso_ok), str(bolt_ok), str(flick_ok), str(rainbow_ok), str(gullcry_ok), cones_n, str(shooting_ok), str(foghorn_ok), str(bellstream_ok),
 		float(WorldTextures.noise_build_usec) / 1000.0
 	])
-	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok
+	return noise_ok and tile_ok and mats_ok and glow_ok and lamps_ok and props_ok and car_ok and env_ok \
+		and fxaa_ok and msaa_high_ok and msaa_low_ok and rings_ok and wetglow_ok and cloud_ok and roofwet_ok and cateyes_ok and aniso_ok and bolt_ok and flick_ok and rainbow_ok and gullcry_ok and cones_ok and shooting_ok and foghorn_ok and bellstream_ok
 
 
 ## House: three family members inside, stairs up and down, family chat

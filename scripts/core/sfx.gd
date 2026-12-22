@@ -74,6 +74,16 @@ static func _build(kind: String) -> AudioStreamWAV:
 			return _build_whoosh()
 		"alarm":
 			return _build_alarm()
+		"thunder":
+			return _build_thunder()
+		"gull_cry":
+			return _build_gull_cry()
+		"pluck":
+			return _build_pluck()
+		"foghorn":
+			return _build_foghorn()
+		"church_bell":
+			return _build_church_bell()
 		"music":
 			return _build_music()
 	return _build_default()
@@ -604,6 +614,92 @@ static func _build_alarm() -> AudioStreamWAV:
 		var ph: float = fmod(t * freq, 1.0) * TAU
 		out[i] = (sin(ph) * 0.7 + sin(ph * 2.0) * 0.3) * env * 0.8
 	return _finish(out, 0.7)
+
+
+## Distant thunder: low-passed noise swelling and rolling off over ~2 s,
+## with a deep sine rumble underneath. Synthesised on first use.
+static func _build_thunder() -> AudioStreamWAV:
+	var dur: float = 2.2
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4242
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = clampf(t / 0.12, 0.0, 1.0) * exp(-t * 1.6)
+		lp += 0.08 * (rng.randf_range(-1.0, 1.0) - lp)
+		lp2 += 0.02 * (lp - lp2)
+		var rumble: float = sin(t * TAU * 41.0) * 0.35 + sin(t * TAU * 27.0 + 1.7) * 0.25
+		out[i] = (lp2 * 2.4 + rumble) * env
+	return _finish(out, 0.55)
+
+
+## Distant seagull: three descending peeps with a fast vibrato, the
+## classic harbour cry. Synthesised on first use.
+static func _build_gull_cry() -> AudioStreamWAV:
+	var dur: float = 1.5
+	var out: PackedFloat32Array = _make_out(dur)
+	var phase: float = 0.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var cyc: float = fmod(t, 0.5)
+		var chirp_t: float = cyc / 0.34
+		if chirp_t >= 1.0:
+			continue
+		var f: float = lerpf(1500.0, 850.0, chirp_t) * (1.0 + 0.06 * sin(t * 40.0))
+		phase += TAU * f / float(RATE)
+		var env: float = sin(chirp_t * PI)
+		out[i] = (sin(phase) * 0.7 + sin(phase * 2.0) * 0.2) * env * (1.0 - t / dur * 0.3)
+	return _finish(out, 0.4)
+
+
+## One plucked guitar note (pitch-shifted per note by the caller):
+## a bright attack decaying over half a second.
+static func _build_pluck() -> AudioStreamWAV:
+	var dur: float = 0.5
+	var out: PackedFloat32Array = _make_out(dur)
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = exp(-t * 9.0)
+		var v: float = sin(t * TAU * 220.0) * 0.75 + sin(t * TAU * 440.0) * 0.30 + sin(t * TAU * 660.0) * 0.12
+		out[i] = v * env * clampf(t / 0.004, 0.0, 1.0)
+	return _finish(out, 0.5)
+
+
+## Harbour foghorn: two low saws a fifth apart, swelling in and out
+## over about three seconds. Synthesised on first use.
+static func _build_foghorn() -> AudioStreamWAV:
+	var dur: float = 3.0
+	var out: PackedFloat32Array = _make_out(dur)
+	var lp: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 60606
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var env: float = sin(clampf(t / dur, 0.0, 1.0) * PI)
+		env = env * env
+		var v: float = sin(t * TAU * 98.0) * 0.6 + sin(t * TAU * 147.0) * 0.5 + sin(t * TAU * 196.0) * 0.25
+		lp += 0.18 * (v - lp)
+		out[i] = (lp + rng.randf_range(-1.0, 1.0) * 0.03) * env
+	return _finish(out, 0.5)
+
+
+## Church bell: inharmonic partials over a low fundamental, struck and
+## left to die away over a few seconds. Synthesised on first use.
+static func _build_church_bell() -> AudioStreamWAV:
+	var dur: float = 3.0
+	var out: PackedFloat32Array = _make_out(dur)
+	var partials: Array[float] = [1.0, 2.02, 2.74, 3.76, 5.40]
+	var gains: Array[float] = [0.55, 0.35, 0.28, 0.16, 0.07]
+	var base_hz: float = 174.0
+	for i in range(out.size()):
+		var t: float = float(i) / float(RATE)
+		var v: float = 0.0
+		for k in range(partials.size()):
+			v += sin(t * TAU * base_hz * partials[k] + float(k) * 0.7) * gains[k] * exp(-t * (1.1 + float(k) * 0.7))
+		out[i] = v * clampf(t / 0.005, 0.0, 1.0)
+	return _finish(out, 0.5)
 
 
 static func _build_splash() -> AudioStreamWAV:

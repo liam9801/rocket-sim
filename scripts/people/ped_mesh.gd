@@ -37,6 +37,11 @@ var _time: float = 0.0
 var _hands_up_blend: float = 0.0
 var _hands_up_override: bool = false
 var _talking: bool = false
+var _umbrella: Node3D = null
+var _umbrella_on: bool = false
+var _bag: Node3D = null
+var _guitar: Node3D = null
+var _busking: bool = false
 
 
 func _make_limb(parent: Node3D, position: Vector3, kit: MeshKit, node_name: String) -> Node3D:
@@ -121,6 +126,46 @@ func setup(jacket: Color, pants: Color, skin: Color, hair: Color, is_cop: bool, 
 	leg_r_kit.box(Vector3(0.15, 0.76, 0.17), Vector3(0.0, -0.38, 0.0), pants)
 	leg_r_kit.box(Vector3(0.16, 0.10, 0.26), Vector3(0.0, -0.81, -0.04), Color(0.035, 0.035, 0.04))
 	_leg_r = _make_limb(_root, Vector3(0.11, 0.86, 0.0), leg_r_kit, "LegRight")
+
+	# Rain umbrella (raised by the manager in wet weather): octagonal canopy
+	# on a leaning shaft. Civilians only; cops keep their hands free.
+	if not is_cop:
+		var umb_cols: Array[Color] = [Color(0.10, 0.11, 0.16), Color(0.45, 0.08, 0.10), Color(0.08, 0.22, 0.14), Color(0.55, 0.45, 0.12), Color(0.16, 0.16, 0.20)]
+		var umb_col: Color = umb_cols[rng.randi() % umb_cols.size()]
+		_umbrella = Node3D.new()
+		_umbrella.name = "Umbrella"
+		_root.add_child(_umbrella)
+		var ukit: MeshKit = MeshKit.new()
+		ukit.box(Vector3(0.032, 0.62, 0.032), Vector3(0.26, 1.92, -0.22), Color(0.08, 0.08, 0.09), Vector3(-0.35, 0.0, 0.0))
+		ukit.box(Vector3(1.10, 0.035, 1.10), Vector3(0.14, 2.16, -0.12), umb_col, Vector3(0.06, 0.0, 0.03))
+		ukit.box(Vector3(0.82, 0.03, 0.82), Vector3(0.14, 2.195, -0.12), umb_col.lightened(0.18), Vector3(0.06, PI * 0.25, 0.03))
+		ukit.box(Vector3(1.10, 0.02, 1.10), Vector3(0.14, 2.135, -0.12), umb_col.darkened(0.35), Vector3(0.06, 0.0, 0.03))
+		ukit.commit(_umbrella, 0.85, 0.0, true, "Canopy")
+		_umbrella.visible = false
+
+	# Paper shopping bag swinging from the left hand (style 3 shoppers).
+	if not is_cop and style == 3:
+		_bag = Node3D.new()
+		_bag.name = "Bag"
+		_arm_l.add_child(_bag)
+		var bag_cols: Array[Color] = [Color(0.82, 0.74, 0.58), Color(0.55, 0.62, 0.48), Color(0.42, 0.52, 0.66), Color(0.78, 0.62, 0.52)]
+		var bag_col: Color = bag_cols[rng.randi() % bag_cols.size()]
+		var bag_kit: MeshKit = MeshKit.new()
+		bag_kit.box(Vector3(0.27, 0.34, 0.15), Vector3(0.0, -0.80, 0.0), bag_col)
+		bag_kit.box(Vector3(0.28, 0.07, 0.16), Vector3(0.0, -0.60, 0.0), bag_col.darkened(0.25))
+		bag_kit.commit(_bag, 0.85, 0.0, true, "BagMesh")
+
+	# Busker guitar (style 4): warm body, neck and dark sound hole, cradled
+	# at the chest. The manager/game poses the strumming arm (set_busking).
+	if not is_cop and style == 4:
+		_guitar = Node3D.new()
+		_guitar.name = "Guitar"
+		_root.add_child(_guitar)
+		var gkit: MeshKit = MeshKit.new()
+		gkit.box(Vector3(0.44, 0.52, 0.15), Vector3(0.06, 1.06, -0.26), Color(0.55, 0.32, 0.14), Vector3(0.28, 0.0, 0.12))
+		gkit.box(Vector3(0.17, 0.17, 0.03), Vector3(0.03, 1.13, -0.345), Color(0.10, 0.06, 0.04), Vector3(0.28, 0.0, 0.12))
+		gkit.box(Vector3(0.07, 0.58, 0.05), Vector3(0.24, 1.47, -0.30), Color(0.35, 0.20, 0.10), Vector3(0.28, 0.0, -0.55))
+		gkit.commit(_guitar, 0.55, 0.0, true, "GuitarMesh")
 
 
 ## Head, face, hair / headwear. Front of the face is local -Z.
@@ -320,6 +365,32 @@ func _add_police_cap(body: MeshKit, hair: Color) -> void:
 	body.box(Vector3(0.272, 0.028, 0.272), Vector3(0.0, 1.918, 0.012), navy.lightened(0.08))
 
 
+## Raise/lower the rain umbrella. Returns false when this ped has none
+## (cops), so the manager can count how many are actually up.
+func set_umbrella(on: bool) -> bool:
+	if _umbrella == null:
+		return false
+	_umbrella_on = on
+	_umbrella.visible = on and not _down
+	return true
+
+
+func set_busking(on: bool) -> void:
+	_busking = on
+
+
+func has_guitar() -> bool:
+	return _guitar != null
+
+
+func has_bag() -> bool:
+	return _bag != null
+
+
+func umbrella_up() -> bool:
+	return _umbrella_on and _umbrella != null
+
+
 func knock_down() -> void:
 	_down = true
 
@@ -349,6 +420,8 @@ func animate(delta: float, speed: float, fighting: bool, punch_t: float, down: b
 	var idle_amp: float = (1.0 - _move_blend) * (1.0 - _down_blend)
 	_root.position.y = _down_blend * 0.26 + sin(_time * 2.1) * 0.008 * idle_amp
 	_root.rotation.x = _down_blend * 1.42
+	if _umbrella != null:
+		_umbrella.visible = _umbrella_on and not _down
 	if _down:
 		var down_blend: float = clampf(8.0 * delta, 0.0, 1.0)
 		_arm_l.rotation.x = lerp_angle(_arm_l.rotation.x, 0.35, down_blend)
@@ -393,6 +466,14 @@ func animate(delta: float, speed: float, fighting: bool, punch_t: float, down: b
 		arm_r_target = lerpf(arm_r_target, 2.72 - shake, _hands_up_blend)
 		arm_l_z = lerpf(arm_l_z, -0.30, _hands_up_blend)
 		arm_r_z = lerpf(arm_r_z, 0.30, _hands_up_blend)
+	if _busking and not _down and not fighting and not panic:
+		# strumming right arm over the guitar body
+		arm_r_target = 0.9 + sin(_time * 8.5) * 0.2
+		arm_r_z = 0.10
+	if _umbrella_on and not fighting and not panic and _hands_up_blend < 0.05:
+		# right arm up holding the umbrella shaft
+		arm_r_target = 2.3
+		arm_r_z = 0.15
 	var blend: float = clampf(16.0 * delta, 0.0, 1.0)
 	_arm_l.rotation.x = lerp_angle(_arm_l.rotation.x, arm_l_target, blend)
 	_arm_r.rotation.x = lerp_angle(_arm_r.rotation.x, arm_r_target, blend)

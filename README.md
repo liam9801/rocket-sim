@@ -651,12 +651,17 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
 - **Weather** - rain, drizzle, overcast and clear skies. The game starts on a
   clear, sunny morning (dry roads); press Y or use RAIN to cycle to overcast,
   drizzle or rain. Rain adds camera-following
-  streaks, thicker grey fog, darker light, wet-road puddles, a procedural rain
-  sound and less tyre grip on wet asphalt.
+  streaks, thicker grey fog, darker light, wet-road puddles, expanding
+  raindrop rings on the harbour, a procedural rain sound and less tyre grip
+  on wet asphalt. Heavy rain brings lightning flashes with a distant
+  thunder rumble, pedestrians put up umbrellas, and when the rain clears
+  over still-wet roads a rainbow arcs opposite the sun.
 - **Atmosphere** - procedural sky (sun, halo, drifting fBm clouds, stars), a
   full day/night cycle, a cool moon light at night (no shadows), fog, ACES
   tonemapping, glow, and a speed-reactive post pass with radial blur and
-  chromatic aberration. The daytime picture is richer: a little more
+  chromatic aberration. Clear nights occasionally streak with a shooting
+  star, and a few faulty street lamps sputter and buzz after dark (their
+  pools flicker with the lens). The daytime picture is richer: a little more
   saturation (1.14, up from 1.10), slightly more contrast and a stronger
   glow on sunlit edges. After dark the street lamps come on with warm pools
   of light on the roads, and shop windows light the footpaths.
@@ -684,8 +689,8 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   rumble and a wobbling squeal that rises with slip. All sound effects are
   generated in code too (`scripts/core/sfx.gd`): crashes, gunshots per weapon,
   reloads, shell casings, holster, hits, footsteps on foot, tyre scrub,
-  splashes, doors, cash, sirens, and radio squelch bursts. No audio files are
-  shipped.
+  splashes, doors, cash, sirens, radio squelch bursts, thunder, foghorns,
+  gull cries, busker plucks and church bells. No audio files are shipped.
 - **Save game** - Liam's cash, health, Zombiks, weapons and ammo, car,
   position, time, weather and mission progress autosave every 30 seconds
   (and on mission rewards, robberies and when the app loses focus), and
@@ -693,9 +698,15 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
 - **Pay'n'Spray respray and mod shop** - a pink-canopy bay off Bay Street:
   pull in, stop and press interact to repaint and repair for $250 and
   clear your wanted level. While stopped in the bay, **Pause > MOD SHOP**
-  fits three-level engine, grip-and-brakes and armour upgrades to the car
-  you're sitting in (kept per car and saved). Squeezing past moving
-  traffic at speed without touching it pays a $20 near-miss bonus.
+  fits three-level engine, grip-and-brakes, armour and neon underglow
+  upgrades to the car you're sitting in (kept per car and saved). Squeezing
+  past moving traffic at speed without touching it pays a $20 near-miss
+  bonus.
+- **Stunt bonuses** - hold a fast sideways slide to bank drift cash
+  ($12 + $14 per second held), launch off crests for big-air money ($25
+  plus $15 per extra 0.4 s airborne), and chain repeated drifts and near
+  misses within 5 s of each other for multipliers up to x5 (drift payouts
+  cap at $360, near misses at $100).
 - **More jobs** - after Meet Ishaan, talk to him again for Courier (a timed
   parcel run to GYG), then the Big Score: rob a store, lose the cops and
   hand Finn & Oscar their cut for $1,200. Robbed tills refill after ten
@@ -720,6 +731,14 @@ at the top centre of the screen so it leaves the buttons free; tap PHONE again
   straw, dirt and gravel. Building glass gets sky reflection. The desktop look
   pass adds a gentle filmic grade, cool shadows, warm highlights, fine grain
   and a soft vignette. Every shader keeps a cheap Low path for iPad.
+- **A living port** - a hot-air balloon circles the bay, wind turbines spin
+  west of Bay Street (faster in the rain), a lighthouse sweeps its beam
+  after dark and a ferry runs the shore route sounding its foghorn at each
+  turn. On the ground: pigeons scatter in the plaza (beside a busker, a
+  hotdog cart and a ginger cat on the wall), shoppers carry bags, steam
+  breathes from street grates, roadworks cone tapers close off lanes, and
+  the beach fills with umbrellas, towels and sunbathers. At night a
+  foghorn rolls over the water; at noon and six the church bell strikes.
 
 ## Project layout
 
@@ -828,11 +847,17 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   scales per field, and puddles reuse the broad tap); High asphalt uses four
   taps instead of up to nine hash-noise calls in the wet (eight when dry); the
   atlas has mipmaps, so distant grain blends instead of shimmering; water
-  stops as soon as a pixel is on land; rain is 320 (Low) / 520 (Balanced) / 900 (High) drops; anisotropic filtering is 1x. The sky
+  stops as soon as a pixel is on land; rain is 320 (Low) / 520 (Balanced) / 900 (High) drops; anisotropic filtering is 4x. The sky
   controller only pushes wetness and night changes to the world shaders when
   they actually change, instead of every frame. Glow renders two blur levels
   instead of three (weight moved to the two tighter levels), and the sun
-  shadow atlas is 2048 on touch devices (4096 on desktop).
+  shadow atlas follows the tier (1024 Low / 2048 Balanced / 4096 High).
+- **Living light and weather.** Drifting cloud shadows slide across roads
+  and grass with the cloud cover; expanding raindrop rings dent the harbour
+  water while it rains; lamp pools brighten on wet asphalt and rooftops
+  darken and turn glossy when wet; cat's-eye reflector studs (warm white
+  down the centre line, amber at the edges) shine in the lamp glow layer
+  after dark.
 - **Merged chunk meshes.** Each chunk draws at most 4 surfaces (roads, flat
   ground, buildings, and the additive lamp glow where the chunk has lamps);
   the old chunk-edge parapet strips are gone (flat roofs now carry their own
@@ -865,7 +890,9 @@ asphalt shaders did too much work per pixel), so the big wins are there:
   run at about 20 Hz / 5 Hz per vehicle instead of every physics tick, and
   pedestrians re-check their footpath side at about 5 Hz, which frees CPU
   for the frame budget. Base 3D render scale is 55 % on Low, 66 % on touch
-  Balanced and 78 % on touch High (100 % on desktop High); MSAA stays off.
+  Balanced and 78 % on touch High (100 % on desktop High); FXAA runs at every tier and MSAA is
+  tier-gated (off on Low, 2x on desktop Balanced and touch High, 4x on
+  desktop High).
 - **Slower UI.** Speedometer, status card, crosshair and popups redraw at
   6-25 Hz instead of every frame, and the HUD text labels refresh 10 times a
   second instead of building new strings every frame. The corner minimap no
@@ -882,7 +909,8 @@ asphalt shaders did too much work per pixel), so the big wins are there:
 The in-game **QUALITY: LOW / BALANCED / HIGH** option (pause menu or GFX
 touch button) cycles all of this at runtime. An iPad or phone starts on
 Balanced, locked at 30 FPS, the first time; desktop starts on High.
-The renderer is the Mobile one with MSAA off and no volumetric effects. For
+The renderer is the Mobile one with no volumetric effects; FXAA is
+always on and MSAA follows the quality tier. For
 speed: traffic cars, police cars, boats, Liam's house and shops are each
 merged into one vertex-coloured mesh per object (`MeshKit`); pedestrians use
 5 merged parts with limb shadows off.

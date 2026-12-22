@@ -19,6 +19,7 @@ uniform float wave_strength = 0.45;
 uniform float foam_amount = 0.55;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
+uniform float rain_rings : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 
@@ -30,6 +31,30 @@ vec2 wave_grad(vec2 p, float t) {
 	g += vec2(cos((p.x + p.y * 0.7) * 0.34 + t * 1.9)) * vec2(1.0, 0.7) * 0.28;
 	g += vec2(cos((p.x * 0.8 - p.y) * 0.57 - t * 2.4)) * vec2(0.8, -1.0) * 0.16;
 	return g;
+}
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(234.34, 435.345));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+// One expanding raindrop ring in a hashed cell (~0.7 m at the call site):
+// a raised rim that grows and fades over its life. Sampled three times for
+// a cheap gradient that dents the wave normal, so rings catch the sun and
+// the fresnel like real ripples.
+float ring_height(vec2 p, float t) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	float h = hash21(cell);
+	if (h < 0.45) {
+		return 0.0;
+	}
+	float life = fract(t * (0.55 + h * 0.5) + h * 17.0);
+	vec2 c = vec2(hash21(cell + 19.19), hash21(cell + 7.31)) * 0.6 + 0.2;
+	float d = length(f - c);
+	float ring = 1.0 - smoothstep(0.0, 0.10 + life * 0.12, abs(d - life * 0.48));
+	return ring * (1.0 - life) * smoothstep(0.45, 0.8, h);
 }
 
 void vertex() {
@@ -82,6 +107,19 @@ void fragment() {
 		float amp = 0.065 * wave_strength;
 		n = normalize(vec3(-wg.x * amp, 1.0, -wg.y * amp));
 	}
+	// Raindrop rings dent the normal and glint where the rim catches light.
+	// Only while it actually rains (rain_rings driven by SkyController).
+	float ring_glint = 0.0;
+	if (rain_rings > 0.01 && low_detail < 0.5) {
+		vec2 rp = world_pos.xz * 1.35;
+		float e = 0.12;
+		float h0 = ring_height(rp, t);
+		float hx = ring_height(rp + vec2(e, 0.0), t);
+		float hz = ring_height(rp + vec2(0.0, e), t);
+		vec2 rg = vec2(hx - h0, hz - h0) / e;
+		n = normalize(n + vec3(-rg.x, 0.0, -rg.y) * 0.55 * rain_rings);
+		ring_glint = clamp(h0, 0.0, 1.0) * rain_rings;
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	float ndv = clamp(dot(NORMAL, normalize(VIEW)), 0.0, 1.0);
 	float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
@@ -109,6 +147,7 @@ void fragment() {
 	body = mix(body, refl, fresnel * mix(0.35, 0.62, 1.0 - low_detail));
 
 	ALBEDO = mix(body, vec3(0.88, 0.93, 0.95) * mix(1.0, 0.55, night), foam);
+	ALBEDO += vec3(0.06, 0.07, 0.08) * ring_glint * (1.0 - foam);
 	float rough = mix(0.20, 0.045, clamp(depth / 24.0, 0.0, 1.0));
 	if (low_detail < 0.5) {
 		rough = mix(rough, rough * 0.55, fresnel);
@@ -118,5 +157,5 @@ void fragment() {
 	SPECULAR = 0.80;
 	METALLIC = 0.0;
 	ALPHA = mix(alpha, 1.0, clamp(depth / 6.0, 0.0, 1.0));
-	EMISSION = vec3(0.75, 0.85, 0.9) * foam * mix(0.30, 0.12, night);
+	EMISSION = vec3(0.75, 0.85, 0.9) * foam * mix(0.30, 0.12, night) + vec3(0.45, 0.55, 0.60) * ring_glint * 0.10 * (1.0 - night * 0.4);
 }

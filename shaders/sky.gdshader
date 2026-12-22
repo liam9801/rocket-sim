@@ -16,6 +16,8 @@ uniform float cloud_amount : hint_range(0.0, 1.0) = 0.42;
 uniform float cloud_sharpness : hint_range(0.0, 1.0) = 0.5;
 uniform float cloud_speed = 0.0035;
 uniform float star_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float rainbow : hint_range(0.0, 1.0) = 0.0;
+uniform float shooting : hint_range(0.0, 1.0) = 0.0;
 uniform float low_detail : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
@@ -109,6 +111,26 @@ void sky() {
 		col += vec3(0.30, 0.40, 0.62) * pow(clamp(md, 0.0, 1.0), 220.0) * 0.42 * moon_amount;
 	}
 
+	// Rainbow opposite the sun once the rain clears: primary bow at
+	// 42 degrees with the spectrum across it, faint secondary at 51
+	// degrees with the colours reversed.
+	if (rainbow > 0.01 && LIGHT0_ENABLED) {
+		float ang = acos(clamp(dot(dir, -sun_dir), -1.0, 1.0));
+		float horizon_fade = smoothstep(-0.02, 0.12, dir.y);
+		vec3 spec = vec3(
+			smoothstep(0.05, 0.0, abs(ang - 0.754)),
+			smoothstep(0.05, 0.0, abs(ang - 0.733)),
+			smoothstep(0.05, 0.0, abs(ang - 0.712)));
+		float band_p = smoothstep(0.045, 0.0, abs(ang - 0.733));
+		col += spec * band_p * rainbow * 0.20 * horizon_fade;
+		vec3 spec_s = vec3(
+			smoothstep(0.055, 0.0, abs(ang - 0.869)),
+			smoothstep(0.055, 0.0, abs(ang - 0.890)),
+			smoothstep(0.055, 0.0, abs(ang - 0.911)));
+		float band_s = smoothstep(0.05, 0.0, abs(ang - 0.890));
+		col += spec_s * band_s * rainbow * 0.06 * horizon_fade;
+	}
+
 	if (up > 0.003 && cloud_amount > 0.01) {
 		vec2 base = dir.xz / (up + 0.10);
 		vec2 uv = base * 0.22 + vec2(TIME * cloud_speed, TIME * cloud_speed * 0.35);
@@ -166,6 +188,27 @@ void sky() {
 		if (low_detail < 0.5) {
 			float band = vnoise(vec2(dir.x * 1.9 + dir.y * 1.1, dir.z * 1.9 - dir.y * 0.7) * 2.3);
 			col += vec3(0.20, 0.26, 0.42) * smoothstep(0.50, 0.88, band) * star_amount * 0.20 * smoothstep(0.05, 0.40, up);
+		}
+	}
+
+	// Occasional shooting star on clear nights: a bright head sweeps a
+	// short streak across a hashed patch of sky every ~9 seconds.
+	if (shooting > 0.01 && low_detail < 0.5 && up > 0.05) {
+		float cycle = TIME / 9.0;
+		float seg = floor(cycle);
+		float frac = fract(cycle);
+		float hseg = hash21(vec2(seg, 7.7));
+		if (hseg > 0.45) {
+			vec2 mdir = normalize(vec2(0.85, 0.4));
+			vec2 sorigin = vec2(hseg * 9.0 - 4.5, fract(hseg * 7.31) * 5.0 - 2.5);
+			vec2 sp = dir.xz / (up + 0.24);
+			vec2 rel = sp - sorigin;
+			float u: float = dot(rel, mdir);
+			float lat: float = abs(dot(rel, vec2(-mdir.y, mdir.x)));
+			float head: float = frac * 6.0;
+			float streak: float = smoothstep(0.055, 0.0, lat) * smoothstep(0.5, 0.0, head - u) * step(0.0, u) * step(u, head);
+			float fade: float = (1.0 - frac) * smoothstep(0.0, 0.06, frac);
+			col += vec3(0.90, 0.95, 1.0) * streak * fade * shooting * 2.4;
 		}
 	}
 
