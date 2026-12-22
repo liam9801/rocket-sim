@@ -1642,6 +1642,11 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 				kit.box(Vector3(0.09, 0.55, 0.09), Vector3(bx_b, top_y - 0.28, -half_len - 0.16), dark)
 			kit.box(Vector3(1.66, 0.09, 0.09), Vector3(0.0, top_y - 0.02, -half_len - 0.16), dark)
 			kit.box(Vector3(1.66, 0.08, 0.08), Vector3(0.0, top_y - 0.52, -half_len - 0.16), dark)
+			if randf() < 0.6:
+				for sx_sp: float in [-0.45, 0.45]:
+					kit.cylinder(0.095, 0.09, Vector3(sx_sp, top_y + 0.10, -half_len - 0.18), dark, 10, Vector3(PI * 0.5, 0.0, 0.0))
+					kit.cylinder(0.075, 0.02, Vector3(sx_sp, top_y + 0.10, -half_len - 0.24), Color(0.92, 0.88, 0.70), 10, Vector3(PI * 0.5, 0.0, 0.0))
+				body.set_meta("spotlights", true)
 			body.set_meta("bullbar", true)
 		body.set_meta("ute_tray", true)
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
