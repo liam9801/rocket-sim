@@ -210,6 +210,9 @@ var pipevent_count: int = 0
 ## Butterfly roofs and rear decks.
 var butterfly_count: int = 0
 var deck_count: int = 0
+## Arched windows and door lanterns.
+var archwin_count: int = 0
+var lantern_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1184,6 +1187,15 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_flat_quad(p_in_l, p_in_r, p_out_r, p_out_l, color.darkened(0.22), Vector3.UP)
 			_flat_quad(p_out_l, p_out_r, p_out_r + Vector3(0.0, -0.14, 0.0), p_out_l + Vector3(0.0, -0.14, 0.0), color.darkened(0.30), Vector3(f_nrm.x, 0.0, f_nrm.y))
 			hood_count += 1
+		# Wall lanterns flanking the front door: dark lantern
+		# boxes with warm glass cores.
+		if _hash01(b.center + Vector2(66.6, 38.3)) < 0.5:
+			var dr_c: Vector2 = fmid + fdir * (path_side * f_len * 0.16) + f_nrm * 0.14
+			for ln_s in [-0.62, 0.62]:
+				var ln_c: Vector2 = dr_c + fdir * ln_s
+				_prop_box(Vector3(ln_c.x, 2.12, ln_c.y), Vector3(0.16, 0.26, 0.16), fyaw, Color(0.16, 0.16, 0.17))
+				_prop_box(Vector3(ln_c.x, 2.12, ln_c.y), Vector3(0.10, 0.17, 0.10), fyaw, Color(0.95, 0.85, 0.58))
+			lantern_count += 1
 		# Rear timber deck off the back door: planked slab on
 		# stub legs with two steps down to the lawn.
 		if _hash01(b.center + Vector2(83.5, 21.4)) < 0.40:
@@ -1276,6 +1288,33 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_edge_pt(f_a, fdir_s, f_nrm, s_sc + pitch_s * 0.44, 1.05, 2.90), _edge_pt(f_a, fdir_s, f_nrm, s_sc - pitch_s * 0.44, 1.05, 2.90),
 				sc_s.darkened(0.18), Vector3(f_nrm.x, 0.0, f_nrm.y))
 			shopawn_count += 1
+	# Arched feature window centred on civic frontages: pale
+	# stone surround with a dark glazed arch head.
+	if f_found and b.kind == 4 and height >= 10.0 and f_len >= 8.0 and _hash01(b.center + Vector2(44.9, 12.6)) < 0.5:
+		var fdir_w: Vector2 = (f_b - f_a).normalized()
+		var sc_w: float = f_len * 0.5
+		var y1_w: float = height * 0.42
+		var y2_w: float = y1_w + 2.6
+		var frame_w: Color = Color(0.78, 0.75, 0.70)
+		var glass_w: Color = Color(0.13, 0.17, 0.22)
+		_flat_quad(
+			_edge_pt(f_a, fdir_w, f_nrm, sc_w - 0.98, 0.06, y1_w - 0.15), _edge_pt(f_a, fdir_w, f_nrm, sc_w + 0.98, 0.06, y1_w - 0.15),
+			_edge_pt(f_a, fdir_w, f_nrm, sc_w + 0.98, 0.06, y2_w), _edge_pt(f_a, fdir_w, f_nrm, sc_w - 0.98, 0.06, y2_w),
+			frame_w, Vector3(f_nrm.x, 0.0, f_nrm.y))
+		_flat_quad(
+			_edge_pt(f_a, fdir_w, f_nrm, sc_w - 0.80, 0.09, y1_w), _edge_pt(f_a, fdir_w, f_nrm, sc_w + 0.80, 0.09, y1_w),
+			_edge_pt(f_a, fdir_w, f_nrm, sc_w + 0.80, 0.09, y2_w), _edge_pt(f_a, fdir_w, f_nrm, sc_w - 0.80, 0.09, y2_w),
+			glass_w, Vector3(f_nrm.x, 0.0, f_nrm.y))
+		for seg_w in range(7):
+			var a0_w: float = PI * float(seg_w) / 7.0
+			var a1_w: float = PI * float(seg_w + 1) / 7.0
+			_flat_tri(
+				_edge_pt(f_a, fdir_w, f_nrm, sc_w, 0.06, y2_w), _edge_pt(f_a, fdir_w, f_nrm, sc_w - cos(a0_w) * 0.98, 0.06, y2_w + sin(a0_w) * 0.98), _edge_pt(f_a, fdir_w, f_nrm, sc_w - cos(a1_w) * 0.98, 0.06, y2_w + sin(a1_w) * 0.98),
+				frame_w, Vector3(f_nrm.x, 0.0, f_nrm.y))
+			_flat_tri(
+				_edge_pt(f_a, fdir_w, f_nrm, sc_w, 0.09, y2_w), _edge_pt(f_a, fdir_w, f_nrm, sc_w - cos(a0_w) * 0.80, 0.09, y2_w + sin(a0_w) * 0.80), _edge_pt(f_a, fdir_w, f_nrm, sc_w - cos(a1_w) * 0.80, 0.09, y2_w + sin(a1_w) * 0.80),
+				glass_w, Vector3(f_nrm.x, 0.0, f_nrm.y))
+		archwin_count += 1
 	# Fire escape down the front of older tall warehouses: landing
 	# balcony at each floor with a tread stair zigzagging between.
 	if f_found and b.kind == 2 and height >= 7.0 and f_len >= 9.0 and _hash01(b.center + Vector2(73.7, 39.7)) < 0.55:
