@@ -1718,6 +1718,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.box(Vector3(0.07, 0.24, 0.07), Vector3(sx_sp2, top_y + 0.10, half_len - 0.30), dark)
 		kit.box(Vector3(1.45, 0.06, 0.35), Vector3(0.0, top_y + 0.24, half_len - 0.32), paint.darkened(0.15), Vector3(0.18, 0.0, 0.0))
 		body.set_meta("spoiler", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		kit.box(Vector3(1.46, 0.20, 0.10), Vector3(0.0, cabin_y + cabin_h * 0.40, cabin_z - cabin_len * 0.5 - 0.01), Color(0.08, 0.09, 0.11))
+		body.set_meta("tint_strip", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
