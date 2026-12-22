@@ -1780,6 +1780,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for lx_lc2: float in [-0.58, 0.58]:
 			kit.box(Vector3(0.44, 0.20, 0.05), Vector3(lx_lc2, body_y + 0.06, -half_len - 0.04), Color(0.16, 0.17, 0.19))
 		body.set_meta("lamp_covers", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		for vx_v2: float in [-0.76, 0.76]:
+			kit.box(Vector3(0.05, 0.11, cabin_len - 0.55), Vector3(vx_v2, cabin_y + cabin_h * 0.30, cabin_z), Color(0.10, 0.11, 0.12), Vector3(0.0, 0.0, 0.35 * signf(vx_v2)))
+		body.set_meta("window_visors", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
