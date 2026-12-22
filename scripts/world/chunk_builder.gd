@@ -227,6 +227,8 @@ var hump_count: int = 0
 ## Painted bike and bus lanes.
 var bikelane_count: int = 0
 var buslane_count: int = 0
+## Median strips with shrubs.
+var median_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -325,6 +327,34 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 			var bus_col: Color = Color(0.55, 0.25, 0.20)
 			_ribbon(flat_st, pts, ys, half - 4.6, half - 1.6, lift + 0.018, bus_col)
 			buslane_count += 1
+		if road.width >= 11.0 and road.road_class >= 4 and not road.is_bridge:
+			var med_col: Color = Color(0.62, 0.61, 0.58)
+			var med_y: float = lift + 0.09
+			var trav_m: float = 0.0
+			var next_shrub: float = 7.0
+			for mi in range(pts.size() - 1):
+				var ma: Vector2 = pts[mi]
+				var mb: Vector2 = pts[mi + 1]
+				var seg_m: float = ma.distance_to(mb)
+				if seg_m < 0.01:
+					continue
+				var mdir: Vector2 = (mb - ma) / seg_m
+				var mperp: Vector2 = Vector2(-mdir.y, mdir.x)
+				var ya_m: float = med_y + (ys[mi] if ys.size() == pts.size() else 0.0)
+				var yb_m: float = med_y + (ys[mi + 1] if ys.size() == pts.size() else 0.0)
+				var mmid: Vector2 = (ma + mb) * 0.5
+				if not _near_other_road(mmid, road, 11.0):
+					_quad(flat_st, Vector3(ma.x - mperp.x * 0.9, ya_m, ma.y - mperp.y * 0.9), Vector3(ma.x + mperp.x * 0.9, ya_m, ma.y + mperp.y * 0.9), Vector3(mb.x + mperp.x * 0.9, yb_m, mb.y + mperp.y * 0.9), Vector3(mb.x - mperp.x * 0.9, yb_m, mb.y - mperp.y * 0.9), Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, med_col)
+					median_count += 1
+				while next_shrub < trav_m + seg_m:
+					var tt_m: float = (next_shrub - trav_m) / seg_m
+					var sp_m: Vector2 = ma.lerp(mb, tt_m)
+					if not _near_other_road(sp_m, road, 10.0):
+						var sy_m: float = lerpf(ya_m, yb_m, tt_m)
+						var shrub_col: Color = Color(0.30, 0.48, 0.24).darkened(_noise01(sp_m.x * 0.31, sp_m.y * 0.31) * 0.25)
+						_prop_box(Vector3(sp_m.x, sy_m + 0.34, sp_m.y), Vector3(1.05, 0.68, 1.05), atan2(-mdir.y, mdir.x), shrub_col)
+					next_shrub += 14.0
+				trav_m += seg_m
 		if road.is_bridge:
 			# low concrete barriers along the deck
 			_wall(flat_st, pts, ys, half - 0.15, ROAD_Y + 0.2, ROAD_Y + 1.0, Color(0.60, 0.59, 0.57), false)
@@ -2472,6 +2502,20 @@ func _build_parked_cars(road: RoadData, chunk_rect: Rect2, road_index: int) -> v
 				_prop_box(cen + gh_off + Vector3(0.0, 0.88, 0.0), Vector3(2.1, 0.48, 1.60), yaw_c, Color(0.13, 0.16, 0.20))
 				parkedcar_count += 1
 		offs += 26.0
+
+
+## True when some other road passes within `dist` of the point
+## (used to leave gaps in medians at junctions).
+func _near_other_road(pnt: Vector2, own: RoadData, dist: float) -> bool:
+	var ids: Array[int] = _world.roads_in_radius(pnt, dist + 20.0, 14)
+	for rid: int in ids:
+		var r2: RoadData = _world.roads[rid]
+		if r2 == null or r2 == own:
+			continue
+		var hit: Dictionary = r2.closest_point(pnt)
+		if float(hit.get("distance", 999.0)) < dist:
+			return true
+	return false
 
 
 ## Speed humps across local streets: alternating yellow and
