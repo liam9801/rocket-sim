@@ -320,6 +320,8 @@ var _works_t: float = 0.0
 var _cyclists: Array[Dictionary] = []
 var _wrong_way_t: float = 0.0
 var _wrong_way_shown: bool = false
+var _photo_filter: int = 0
+var _photo_filter_names: Array[String] = ["Normal", "Vivid", "Mono", "Noir"]
 var _glasshouse_t: float = 0.0
 var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
@@ -1628,6 +1630,7 @@ func _toggle_photo_mode() -> void:
 
 func _exit_photo_mode() -> void:
 	_photo_mode = false
+	_apply_photo_filter(0)
 	if _photo_cam != null:
 		_photo_cam.current = false
 	if in_vehicle and camera_rig != null:
@@ -1680,6 +1683,9 @@ func _handle_photo_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_cycle_photo_filter()
+			get_viewport().set_input_as_handled()
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_photo_dist = clampf(_photo_dist * 0.9, _photo_min_dist(), 60.0)
 			get_viewport().set_input_as_handled()
@@ -8441,6 +8447,40 @@ func _update_wrong_way(delta: float) -> void:
 		_wrong_way_shown = false
 
 
+## Photo-mode colour filters: Normal / Vivid / Mono / Noir,
+## applied through the environment adjustments while the
+## photo camera is up (middle-click cycles, exit clears).
+func _apply_photo_filter(idx: int) -> void:
+	_photo_filter = clampi(idx, 0, 3)
+	if sky_controller == null or sky_controller.environment == null:
+		return
+	var env: Environment = sky_controller.environment
+	match _photo_filter:
+		1:
+			env.adjustment_enabled = true
+			env.adjustment_brightness = 1.02
+			env.adjustment_contrast = 1.12
+			env.adjustment_saturation = 1.35
+		2:
+			env.adjustment_enabled = true
+			env.adjustment_brightness = 1.0
+			env.adjustment_contrast = 1.15
+			env.adjustment_saturation = 0.0
+		3:
+			env.adjustment_enabled = true
+			env.adjustment_brightness = 0.92
+			env.adjustment_contrast = 1.30
+			env.adjustment_saturation = 0.25
+		_:
+			env.adjustment_enabled = false
+
+
+func _cycle_photo_filter() -> void:
+	_apply_photo_filter((_photo_filter + 1) % 4)
+	if hud != null:
+		hud.show_toast("Filter: %s" % _photo_filter_names[_photo_filter])
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -10139,6 +10179,18 @@ func _selftest_tick(delta: float) -> void:
 							_update_cyclists(1.0)
 						cycmove_ok = cyn0.global_position.distance_to(cy_p0) > 2.0
 				wrongway_ok = _wrong_way_check(3.0, 10.0, false) and not _wrong_way_check(-3.0, 10.0, false) and _wrong_way_check(0.0, -8.0, true) and not _wrong_way_check(3.0, 2.0, false)
+				var sweeper_ok: bool = false
+				var photofilter_ok: bool = false
+				if traffic != null:
+					var sw_body: RigidBody3D = traffic._build_car(Color(0.30, 0.55, 0.28), 11)
+					sweeper_ok = sw_body != null and sw_body.get_node_or_null("Brush") != null and sw_body.has_meta("beacon_l_mat")
+					if sw_body != null:
+						sw_body.free()
+				if sky_controller != null and sky_controller.environment != null:
+					_apply_photo_filter(2)
+					photofilter_ok = sky_controller.environment.adjustment_enabled and sky_controller.environment.adjustment_saturation < 0.01 and _photo_filter == 2
+					_apply_photo_filter(0)
+					photofilter_ok = photofilter_ok and not sky_controller.environment.adjustment_enabled
 				var crashdetail_ok: bool = false
 				var doorpop_ok: bool = false
 				var lampdmg_ok: bool = false
@@ -10520,11 +10572,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok and dive_ok and twirl_ok and busqueue_ok and cross_ok and photo_ok and zombie_ok and kid_ok and foodqueue_ok and shelter_ok and temper_ok and rush_ok and overtake_ok and wetlive_ok and driftsmoke_ok and backfire_ok and furniture_ok and beam_ok and glare_ok and bundles_ok and bundlecol_ok and ramps_ok and shopfront_ok and npcfx_ok and npcsmoke_ok and gunpanic_ok and brakeheat_ok and cafe_ok and driftcam_ok and driftamt_ok and paintpat_ok and festoon_ok and tramlamp_ok and ripple_ok and site_ok and delivery_ok and flashlight_ok and flame_ok and brakedust_ok and limiter_ok and brakepool_ok and works_ok and cyclist_ok and cycmove_ok and wrongway_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s dive=%s twirl=%s busqueue=%s cross=%s photo=%s zombie=%s kid=%s foodqueue=%s shelter=%s temper=%s rush=%s overtake=%s wetlive=%s driftsmoke=%s backfire=%s furniture=%s beam=%s glare=%s bundles=%s bundlecol=%s ramps=%s shops=%s npcfx=%s npcsmoke=%s gunpanic=%s brakeheat=%s cafe=%s driftcam=%s driftamt=%s paintpat=%s festoon=%s tramlamp=%s ripple=%s site=%s delivery=%s flashlight=%s flame=%s brakedust=%s limiter=%s brakepool=%s works=%s cyclist=%s cycmove=%s wrongway=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok and dive_ok and twirl_ok and busqueue_ok and cross_ok and photo_ok and zombie_ok and kid_ok and foodqueue_ok and shelter_ok and temper_ok and rush_ok and overtake_ok and wetlive_ok and driftsmoke_ok and backfire_ok and furniture_ok and beam_ok and glare_ok and bundles_ok and bundlecol_ok and ramps_ok and shopfront_ok and npcfx_ok and npcsmoke_ok and gunpanic_ok and brakeheat_ok and cafe_ok and driftcam_ok and driftamt_ok and paintpat_ok and festoon_ok and tramlamp_ok and ripple_ok and site_ok and delivery_ok and flashlight_ok and flame_ok and brakedust_ok and limiter_ok and brakepool_ok and works_ok and cyclist_ok and cycmove_ok and wrongway_ok and sweeper_ok and photofilter_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s dive=%s twirl=%s busqueue=%s cross=%s photo=%s zombie=%s kid=%s foodqueue=%s shelter=%s temper=%s rush=%s overtake=%s wetlive=%s driftsmoke=%s backfire=%s furniture=%s beam=%s glare=%s bundles=%s bundlecol=%s ramps=%s shops=%s npcfx=%s npcsmoke=%s gunpanic=%s brakeheat=%s cafe=%s driftcam=%s driftamt=%s paintpat=%s festoon=%s tramlamp=%s ripple=%s site=%s delivery=%s flashlight=%s flame=%s brakedust=%s limiter=%s brakepool=%s works=%s cyclist=%s cycmove=%s wrongway=%s sweeper=%s photofilter=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), str(dive_ok), str(twirl_ok), str(busqueue_ok), str(cross_ok), str(photo_ok), str(zombie_ok), str(kid_ok), str(foodqueue_ok), str(shelter_ok), str(temper_ok), str(rush_ok), str(overtake_ok), str(wetlive_ok), str(driftsmoke_ok), str(backfire_ok), str(furniture_ok), str(beam_ok), str(glare_ok), str(bundles_ok), str(bundlecol_ok), str(ramps_ok), str(shopfront_ok), str(npcfx_ok), str(npcsmoke_ok), str(gunpanic_ok), str(brakeheat_ok), str(cafe_ok), str(driftcam_ok), str(driftamt_ok), str(paintpat_ok), str(festoon_ok), str(tramlamp_ok), str(ripple_ok), str(site_ok), str(delivery_ok), str(flashlight_ok), str(flame_ok), str(brakedust_ok), str(limiter_ok), str(brakepool_ok), str(works_ok), str(cyclist_ok), str(cycmove_ok), str(wrongway_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), str(dive_ok), str(twirl_ok), str(busqueue_ok), str(cross_ok), str(photo_ok), str(zombie_ok), str(kid_ok), str(foodqueue_ok), str(shelter_ok), str(temper_ok), str(rush_ok), str(overtake_ok), str(wetlive_ok), str(driftsmoke_ok), str(backfire_ok), str(furniture_ok), str(beam_ok), str(glare_ok), str(bundles_ok), str(bundlecol_ok), str(ramps_ok), str(shopfront_ok), str(npcfx_ok), str(npcsmoke_ok), str(gunpanic_ok), str(brakeheat_ok), str(cafe_ok), str(driftcam_ok), str(driftamt_ok), str(paintpat_ok), str(festoon_ok), str(tramlamp_ok), str(ripple_ok), str(site_ok), str(delivery_ok), str(flashlight_ok), str(flame_ok), str(brakedust_ok), str(limiter_ok), str(brakepool_ok), str(works_ok), str(cyclist_ok), str(cycmove_ok), str(wrongway_ok), str(sweeper_ok), str(photofilter_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

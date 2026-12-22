@@ -613,6 +613,15 @@ func _physics_process(delta: float) -> void:
 			body.queue_free()
 			continue
 		_drive(entry, delta, _tick_frame)
+		if int(entry.get("style", 0)) == 11 and not bool(entry.get("parked", false)):
+			var bbody: RigidBody3D = entry["body"] as RigidBody3D
+			if bbody != null and is_instance_valid(bbody):
+				var brush3: MeshInstance3D = bbody.get_node_or_null("Brush") as MeshInstance3D
+				if brush3 != null:
+					brush3.rotate_object_local(Vector3.UP, delta * 9.0)
+					if float(entry.get("cur_speed", 0.0)) > 1.0 and randf() < delta * 2.5:
+						_ensure_traffic_fx()
+						_traffic_puff(brush3.global_position + Vector3(0.0, 0.15, 0.0), Vector3(randf_range(-0.4, 0.4), randf_range(0.3, 0.7), randf_range(-0.4, 0.4)), randf_range(0.25, 0.4), _fx_dust_mat, randf_range(0.4, 0.7), 1.8)
 		if bool(entry.get("dead", false)):
 			# A one-way dead end or a car lost to the water: retire it.
 			body.queue_free()
@@ -888,6 +897,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		style = 9  # ice-cream van
 	elif best_road.width >= 6.5 and randf() < 0.02:
 		style = 10  # fire truck
+	elif best_road.width >= 6.5 and randf() < 0.015:
+		style = 11  # street sweeper
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -902,6 +913,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.85  # ice-cream vans amble to the jingle
 	elif style == 10:
 		speed *= 0.92
+	elif style == 11:
+		speed *= 0.42  # sweepers crawl along the gutter
 	var temper: int = _temper_pick(randf())
 	speed *= _temper_speed(temper)
 	var lane: float = _lane_for(best_road)
@@ -1397,6 +1410,8 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		paint = Color(0.96, 0.76, 0.80)  # pastel pink ice-cream van
 	if style == 10:
 		paint = Color(0.78, 0.13, 0.10)  # fire-engine red
+	if style == 11:
+		paint = Color(0.30, 0.55, 0.28)  # council green
 
 	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck, 9 ice-cream van, 10 fire truck.
 	var length: float = 4.2
@@ -1478,6 +1493,16 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			cabin_y = 1.95
 			cabin_z = -1.20
 			wheel_r = 0.46
+		11:
+			length = 4.90
+			body_h = 0.95
+			body_y = 0.85
+			cabin_len = 3.90
+			cabin_h = 0.95
+			cabin_y = 1.55
+			cabin_z = 0.15
+			wheel_r = 0.36
+			wheel_base = 1.60
 			wheel_base = 3.40
 	# Collision follows the body length/height (vans are longer and taller).
 	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
@@ -1570,8 +1595,30 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for sz: float in [-wheel_base, wheel_base]:
 			kit.cylinder(wheel_r, 0.22, Vector3(sx, wheel_r, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
+	if style == 11:
+		# Sweeper gear: rear hopper tank, side skirts, beacon bar base.
+		kit.box(Vector3(1.9, 0.9, 2.2), Vector3(0.0, body_y + body_h * 0.5 + 0.55, length * 0.28), paint.darkened(0.15))
+		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(-1.0, 0.42, 0.2), dark)
+		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(1.0, 0.42, 0.2), dark)
+		kit.box(Vector3(1.2, 0.07, 0.3), Vector3(0.0, cabin_y + cabin_h + 0.04, cabin_z - cabin_len * 0.28), dark)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
+	if style == 11:
+		var brush_n2 := MeshInstance3D.new()
+		brush_n2.name = "Brush"
+		var brm2 := CylinderMesh.new()
+		brm2.top_radius = 0.26
+		brm2.bottom_radius = 0.26
+		brm2.height = 1.7
+		brm2.radial_segments = 10
+		brush_n2.mesh = brm2
+		var brmat: StandardMaterial3D = StandardMaterial3D.new()
+		brmat.albedo_color = Color(0.22, 0.20, 0.16)
+		brmat.roughness = 0.9
+		brush_n2.material_override = brmat
+		brush_n2.rotation.z = PI * 0.5
+		brush_n2.position = Vector3(0.0, 0.27, -half_len - 0.25)
+		body.add_child(brush_n2)
 	if style == 9:
 		var jp: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 		jp.stream = Sfx.stream("jingle")
@@ -1580,12 +1627,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		jp.unit_size = 6.0
 		body.add_child(jp)
 		body.set_meta("jingle", jp)
-	if style == 10:
+	if style == 10 or style == 11:
 		for sideb: float in [-1.0, 1.0]:
 			var bmat: StandardMaterial3D = StandardMaterial3D.new()
 			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			bmat.albedo_color = Color(1.0, 0.16, 0.10, 0.9) if sideb < 0.0 else Color(0.15, 0.35, 1.0, 0.9)
+			bmat.albedo_color = Color(1.0, 0.62, 0.10, 0.9) if style == 11 else (Color(1.0, 0.16, 0.10, 0.9) if sideb < 0.0 else Color(0.15, 0.35, 1.0, 0.9))
 			var binst: MeshInstance3D = MeshInstance3D.new()
 			var bm2: BoxMesh = BoxMesh.new()
 			bm2.size = Vector3(0.36, 0.17, 0.26)
