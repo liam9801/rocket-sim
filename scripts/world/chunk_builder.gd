@@ -173,6 +173,10 @@ var tank_count: int = 0
 ## Dormer windows and eave gutters on pitched roofs.
 var dormer_count: int = 0
 var gutter_count: int = 0
+## Carports, pergolas and garden sheds.
+var carport_count: int = 0
+var pergola_count: int = 0
+var shed_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1014,6 +1018,57 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			var tank_col: Color = Color(0.62, 0.68, 0.60) if _hash01(b.center + Vector2(3.3, 8.8)) < 0.5 else Color(0.58, 0.60, 0.62)
 			_roof_cyl(u, v, tcu2, tcv2, 0.85, 0.08, 1.72, 10, tank_col, tank_col.darkened(0.18))
 			tank_count += 1
+		# Carport at the front corner: four posts, flat roof, a simple
+		# car parked beneath and its own driveway slab to the street.
+		if f_len >= 8.0 and _hash01(b.center + Vector2(69.1, 41.7)) < 0.4:
+			var car_side: float = -1.0 if has_garage and gar_off > 0.0 else 1.0
+			var car_off: float = (f_len * 0.5 - 2.0) * car_side
+			var cp_c: Vector2 = fmid + fdir * car_off + f_nrm * 1.9
+			var cp3: Vector3 = Vector3(cp_c.x, 0.0, cp_c.y)
+			for px_c in [-2.3, 2.3]:
+				for pz_c in [-1.15, 1.15]:
+					var post_o: Vector3 = Vector3(cos(fyaw) * px_c + sin(fyaw) * pz_c, 0.0, -sin(fyaw) * px_c + cos(fyaw) * pz_c)
+					_prop_box(cp3 + post_o + Vector3(0.0, 1.15, 0.0), Vector3(0.10, 2.3, 0.10), fyaw, Color(0.42, 0.40, 0.37))
+			_prop_box(cp3 + Vector3(0.0, 2.36, 0.0), Vector3(5.1, 0.09, 2.7), fyaw, Color(0.58, 0.59, 0.60))
+			_prop_box(cp3 + Vector3(0.0, 0.22, 0.0), Vector3(4.3, 0.30, 1.78), fyaw, Color(0.08, 0.08, 0.09))
+			var car_cols_c: Array[Color] = [Color(0.55, 0.16, 0.14), Color(0.20, 0.32, 0.55), Color(0.75, 0.75, 0.73)]
+			var carport_car_col: Color = car_cols_c[int(wall_hash * 2.99) % 3]
+			_prop_box(cp3 + Vector3(0.0, 0.62, 0.0), Vector3(4.2, 0.55, 1.72), fyaw, carport_car_col)
+			_prop_box(cp3 + Vector3(0.0, 1.08, 0.0), Vector3(2.1, 0.48, 1.58), fyaw, Color(0.13, 0.16, 0.20))
+			var cdn1: Vector3 = Vector3(cp_c.x - fdir.x * 1.4 + f_nrm.x * -1.8, 0.145, cp_c.y - fdir.y * 1.4 + f_nrm.y * -1.8)
+			var cdn2: Vector3 = Vector3(cp_c.x + fdir.x * 1.4 + f_nrm.x * -1.8, 0.145, cp_c.y + fdir.y * 1.4 + f_nrm.y * -1.8)
+			var cdf1: Vector3 = cdn1 + fout3 * drive_len
+			var cdf2: Vector3 = cdn2 + fout3 * drive_len
+			_quad(flat_st, cdn1, cdf1, cdf2, cdn2, Vector3.UP, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, conc)
+			carport_count += 1
+		# Backyard pergola: posts, bearer beams and rafter slats over
+		# the patio behind the house.
+		if _hash01(b.center + Vector2(21.7, 83.9)) < 0.45:
+			var pg_c: Vector2 = rear_pt + fdir * 2.1 - f_nrm * 0.5
+			var pg3: Vector3 = Vector3(pg_c.x, 0.0, pg_c.y)
+			var timb: Color = Color(0.55, 0.42, 0.30)
+			for px_p in [-1.7, 1.7]:
+				for pz_p in [-1.3, 1.3]:
+					var ppost_o: Vector3 = Vector3(cos(fyaw) * px_p + sin(fyaw) * pz_p, 0.0, -sin(fyaw) * px_p + cos(fyaw) * pz_p)
+					_prop_box(pg3 + ppost_o + Vector3(0.0, 1.18, 0.0), Vector3(0.12, 2.36, 0.12), fyaw, timb.darkened(0.1))
+			for pz_b in [-1.3, 1.3]:
+				var beam_o: Vector3 = Vector3(sin(fyaw) * pz_b, 0.0, cos(fyaw) * pz_b)
+				_prop_box(pg3 + beam_o + Vector3(0.0, 2.42, 0.0), Vector3(3.9, 0.10, 0.13), fyaw, timb)
+			for sl_p in range(6):
+				var sl_o: float = -1.75 + float(sl_p) * 0.7
+				var slat_o: Vector3 = Vector3(cos(fyaw) * sl_o, 0.0, -sin(fyaw) * sl_o)
+				_prop_box(pg3 + slat_o + Vector3(0.0, 2.52, 0.0), Vector3(0.13, 0.06, 3.1), fyaw, timb.lightened(0.06))
+			pergola_count += 1
+		# Garden shed tucked at the back corner: pale body, flat cap
+		# and a door facing the house.
+		if _hash01(b.center + Vector2(53.3, 13.1)) < 0.4:
+			var sh_c2: Vector2 = rear_pt - fdir * 5.4 - f_nrm * 1.2
+			var sh3: Vector3 = Vector3(sh_c2.x, 0.0, sh_c2.y)
+			var shed_col: Color = Color(0.55, 0.62, 0.52) if wall_hash < 0.5 else Color(0.60, 0.61, 0.62)
+			_prop_box(sh3 + Vector3(0.0, 1.03, 0.0), Vector3(2.3, 2.06, 1.9), fyaw, shed_col)
+			_prop_box(sh3 + Vector3(0.0, 2.12, 0.0), Vector3(2.55, 0.14, 2.15), fyaw, Color(0.32, 0.33, 0.34))
+			_prop_box(sh3 + fout3 * 0.98 + Vector3(0.0, 0.85, 0.0), Vector3(0.82, 1.62, 0.06), fyaw, shed_col.darkened(0.25))
+			shed_count += 1
 	# Apartment blocks: real balcony slabs with railings on the street
 	# face each floor, matching the shader's window rows, plus an
 	# entrance canopy at the centre of the frontage.
