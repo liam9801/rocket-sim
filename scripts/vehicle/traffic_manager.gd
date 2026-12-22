@@ -1635,6 +1635,14 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.box(Vector3(1.70, 0.72, 2.05), Vector3(0.0, top_y + 0.52, tray_z - 0.05), paint.darkened(0.05))
 			kit.box(Vector3(1.74, 0.30, 1.20), Vector3(0.0, top_y + 0.62, tray_z + 0.45), Color(0.12, 0.16, 0.20))
 			body.set_meta("ute_canopy", true)
+		if randf() < 0.45:
+			# Steel bull bar across the front: three uprights with
+			# two cross rails, very ute.
+			for bx_b: float in [-0.62, 0.0, 0.62]:
+				kit.box(Vector3(0.09, 0.55, 0.09), Vector3(bx_b, top_y - 0.28, -half_len - 0.16), dark)
+			kit.box(Vector3(1.66, 0.09, 0.09), Vector3(0.0, top_y - 0.02, -half_len - 0.16), dark)
+			kit.box(Vector3(1.66, 0.08, 0.08), Vector3(0.0, top_y - 0.52, -half_len - 0.16), dark)
+			body.set_meta("bullbar", true)
 		body.set_meta("ute_tray", true)
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
 		# Roof load heading to the beach or the highway: surfboards on
