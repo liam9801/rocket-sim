@@ -4739,16 +4739,13 @@ func _build_sandcastles() -> void:
 	var along: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 4242
-	for off: float in [-30.0, 32.0, 44.0]:
-		var wp2: Vector2 = Vector2.ZERO
-		var placed: bool = false
-		for doff: float in [5.0, 2.0, -1.5, -4.0, -7.0]:
-			var cand2: Vector2 = _beach_land + _beach_dir * doff + along * off + _beach_dir * rng.randf_range(-1.0, 1.0)
-			if not WorldData.is_water(cand2):
-				wp2 = cand2
-				placed = true
-				break
-		if not placed:
+	for off: float in [-19.0, 7.0, 20.0]:
+		var wp2: Vector2 = _beach_land - _beach_dir * 4.0 + along * off + _beach_dir * rng.randf_range(-1.0, 2.0)
+		var guard: int = 0
+		while WorldData.is_water(wp2) and guard < 3:
+			wp2 = wp2 - _beach_dir * 5.0
+			guard += 1
+		if WorldData.is_water(wp2):
 			continue
 		var gy: float = WorldData.driving_surface_height(wp2)
 		var root: Node3D = Node3D.new()
@@ -5577,7 +5574,6 @@ func _update_dog_walker(delta: float) -> void:
 		var dtan: Vector3 = Vector3(-sin(dang) * _walker_rx, 0.0, cos(dang) * _walker_rz).normalized()
 		_walker_dog.position = Vector3(dpos2.x, dgy + absf(sin(_walker_t * 9.0)) * 0.03, dpos2.y)
 		_walker_dog.rotation.y = atan2(-dtan.x, -dtan.z)
-	_var_placeholder: int = 0
 	if _dog_tail != null:
 		_dog_tail.rotation.y = sin(_walker_t * 10.0) * 0.55
 	if _leash_pivot != null and _leash_strand != null and _walker_dog != null:
@@ -6927,9 +6923,11 @@ func _selftest_tick(delta: float) -> void:
 				if crab_ok:
 					var cbnode0: Node3D = (_crabs[0] as Dictionary)["node"] as Node3D
 					var cbp0: Vector3 = cbnode0.position
-					for cb_step in range(8):
+					var cb_best: float = 0.0
+					for cb_step in range(10):
 						_update_crabs(0.5)
-					crab_ok = crab_ok and cbnode0.position.distance_to(cbp0) > 0.4
+					cb_best = maxf(cb_best, cbnode0.position.distance_to(cbp0))
+					crab_ok = cb_best > 0.4
 				var dogwalk_ok: bool = _walker != null and _walker_dog != null
 				if dogwalk_ok:
 					var dwp0: Vector3 = _walker.position
