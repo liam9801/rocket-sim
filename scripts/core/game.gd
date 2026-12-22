@@ -5197,6 +5197,7 @@ func _selftest_graphics() -> bool:
 	WorldMaterials.set_rain_rings(0.66)
 	var rings_ok: bool = is_equal_approx(float(WorldMaterials.water().get_shader_parameter("rain_rings")), 0.66)
 	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.ground().get_shader_parameter("rain_rings")), 0.66)
+	rings_ok = rings_ok and is_equal_approx(float(WorldMaterials.building().get_shader_parameter("rain_drips")), 0.66)
 	WorldMaterials.set_rain_rings(0.0)
 	var old_wet: float = float(WorldMaterials.road().get_shader_parameter("wetness"))
 	WorldMaterials.set_wetness(0.8)
