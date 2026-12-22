@@ -1713,6 +1713,11 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.85, 0.05, 0.05), Vector3(0.0, top_y + 0.30, half_len + 0.30), paint.darkened(0.2))
 		kit.box(Vector3(0.05, 0.30, 0.05), Vector3(0.0, top_y + 0.18, half_len + 0.28), dark)
 		body.set_meta("bike_rack", true)
+	if style == 3 and not convertible and randf() < 0.30:
+		for sx_sp2: float in [-0.55, 0.55]:
+			kit.box(Vector3(0.07, 0.24, 0.07), Vector3(sx_sp2, top_y + 0.10, half_len - 0.30), dark)
+		kit.box(Vector3(1.45, 0.06, 0.35), Vector3(0.0, top_y + 0.24, half_len - 0.32), paint.darkened(0.15), Vector3(0.18, 0.0, 0.0))
+		body.set_meta("spoiler", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
