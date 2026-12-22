@@ -1648,6 +1648,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 					kit.cylinder(0.075, 0.02, Vector3(sx_sp, top_y + 0.10, -half_len - 0.24), Color(0.92, 0.88, 0.70), 10, Vector3(PI * 0.5, 0.0, 0.0))
 				body.set_meta("spotlights", true)
 			body.set_meta("bullbar", true)
+		if randf() < 0.4:
+			kit.box(Vector3(0.50, 0.055, 2.0), Vector3(0.28, top_y + 0.66, tray_z + 0.15), Color(0.16, 0.62, 0.72), Vector3(0.0, 0.18, 0.0))
+			body.set_meta("tray_board", true)
 		body.set_meta("ute_tray", true)
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
 		# Roof load heading to the beach or the highway: surfboards on
