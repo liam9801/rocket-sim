@@ -1806,6 +1806,9 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for fx_d2: float in [-0.45, -0.15, 0.15, 0.45]:
 			kit.box(Vector3(0.04, 0.14, 0.26), Vector3(fx_d2, body_y - body_h * 0.44, half_len - 0.02), dark, Vector3(0.25, 0.0, 0.0))
 		body.set_meta("diffuser", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.25:
+		kit.box(Vector3(0.85, 0.035, 0.75), Vector3(0.0, roof_top + 0.045, cabin_z - 0.15), Color(0.09, 0.10, 0.12))
+		body.set_meta("sunroof", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
