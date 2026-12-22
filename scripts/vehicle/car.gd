@@ -1894,6 +1894,8 @@ func _build_fx() -> void:
 	_fx_spark_mat = _fx_material(Color(1.0, 0.72, 0.25), 1.0)
 	_fx_smoke_mat = _fx_material(Color(0.62, 0.63, 0.64), 0.42)
 	_fx_dust_mat = _fx_material(Color(0.55, 0.48, 0.36), 0.38)
+	if _steam_mat == null:
+		_steam_mat = _fx_material(Color(0.90, 0.95, 1.0), 0.5)
 	_fx_engine_mat = _fx_material(Color(0.20, 0.20, 0.21), 0.52)
 	# Neon underglow kit (mod shop): an additive ground-hugging quad,
 	# parked in world space by _update_underglow. Hidden until fitted.
