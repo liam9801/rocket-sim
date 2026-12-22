@@ -179,6 +179,9 @@ var pergola_count: int = 0
 var shed_count: int = 0
 ## Civic flagpoles on the frontage.
 var flag_count: int = 0
+## Window awnings and satellite dishes.
+var awn_count: int = 0
+var dish_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -899,6 +902,30 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_prop_box(ac3, Vector3(0.85, 0.60, 0.28), fyaw, Color(0.80, 0.81, 0.80))
 				_prop_box(ac3 + fout3 * 0.15, Vector3(0.70, 0.44, 0.03), fyaw, Color(0.30, 0.31, 0.32))
 			front_detail_count += 1
+		# Canvas window awnings over ground-floor front windows on
+		# some homes: sloped shade with a valance drop, skipping the
+		# bay window span.
+		if _hash01(b.center + Vector2(91.7, 29.3)) < 0.5:
+			var pitch_w: float = 3.6
+			var n_wb: int = maxi(1, int(round(f_len / pitch_w)))
+			var rem_w: float = f_len - float(n_wb) * pitch_w
+			var bay_s: float = f_len * 0.5 + bay_off if (wall_hash < 0.68 and f_len >= 6.0) else 9999.0
+			var awn_cols: Array[Color] = [Color(0.20, 0.45, 0.30), Color(0.80, 0.72, 0.55), Color(0.55, 0.25, 0.20)]
+			for bw in range(n_wb):
+				var s_wc: float = (float(bw) + 0.5) * pitch_w + rem_w * 0.5
+				if absf(s_wc - bay_s) < 1.5:
+					continue
+				if _hash01(b.center + Vector2(float(bw) * 7.3, 3.9)) < 0.42:
+					var awn_col: Color = awn_cols[bw % awn_cols.size()]
+					_flat_quad(
+						_edge_pt(f_a, fdir, f_nrm, s_wc - 0.75, 0.05, 2.86), _edge_pt(f_a, fdir, f_nrm, s_wc + 0.75, 0.05, 2.86),
+						_edge_pt(f_a, fdir, f_nrm, s_wc + 0.75, 0.62, 2.62), _edge_pt(f_a, fdir, f_nrm, s_wc - 0.75, 0.62, 2.62),
+						awn_col, Vector3.UP)
+					_flat_quad(
+						_edge_pt(f_a, fdir, f_nrm, s_wc - 0.75, 0.62, 2.62), _edge_pt(f_a, fdir, f_nrm, s_wc + 0.75, 0.62, 2.62),
+						_edge_pt(f_a, fdir, f_nrm, s_wc + 0.75, 0.62, 2.48), _edge_pt(f_a, fdir, f_nrm, s_wc - 0.75, 0.62, 2.48),
+						awn_col.darkened(0.18), Vector3(f_nrm.x, 0.0, f_nrm.y))
+					awn_count += 1
 		# Wheelie bins parked by the driveway (or path), green waste and
 		# recycling yellow-top, red general waste.
 		var bin_s: float = gar_off + 1.85 if has_garage else path_side * f_len * 0.16 + 0.95
@@ -1496,6 +1523,25 @@ func _build_roof_clutter(
 					var tank_col: Color = Color(0.58, 0.60, 0.61).lerp(Color(0.46, 0.31, 0.23), rust * 0.7)
 					var th: float = 1.5 + _hash01(b.center + seed_v + Vector2(3.9, 1.7)) * 0.5
 					_roof_cyl(u, v, tcu, tcv, r, height, height + th, 8, tank_col, tank_col.lightened(0.10))
+			continue
+		if t >= 0.80 and t < 0.92 and area >= 75.0:
+			# Satellite dish: stub mast with a tilted fan dish.
+			var dcu: float = lerpf(min_u + 1.2, max_u - 1.2, _hash01(b.center + seed_v + Vector2(6.1, 2.9)))
+			var dcv: float = lerpf(min_v + 1.2, max_v - 1.2, _hash01(b.center + seed_v + Vector2(1.9, 7.7)))
+			if _roof_spot_circle_ok(poly, u, v, dcu, dcv, 0.55):
+				var steel_d: Color = Color(0.62, 0.63, 0.65)
+				_roof_cyl(u, v, dcu, dcv, 0.05, height, height + 0.55, 6, steel_d, steel_d.darkened(0.3))
+				var dc_c: Vector3 = _roof_point(u, v, dcu, dcv, height + 0.78)
+				var dish_col: Color = Color(0.78, 0.79, 0.80)
+				for dk in range(8):
+					var ang0: float = TAU * float(dk) / 8.0
+					var ang1: float = TAU * float(dk + 1) / 8.0
+					var dp0: Vector2 = u * (dcu + cos(ang0) * 0.48) + v * (dcv + sin(ang0) * 0.48)
+					var dp1: Vector2 = u * (dcu + cos(ang1) * 0.48) + v * (dcv + sin(ang1) * 0.48)
+					var dy0: float = height + 0.66 + sin(ang0) * 0.20
+					var dy1: float = height + 0.66 + sin(ang1) * 0.20
+					_flat_tri(dc_c, Vector3(dp0.x, dy0, dp0.y), Vector3(dp1.x, dy1, dp1.y), dish_col, Vector3.UP)
+				dish_count += 1
 			continue
 		var s: float = _hash01(b.center + seed_v + Vector2(0.7, 3.3))
 		var cu2: float = lerpf(min_u + hu + 0.6, max_u - hu - 0.6, s)
