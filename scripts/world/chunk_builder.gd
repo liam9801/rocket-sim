@@ -240,6 +240,9 @@ var library_count: int = 0
 ## External stairs and balcony screens.
 var extstair_count: int = 0
 var balscreen_count: int = 0
+## Rooftop billboards and elevated tanks.
+var billboard_count: int = 0
+var elevtank_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1785,6 +1788,29 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			for pb_t in range(2):
 				_prop_box(_roof_point(u, v, tc_u + 2.6, tc_v - 0.9 + float(pb_t) * 1.8, height + 0.30), Vector3(0.55, 0.60, 1.5), yaw_t, Color(0.45, 0.33, 0.24))
 			apterrace_count += 1
+		if (b.kind == 2 or b.kind == 3 or b.kind == 5) and height >= 8.0 and area >= 200.0 and span_u >= 9.0 and _hash01(b.center + Vector2(38.6, 74.2)) < 0.25:
+			var bb_u: float = (min_u + max_u) * 0.5
+			var bb_v: float = max_v - 1.3
+			var yaw_bb: float = atan2(-u.y, u.x)
+			var frame_bb: Color = Color(0.30, 0.31, 0.33)
+			for blx_bb in [-2.4, 2.4]:
+				_prop_box(_roof_point(u, v, bb_u + blx_bb, bb_v, height + 0.9), Vector3(0.18, 1.8, 0.18), yaw_bb, frame_bb)
+			var face_cols_bb: Array[Color] = [Color(0.92, 0.88, 0.78), Color(0.85, 0.75, 0.55), Color(0.75, 0.82, 0.88)]
+			var face_bb: Color = face_cols_bb[int(wall_hash * 2.99) % 3]
+			_prop_box(_roof_point(u, v, bb_u, bb_v, height + 2.55), Vector3(5.8, 2.1, 0.16), yaw_bb, face_bb)
+			_prop_box(_roof_point(u, v, bb_u, bb_v - 0.10, height + 2.55), Vector3(5.2, 0.55, 0.05), yaw_bb, Color(0.62, 0.20, 0.16))
+			billboard_count += 1
+		if (b.kind == 2 or b.kind == 3 or b.kind == 5) and area >= 250.0 and span_u >= 8.0 and span_v >= 8.0 and _hash01(b.center + Vector2(84.3, 19.8)) < 0.18:
+			var et_u: float = min_u + 3.0
+			var et_v: float = min_v + 3.0
+			var yaw_et: float = atan2(-u.y, u.x)
+			var steel_et: Color = Color(0.52, 0.48, 0.42)
+			for lx_et in [-0.95, 0.95]:
+				for lz_et in [-0.95, 0.95]:
+					_prop_box(_roof_point(u, v, et_u + lx_et, et_v + lz_et, height + 1.1), Vector3(0.14, 2.2, 0.14), yaw_et, steel_et.darkened(0.2))
+			_roof_cyl(u, v, et_u, et_v, 1.15, height + 2.2, height + 4.0, 10, steel_et, steel_et.darkened(0.2))
+			_roof_cyl(u, v, et_u, et_v, 1.30, height + 4.0, height + 4.35, 10, steel_et.darkened(0.25), steel_et.darkened(0.25))
+			elevtank_count += 1
 
 	# oriented collision box
 	var center_xz: Vector2 = u * ((min_u + max_u) * 0.5) + v * ((min_v + max_v) * 0.5)
