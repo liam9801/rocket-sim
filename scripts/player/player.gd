@@ -65,6 +65,8 @@ var car: Car
 var in_vehicle: bool = true
 var active_on_foot: bool = false
 var camera: Camera3D
+var _flashlight: SpotLight3D = null
+var flashlight_on: bool = false
 var mesh_rig: PlayerMesh
 var people: PedestrianManager
 var health: float = MAX_HEALTH
@@ -186,6 +188,15 @@ func _ready() -> void:
 	camera.top_level = true
 	add_child(camera)
 	camera.current = false
+	_flashlight = SpotLight3D.new()
+	_flashlight.name = "Flashlight"
+	_flashlight.position = Vector3(0.18, -0.12, -0.2)
+	_flashlight.spot_range = 45.0
+	_flashlight.spot_angle = 33.0
+	_flashlight.spot_attenuation = 0.7
+	_flashlight.light_energy = 0.0
+	_flashlight.shadow_enabled = false
+	camera.add_child(_flashlight)
 
 	weapons = [WeaponDef.pistol(), WeaponDef.smg()]
 	equipped_id = "pistol"
@@ -712,9 +723,20 @@ func _update_look_stick(delta: float) -> void:
 		_look_idle = 0.0
 
 
+## Toggle the foot flashlight (F): a camera-mounted spotlight
+## for dark streets and interiors.
+func toggle_flashlight() -> bool:
+	flashlight_on = not flashlight_on
+	if _flashlight != null:
+		_flashlight.light_energy = 2.6 if flashlight_on else 0.0
+	return flashlight_on
+
+
 func _update_phone_input() -> void:
 	if not wheel_open and Input.is_action_just_pressed("phone"):
 		phone_toggle_requested.emit()
+	if not wheel_open and Input.is_action_just_pressed("flashlight"):
+		toggle_flashlight()
 
 
 func _update_stance_input(delta: float) -> void:

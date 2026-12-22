@@ -241,6 +241,9 @@ var _beam_mat: StandardMaterial3D = null
 var _disc_mat: StandardMaterial3D = null
 var _brake_heat: float = 0.0
 var _drift_amount: float = 0.0
+var _flame_mat: StandardMaterial3D = null
+var _flame_t: float = 0.0
+var _flames: Array[MeshInstance3D] = []
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -2471,6 +2474,34 @@ func _update_exhaust(delta: float) -> void:
 ## when the road is wet (and park along the base when dry), the
 ## steering wheel spins with the steering, and the body pitches and
 ## rolls a touch under acceleration, braking and cornering.
+## Small additive flame cones at both exhaust tips, lit briefly
+## on backfires.
+func _ensure_exhaust_flames() -> void:
+	if not _flames.is_empty():
+		return
+	_flame_mat = StandardMaterial3D.new()
+	_flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_flame_mat.albedo_color = Color(1.0, 0.55, 0.18, 0.55)
+	_flame_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var fmesh := CylinderMesh.new()
+	fmesh.top_radius = 0.015
+	fmesh.bottom_radius = 0.075
+	fmesh.height = 0.5
+	fmesh.radial_segments = 8
+	for fx5: float in [-0.44, 0.44]:
+		var fl2 := MeshInstance3D.new()
+		fl2.mesh = fmesh
+		fl2.material_override = _flame_mat
+		fl2.rotation.x = PI * 0.5
+		fl2.position = Vector3(fx5, 0.32, 2.42)
+		fl2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fl2.visible = false
+		add_child(fl2)
+		_flames.append(fl2)
+
+
 func _update_car_dressing(delta: float) -> void:
 	if _wiper_pivot != null:
 		if road_wetness > 0.30:
@@ -2491,19 +2522,24 @@ func _update_car_dressing(delta: float) -> void:
 	_drift_smoke_t -= delta
 	var spinning: bool = wheelspin > 0.35 and throttle > 0.5
 	var drifting: bool = handbrake and absf(speed_mps) > 7.0
-	if (spinning or drifting) and _drift_smoke_t <= 0.0 and _fx_dust_mat != null:
+	var braking_hard: bool = brake_input > 0.75 and absf(speed_mps) > 12.0
+	if (spinning or drifting or braking_hard) and _drift_smoke_t <= 0.0 and _fx_dust_mat != null:
 		_drift_smoke_t = 0.07
-		for sx3: float in [-0.72, 0.72]:
-			var wpos3: Vector3 = to_global(Vector3(sx3, 0.06, 1.35))
-			var wvel3: Vector3 = -global_transform.basis.z * randf_range(0.4, 1.2) + Vector3.UP * randf_range(0.3, 0.9)
-			_spawn_smoke_puff(wpos3, wvel3, randf_range(0.28, 0.42), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
-			_drift_puff_total += 1
+		var wz_list: Array[float] = [-1.35] if (braking_hard and not spinning and not drifting) else [1.35]
+		for wz4: float in wz_list:
+			for sx3: float in [-0.72, 0.72]:
+				var wpos3: Vector3 = to_global(Vector3(sx3, 0.06, wz4))
+				var wvel3: Vector3 = -global_transform.basis.z * randf_range(0.4, 1.2) + Vector3.UP * randf_range(0.3, 0.9)
+				_spawn_smoke_puff(wpos3, wvel3, randf_range(0.28, 0.42), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
+				_drift_puff_total += 1
 	# Backfire pop on a hard upshift.
 	if gear > _dress_gear and throttle > 0.6 and _steam_mat != null:
 		var epos3: Vector3 = to_global(Vector3(0.44 if _exhaust_flip else -0.44, 0.32, 2.18))
 		var evel3: Vector3 = global_transform.basis.z * randf_range(2.0, 3.5) + Vector3.UP * 0.4
 		_spawn_smoke_puff(epos3, evel3, 0.30, _steam_mat, 0.45, 3.0)
 		_backfire_total += 1
+		_ensure_exhaust_flames()
+		_flame_t = 0.09
 	_dress_gear = maxi(gear, 0)
 	# Brake discs heat up under hard braking and glow dull orange.
 	var speed_ratio3: float = clampf(absf(speed_mps) / 25.0, 0.0, 1.0)
@@ -2512,6 +2548,16 @@ func _update_car_dressing(delta: float) -> void:
 	_brake_heat = clampf(_brake_heat + (heat_in - heat_out) * delta, 0.0, 1.0)
 	if _disc_mat != null:
 		_disc_mat.emission_energy_multiplier = _brake_heat * _brake_heat * 3.2
+	if _flame_t > 0.0:
+		_flame_t -= delta
+		var fshow: bool = _flame_t > 0.0
+		for fi5 in range(_flames.size()):
+			var fl: MeshInstance3D = _flames[fi5]
+			var active_fl: bool = fshow and ((fi5 == 1) == _exhaust_flip)
+			fl.visible = active_fl
+			if active_fl:
+				var fs: float = randf_range(0.75, 1.3)
+				fl.scale = Vector3(fs, fs, randf_range(0.8, 1.5))
 	# Lateral slide amount, fed to the drift camera.
 	var lat_vel2: float = absf(linear_velocity.dot(global_transform.basis.x))
 	var drift_target2: float = clampf((lat_vel2 - 2.0) / 6.0, 0.0, 1.0) * clampf(absf(speed_mps) / 10.0, 0.0, 1.0)
