@@ -16,6 +16,11 @@ var _smooth_look: Vector3 = Vector3.ZERO
 var _orbit: float = 0.0
 var _initialised: bool = false
 var _shake_trauma: float = 0.0
+var _kick: float = 0.0
+var _prev_gear: int = 1
+var _dip: float = 0.0
+var _prev_surface: float = 0.0
+var _surface_init: bool = false
 
 
 func add_shake(amount: float) -> void:
@@ -63,6 +68,7 @@ func _process(delta: float) -> void:
 	var forward: Vector3 = -car_transform.basis.z
 	var back: Vector3 = car_transform.basis.z
 	var car_position: Vector3 = car_transform.origin
+	_tick_kick(delta)
 
 	match mode:
 		Mode.HOOD:
@@ -85,17 +91,37 @@ func _process(delta: float) -> void:
 			_apply_smooth(desired, look_at, delta, 9.0)
 			camera.fov = lerpf(63.0, 82.0, speed_ratio) + fov_offset
 
+	camera.fov += _kick * 2.4
 	# subtle shake at speed plus crash impact trauma (decays quickly)
 	var shake: float = speed_ratio * speed_ratio * 0.018
 	_shake_trauma = maxf(0.0, _shake_trauma - delta * 1.8)
 	var trauma_amp: float = _shake_trauma * _shake_trauma * 0.42
 	camera.position = Vector3(
 		randf_range(-shake, shake) + randf_range(-trauma_amp, trauma_amp),
-		randf_range(-shake, shake) + randf_range(-trauma_amp, trauma_amp),
+		randf_range(-shake, shake) + randf_range(-trauma_amp, trauma_amp) - _dip,
 		0.0
 	)
 	if trauma_amp > 0.001:
 		camera.rotate_object_local(Vector3(0.0, 0.0, 1.0), randf_range(-trauma_amp, trauma_amp) * 0.35)
+
+
+## Gear-shift FOV kick and kerb-strike dip: watch the gear for shifts
+## and the surface height under the car for sudden kerb rises.
+func _tick_kick(delta: float) -> void:
+	if target != null and target.gear != _prev_gear:
+		if target.gear > 0 and _prev_gear > 0:
+			_kick = 1.0
+		_prev_gear = target.gear
+	_kick = maxf(0.0, _kick - delta * 2.2)
+	if target != null:
+		var surf: float = WorldData.driving_surface_height(Vector2(target.global_position.x, target.global_position.z))
+		if _surface_init:
+			var rise: float = surf - _prev_surface
+			if rise > 0.07 and target.speed_kmh > 8.0:
+				_dip = minf(0.14, _dip + rise * 0.35)
+		_prev_surface = surf
+		_surface_init = true
+	_dip = maxf(0.0, _dip - delta * 0.9)
 
 
 func _apply_smooth(position: Vector3, look: Vector3, delta: float, rate: float) -> void:

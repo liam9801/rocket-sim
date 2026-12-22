@@ -214,6 +214,14 @@ var _wheel_spins: Array[Node3D] = []
 var _headlights: Array[SpotLight3D] = []
 var _beam_pivots: Array[Node3D] = []
 var _brake_material: StandardMaterial3D = null
+var _ind_left_mat: StandardMaterial3D = null
+var _ind_right_mat: StandardMaterial3D = null
+var _ind_t: float = 0.0
+var _brake_level: float = 0.0
+var _exhaust_flip: bool = false
+var _wiper_pivot: Node3D = null
+var _steer_wheel_spin: Node3D = null
+var _pool_mat: StandardMaterial3D = null
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -365,6 +373,72 @@ func _ready() -> void:
 	reverse_instance.mesh = CarMesh.build_lamp_mesh(false)
 	reverse_instance.material_override = _reverse_material
 	add_child(reverse_instance)
+	_ind_left_mat = CarMesh.lamp_material(Color(0.45, 0.20, 0.02), Color(1.0, 0.55, 0.08))
+	_ind_right_mat = CarMesh.lamp_material(Color(0.45, 0.20, 0.02), Color(1.0, 0.55, 0.08))
+	for spec: Array in [[-0.80, 0.565, -2.16, 0], [0.80, 0.565, -2.16, 1], [-0.82, 0.665, 2.14, 0], [0.82, 0.665, 2.14, 1]]:
+		var ind_mi := MeshInstance3D.new()
+		var ind_bm := BoxMesh.new()
+		ind_bm.size = Vector3(0.24, 0.09, 0.05)
+		ind_mi.mesh = ind_bm
+		ind_mi.material_override = _ind_left_mat if int(spec[3]) == 0 else _ind_right_mat
+		ind_mi.position = Vector3(float(spec[0]), float(spec[1]), float(spec[2]))
+		ind_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ind_mi)
+	_pool_mat = StandardMaterial3D.new()
+	_pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_pool_mat.albedo_texture = CarMesh.glow_texture()
+	_pool_mat.albedo_color = Color(1.0, 0.92, 0.72, 0.0)
+	_pool_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pool := MeshInstance3D.new()
+	pool.name = "HeadlightPool"
+	var pool_qm := QuadMesh.new()
+	pool_qm.size = Vector2(2.6, 4.2)
+	pool.mesh = pool_qm
+	pool.material_override = _pool_mat
+	pool.rotation.x = -PI * 0.5
+	pool.position = Vector3(0.0, -0.28, -4.3)
+	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pool)
+	var wiper_base: Node3D = Node3D.new()
+	wiper_base.name = "WiperBase"
+	wiper_base.position = Vector3(0.0, 0.94, -0.97)
+	wiper_base.rotation.x = -0.52
+	add_child(wiper_base)
+	_wiper_pivot = Node3D.new()
+	_wiper_pivot.name = "WiperArm"
+	wiper_base.add_child(_wiper_pivot)
+	var wiper_arm := MeshInstance3D.new()
+	var wm2 := BoxMesh.new()
+	wm2.size = Vector3(0.035, 0.52, 0.02)
+	wiper_arm.mesh = wm2
+	var dress_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dress_mat.albedo_color = Color(0.08, 0.08, 0.09)
+	dress_mat.roughness = 0.6
+	wiper_arm.material_override = dress_mat
+	wiper_arm.position = Vector3(0.0, 0.26, 0.0)
+	wiper_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wiper_pivot.add_child(wiper_arm)
+	var wheel_tilt: Node3D = Node3D.new()
+	wheel_tilt.name = "SteeringWheelTilt"
+	wheel_tilt.position = Vector3(-0.34, 0.98, -0.66)
+	wheel_tilt.rotation.x = -0.62
+	add_child(wheel_tilt)
+	_steer_wheel_spin = Node3D.new()
+	_steer_wheel_spin.name = "SteeringWheel"
+	wheel_tilt.add_child(_steer_wheel_spin)
+	var swheel := MeshInstance3D.new()
+	var swm := TorusMesh.new()
+	swm.inner_radius = 0.085
+	swm.outer_radius = 0.125
+	swm.rings = 14
+	swm.ring_segments = 6
+	swheel.mesh = swm
+	swheel.material_override = dress_mat
+	swheel.rotation.x = PI * 0.5
+	swheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_steer_wheel_spin.add_child(swheel)
 
 	for i in range(4):
 		var pivot: Node3D = CarMesh.create_wheel(self, WHEEL_RADIUS, WHEEL_WIDTH)
@@ -555,6 +629,7 @@ func _physics_process(delta: float) -> void:
 	_update_underglow(delta)
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
+	_update_car_dressing(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, maxf(slip_amount, wheelspin * 0.9), speed_mps, gear)
 		_audio.set_rain(road_wetness)
@@ -1211,11 +1286,39 @@ func _update_drivetrain(delta: float) -> void:
 
 	# Brake lights also show when the accelerator is used to stop a backward roll.
 	braking = (gear >= 1 and brake_input > 0.05) or (throttle > 0.05 and forward_speed < -0.3)
-	var brake_light: float = 4.5 if braking else 0.0
+	_update_lamps(delta)
+
+
+## Brake flare (fast attack, lazy release), reverse lamp, headlight
+## ground pool and the amber indicators: steering blinks one side, a
+## parked car with the handbrake set blinks both.
+func _update_lamps(delta: float) -> void:
+	var brake_target: float = 5.5 if braking else 0.0
+	var rate: float = 26.0 if braking else 7.0
+	_brake_level = move_toward(_brake_level, brake_target, rate * delta)
 	if _brake_material != null:
-		_brake_material.emission_energy_multiplier = brake_light
+		_brake_material.emission_energy_multiplier = _brake_level
 	if _reverse_material != null:
 		_reverse_material.emission_energy_multiplier = 2.6 if gear == -1 else 0.0
+	if _pool_mat != null:
+		var pc: Color = _pool_mat.albedo_color
+		pc.a = move_toward(pc.a, 0.30 if headlights_on else 0.0, delta * 2.5)
+		_pool_mat.albedo_color = pc
+	_ind_t += delta
+	var blink_on: bool = fmod(_ind_t * 1.5, 1.0) < 0.55
+	var left_on: bool = false
+	var right_on: bool = false
+	if steer_input < -0.55:
+		left_on = blink_on
+	elif steer_input > 0.55:
+		right_on = blink_on
+	if handbrake and absf(speed_mps) < 0.4:
+		left_on = blink_on
+		right_on = blink_on
+	if _ind_left_mat != null:
+		_ind_left_mat.emission_energy_multiplier = 2.6 if left_on else 0.0
+	if _ind_right_mat != null:
+		_ind_right_mat.emission_energy_multiplier = 2.6 if right_on else 0.0
 
 
 ## Next gear for the automatic from the pedal, road speed and engine rpm, or
@@ -2099,10 +2202,31 @@ func _update_exhaust(delta: float) -> void:
 	if load < 0.12 and speed_now > 0.5:
 		return
 	_exhaust_timer = lerpf(0.30, 0.07, load)
-	var pos: Vector3 = global_transform * Vector3(0.48, 0.32, 2.15)
+	_exhaust_flip = not _exhaust_flip
+	var pos: Vector3 = global_transform * Vector3(0.44 if _exhaust_flip else -0.44, 0.32, 2.18)
 	var back: Vector3 = -global_transform.basis.z
 	var vel: Vector3 = back * (1.6 + load * 2.4) + linear_velocity * 0.25 + Vector3.UP * 0.55 + Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2))
 	_spawn_smoke_puff(pos, vel, lerpf(0.12, 0.22, load), _fx_smoke_mat, 0.55, 1.5)
+
+
+## Dressing that runs with the physics step: windscreen wipers sweep
+## when the road is wet (and park along the base when dry), the
+## steering wheel spins with the steering, and the body pitches and
+## rolls a touch under acceleration, braking and cornering.
+func _update_car_dressing(delta: float) -> void:
+	if _wiper_pivot != null:
+		if road_wetness > 0.30:
+			_wiper_pivot.rotation.z = -0.35 + (0.5 + 0.5 * sin(_ind_t * 3.4)) * 1.15
+		else:
+			_wiper_pivot.rotation.z = lerpf(_wiper_pivot.rotation.z, -1.30, clampf(delta * 3.0, 0.0, 1.0))
+	if _steer_wheel_spin != null:
+		_steer_wheel_spin.rotation.z = _steer_angle * 2.1
+	if _body_instance != null:
+		var pitch_target: float = throttle * 0.016 - brake_input * 0.020
+		var roll_target: float = clampf(-steer_input * clampf(absf(speed_mps) / 18.0, 0.0, 1.0) * 0.030, -0.035, 0.035)
+		var blend: float = clampf(delta * 7.0, 0.0, 1.0)
+		_body_instance.rotation.x = lerpf(_body_instance.rotation.x, pitch_target, blend)
+		_body_instance.rotation.z = lerpf(_body_instance.rotation.z, roll_target, blend)
 
 
 ## One blast of the horn (G): positional 3D, rate-limited. Returns false
