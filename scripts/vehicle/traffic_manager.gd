@@ -1731,6 +1731,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for rz_r2: float in [-0.8, 0.8]:
 			kit.box(Vector3(1.30, 0.045, 0.07), Vector3(0.0, roof_top + 0.11, cabin_z + rz_r2 * (cabin_len * 0.5 - 0.3)), Color(0.55, 0.56, 0.58))
 		body.set_meta("roof_rails", true)
+	if (style == 2 or style == 12) and randf() < 0.35:
+		kit.box(Vector3(0.34, 0.09, 0.38), Vector3(0.0, body_y - 0.18, half_len + 0.14), dark)
+		kit.cylinder(0.045, 0.10, Vector3(0.0, body_y - 0.08, half_len + 0.22), Color(0.60, 0.61, 0.63), 8)
+		body.set_meta("towbar", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
