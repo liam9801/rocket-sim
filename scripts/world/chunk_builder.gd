@@ -204,6 +204,9 @@ var velux_count: int = 0
 ## Whirlybird vents and porch hoods.
 var whirly_count: int = 0
 var hood_count: int = 0
+## Catslide roofs and plumbing vents.
+var cat_count: int = 0
+var pipevent_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -1929,7 +1932,29 @@ func _hip_roof(
 			var chimney_col_gb: Color = Color(0.42, 0.26, 0.20).lerp(Color(0.52, 0.35, 0.26), _noise01(cugb, cvgb))
 			_chimney(u, v, cugb, cvgb, y_ridge - rise * 0.45, y_ridge + 0.55, chimney_col_gb)
 		gambrel_count += 1
-	if gabled:
+	var cat_h: float = _hash01(seed_pos + Vector2(37.4, 81.8))
+	var catslide: bool = gabled and not gambrel and cat_h < 0.18 and span_v >= 4.0 and span_u > 5.0
+	if catslide:
+		# Catslide: the back slope runs long past the rear eave
+		# down over the back wall, triangular ends.
+		var gr0_cs: Vector3 = _roof_point(u, v, u0, vm, y_ridge)
+		var gr1_cs: Vector3 = _roof_point(u, v, u1, vm, y_ridge)
+		_roof_quad(a0, a1, gr1_cs, gr0_cs, color, roof_uv)
+		var re0_cs: Vector3 = _roof_point(u, v, u0, v1 + span_v * 0.22, y_eave - span_v * 0.30)
+		var re1_cs: Vector3 = _roof_point(u, v, u1, v1 + span_v * 0.22, y_eave - span_v * 0.30)
+		_roof_quad(re1_cs, re0_cs, gr0_cs, gr1_cs, color, roof_uv)
+		var gable_col_cs: Color = wall_col.darkened(0.05)
+		_flat_tri(a0, re0_cs, gr0_cs, gable_col_cs, Vector3(-u.x, 0.0, -u.y))
+		_flat_tri(re1_cs, a1, gr1_cs, gable_col_cs, Vector3(u.x, 0.0, u.y))
+		var chin_cs: float = _hash01(seed_pos + Vector2(53.1, 29.7))
+		if chin_cs < 0.42 and span_u > 5.0:
+			var tcs: float = 0.25 + _hash01(seed_pos + Vector2(7.2, 91.4)) * 0.5
+			var cucs: float = lerpf(u0 + hs, u1 - hs, tcs)
+			var cvcs: float = vm + (0.16 if chin_cs < 0.21 else -0.16)
+			var chimney_col_cs: Color = Color(0.42, 0.26, 0.20).lerp(Color(0.52, 0.35, 0.26), _noise01(cucs, cvcs))
+			_chimney(u, v, cucs, cvcs, y_ridge - rise * 0.45, y_ridge + 0.55, chimney_col_cs)
+		cat_count += 1
+	elif gabled:
 		# Gabled roof: the ridge runs the full length and both ends close with a
 		# wall-coloured gable triangle.
 		var gr0: Vector3 = _roof_point(u, v, u0, vm, y_ridge)
@@ -2059,6 +2084,17 @@ func _hip_roof(
 		_roof_cyl(u, v, wcu, wcv, 0.09, wy - 0.12, wy + 0.38, 6, steel_w.darkened(0.25), steel_w.darkened(0.25))
 		_roof_cyl(u, v, wcu, wcv, 0.27, wy + 0.30, wy + 0.60, 10, steel_w, steel_w.lightened(0.15))
 		whirly_count += 1
+	# Plumbing vents: stub pipes poking through one pitch with
+	# little mushroom caps.
+	var pv_h: float = _hash01(seed_pos + Vector2(71.1, 25.6))
+	if (gabled or has_ridge) and not gambrel and pv_h < 0.40 and span_u > 5.5 and span_v > 4.5:
+		for pvi in range(2):
+			var pvhu: float = um + (float(pvi) - 0.5) * span_u * 0.45 + (pv_h - 0.2) * 2.0
+			var pvhv: float = vm + hs * 0.45 * (1.0 if pv_h < 0.20 else -1.0)
+			var pvy: float = lerpf(y_eave, y_ridge, clampf(1.0 - absf(pvhv - vm) / maxf(hs, 0.01), 0.0, 1.0))
+			_roof_cyl(u, v, pvhu, pvhv, 0.055, pvy - 0.15, pvy + 0.42, 6, Color(0.52, 0.53, 0.54), Color(0.52, 0.53, 0.54))
+			_roof_cyl(u, v, pvhu, pvhv, 0.115, pvy + 0.42, pvy + 0.50, 8, Color(0.62, 0.62, 0.63), Color(0.62, 0.62, 0.63))
+		pipevent_count += 1
 
 
 func _noise01(x: float, z: float) -> float:
