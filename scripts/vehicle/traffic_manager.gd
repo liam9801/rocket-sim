@@ -1629,6 +1629,12 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		kit.box(Vector3(0.55, 0.48, 0.55), Vector3(0.45, top_y + 0.30, tray_z - 0.20), Color(0.55, 0.42, 0.26))
 		kit.box(Vector3(0.58, 0.50, 0.58), Vector3(-0.38, top_y + 0.88, tray_z - 0.42), Color(0.58, 0.45, 0.28))
 		kit.cylinder(0.21, 0.72, Vector3(0.48, top_y + 0.42, tray_z + 0.55), Color(0.25, 0.42, 0.72), 10)
+		if randf() < 0.4:
+			# Canopy model: colour-coded shell over the tray with a
+			# dark glass band, the tradie-spec ute.
+			kit.box(Vector3(1.70, 0.72, 2.05), Vector3(0.0, top_y + 0.52, tray_z - 0.05), paint.darkened(0.05))
+			kit.box(Vector3(1.74, 0.30, 1.20), Vector3(0.0, top_y + 0.62, tray_z + 0.45), Color(0.12, 0.16, 0.20))
+			body.set_meta("ute_canopy", true)
 		body.set_meta("ute_tray", true)
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
 		# Roof load heading to the beach or the highway: surfboards on
