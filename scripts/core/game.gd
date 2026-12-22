@@ -290,6 +290,15 @@ var _billboard_count: int = 0
 var _escape_count: int = 0
 var _skyline_boxes: int = 0
 var _mountain_count: int = 0
+var _crowd_t: float = 0.0
+var _swayers: Array[Dictionary] = []
+var _bus_peds: Array[Node3D] = []
+var _cross_peds: Array[Node3D] = []
+var _food_peds: Array[Node3D] = []
+var _shelter_figs: Array[Node3D] = []
+var _photo_flash: MeshInstance3D = null
+var _zombie: Dictionary = {}
+var _beach_pair: Dictionary = {}
 var _glasshouse_t: float = 0.0
 var _glasshouse_dials: Array[Node3D] = []
 var _steam_vents: Array[Dictionary] = []
@@ -733,6 +742,7 @@ func _build_world_life() -> void:
 	_build_rooftop_clutter()
 	_build_crane()
 	_build_skyline()
+	_build_crowd()
 
 	# Liam's house at 139 Cruikshank St (replaces its baked OSM building) goes in
 	# first so no shop can be placed on it.
@@ -1078,6 +1088,7 @@ func _physics_process(_delta: float) -> void:
 	_update_trawler(_delta)
 	_update_glasshouse(_delta)
 	_update_rooftops(_delta)
+	_update_crowd(_delta)
 
 
 ## B (map_close / ui_cancel) puts the phone away. Runs in _input so the phone
@@ -7312,6 +7323,277 @@ func _update_rooftops(delta: float) -> void:
 		_crane_beacon_mat.emission_energy_multiplier = 1.2 + (0.5 + 0.5 * sin(_roof_t * 3.1)) * 1.6
 
 
+## Ambient people set-pieces: a bus-stop queue, two travellers
+## scanning both ways at a crossing, a tourist flashing photos at
+## the lighthouse, a phone-zombie pacing the pavement, a kid with
+## a balloon on the beach, the hot-dog queue, and three figures
+## who materialise under the awning when it rains.
+func _make_figure(jacket: Color, pants: Color, skin: Color, hair: Color, style: int) -> PedMesh:
+	var ped: PedMesh = PedMesh.new()
+	ped.setup(jacket, pants, skin, hair, false, style, randi())
+	return ped
+
+
+func _add_swayer(ped: PedMesh, phase: float, amp: float, freq: float) -> void:
+	_swayers.append({"node": ped, "yaw0": ped.rotation.y, "phase": phase, "amp": amp, "freq": freq})
+
+
+func _build_crowd() -> void:
+	var skins: Array[Color] = [Color(0.92, 0.76, 0.62), Color(0.78, 0.58, 0.42), Color(0.55, 0.38, 0.26), Color(0.35, 0.24, 0.17)]
+	var hairs: Array[Color] = [Color(0.16, 0.11, 0.08), Color(0.35, 0.22, 0.12), Color(0.55, 0.42, 0.28), Color(0.12, 0.12, 0.13)]
+	# Bus-stop queue.
+	var bus_root: Node3D = get_node_or_null("BusStop") as Node3D
+	if bus_root != null:
+		var bus_jackets: Array[Color] = [Color(0.70, 0.25, 0.22), Color(0.25, 0.40, 0.70), Color(0.30, 0.55, 0.35)]
+		for qi in range(3):
+			var qped: PedMesh = _make_figure(bus_jackets[qi], Color(0.16, 0.16, 0.20), skins[qi % skins.size()], hairs[(qi + 1) % hairs.size()], qi % 4)
+			add_child(qped)
+			var qpos: Vector3 = bus_root.global_transform * Vector3(-0.85 + float(qi) * 0.85, 0.0, 0.35)
+			qpos.y = WorldData.driving_surface_height(Vector2(qpos.x, qpos.z))
+			qped.global_position = qpos
+			var qfront: Vector3 = bus_root.global_transform.basis.z
+			qped.look_at(qpos + Vector3(qfront.x, 0.0, qfront.z), Vector3.UP)
+			_bus_peds.append(qped)
+			_add_swayer(qped, float(qi) * 2.1, 0.09, 0.4)
+	# Crossing waiters scanning both ways.
+	var chit: Dictionary = WorldData.nearest_road(RESPRAY_ANCHOR, 60.0)
+	if not chit.is_empty():
+		var croad: RoadData = chit["road"] as RoadData
+		var coff: float = float(chit["offset"])
+		var cpt: Vector2 = croad.point_at_offset(coff)
+		var cdir: Vector2 = croad.direction_at_offset(coff)
+		var cperp: Vector2 = Vector2(-cdir.y, cdir.x)
+		for wi in range(2):
+			var wsign: float = 1.0 if wi == 0 else -1.0
+			var wpos2: Vector2 = cpt + cperp * 5.4 * wsign + cdir * float(wi) * 1.6
+			var wped: PedMesh = _make_figure(Color(0.55, 0.45, 0.25) if wi == 0 else Color(0.30, 0.30, 0.55), Color(0.20, 0.18, 0.16), skins[(wi + 2) % skins.size()], hairs[wi % hairs.size()], wi + 1)
+			add_child(wped)
+			wped.global_position = Vector3(wpos2.x, WorldData.driving_surface_height(wpos2), wpos2.y)
+			var to_road: Vector2 = (cpt - wpos2).normalized()
+			wped.rotation.y = atan2(-to_road.x, -to_road.y)
+			_cross_peds.append(wped)
+			_add_swayer(wped, float(wi) * 1.3, 0.55, 0.5)
+		# Phone zombie pacing the same footpath.
+		var za: Vector2 = croad.point_at_offset(coff) + cperp * 4.6
+		var zb: Vector2 = croad.point_at_offset(clampf(coff + 20.0, 0.0, croad.length)) + cperp * 4.6
+		var zped: PedMesh = _make_figure(Color(0.45, 0.30, 0.55), Color(0.14, 0.14, 0.18), skins[1], hairs[3], 2)
+		add_child(zped)
+		var zphone := MeshInstance3D.new()
+		var zpm := BoxMesh.new()
+		zpm.size = Vector3(0.09, 0.16, 0.02)
+		zphone.mesh = zpm
+		zphone.material_override = MeshKit.glow_material(Color(0.65, 0.80, 1.0), 1.3)
+		zphone.position = Vector3(0.08, 1.12, -0.34)
+		zphone.rotation.x = -0.7
+		zped.add_child(zphone)
+		_zombie = {"node": zped, "a": Vector3(za.x, 0.0, za.y), "b": Vector3(zb.x, 0.0, zb.y), "t": 0.15, "len": maxf(za.distance_to(zb), 0.1)}
+	# Tourist photographer at the lighthouse.
+	if _lighthouse_pos != Vector2.ZERO:
+		var dir_out: Vector2 = (_lighthouse_pos - RESPRAY_ANCHOR).normalized()
+		var theo2: Vector2 = _lighthouse_pos + dir_out * 5.0
+		if WorldData.is_water(theo2):
+			theo2 = _lighthouse_pos + dir_out * 2.0
+		var tped: PedMesh = _make_figure(Color(0.85, 0.60, 0.25), Color(0.80, 0.75, 0.65), skins[0], hairs[2], 0)
+		add_child(tped)
+		tped.global_position = Vector3(theo2.x, WorldData.driving_surface_height(theo2), theo2.y)
+		tped.look_at(tped.global_position + Vector3(dir_out.x, 0.0, dir_out.y), Vector3.UP)
+		var cam_box := MeshInstance3D.new()
+		var cbm2 := BoxMesh.new()
+		cbm2.size = Vector3(0.24, 0.15, 0.13)
+		cam_box.mesh = cbm2
+		var cam_mat: StandardMaterial3D = StandardMaterial3D.new()
+		cam_mat.albedo_color = Color(0.10, 0.10, 0.12)
+		cam_mat.roughness = 0.4
+		cam_box.material_override = cam_mat
+		cam_box.position = Vector3(0.0, 1.42, -0.32)
+		tped.add_child(cam_box)
+		_photo_flash = MeshInstance3D.new()
+		var fsm := SphereMesh.new()
+		fsm.radius = 0.09
+		fsm.height = 0.18
+		fsm.radial_segments = 8
+		fsm.rings = 5
+		_photo_flash.mesh = fsm
+		_photo_flash.material_override = MeshKit.glow_material(Color(1.0, 0.98, 0.92), 3.0)
+		_photo_flash.position = Vector3(0.0, 1.44, -0.44)
+		_photo_flash.scale = Vector3.ONE * 0.001
+		_photo_flash.visible = false
+		tped.add_child(_photo_flash)
+		_add_swayer(tped, 0.7, 0.08, 0.3)
+	# Kid with a balloon, walking the back of the beach with an adult.
+	if _beach_land != Vector2.ZERO and _beach_dir != Vector2.ZERO:
+		var along2: Vector2 = Vector2(-_beach_dir.y, _beach_dir.x)
+		var centre2: Vector2 = _beach_land - _beach_dir * 6.0
+		var a2: Vector3 = Vector3(centre2.x - along2.x * 7.0, 0.0, centre2.y - along2.y * 7.0)
+		var b2: Vector3 = Vector3(centre2.x + along2.x * 7.0, 0.0, centre2.y + along2.y * 7.0)
+		var aped: PedMesh = _make_figure(Color(0.75, 0.35, 0.30), Color(0.85, 0.78, 0.60), skins[2], hairs[0], 1)
+		add_child(aped)
+		var kped: PedMesh = _make_figure(Color(0.30, 0.65, 0.85), Color(0.90, 0.55, 0.25), skins[0], hairs[1], 3)
+		kped.scale = Vector3.ONE * 0.62
+		add_child(kped)
+		var balloon := MeshInstance3D.new()
+		balloon.name = "KidBalloon"
+		var blm := SphereMesh.new()
+		blm.radius = 0.27
+		blm.height = 0.54
+		blm.radial_segments = 12
+		blm.rings = 8
+		balloon.mesh = blm
+		var blmat: StandardMaterial3D = StandardMaterial3D.new()
+		blmat.albedo_color = Color(0.92, 0.22, 0.30)
+		blmat.roughness = 0.25
+		blmat.metallic = 0.15
+		balloon.material_override = blmat
+		balloon.scale = Vector3(1.0, 1.12, 1.0)
+		add_child(balloon)
+		var bstring := MeshInstance3D.new()
+		bstring.name = "BalloonString"
+		var stm := CylinderMesh.new()
+		stm.top_radius = 0.008
+		stm.bottom_radius = 0.008
+		stm.height = 1.0
+		stm.radial_segments = 4
+		bstring.mesh = stm
+		var smat2: StandardMaterial3D = StandardMaterial3D.new()
+		smat2.albedo_color = Color(0.9, 0.9, 0.9)
+		bstring.material_override = smat2
+		bstring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(bstring)
+		_beach_pair = {"adult": aped, "kid": kped, "balloon": balloon, "string": bstring, "a": a2, "b": b2, "t": 0.3, "len": 14.0}
+	# Hot-dog queue at the cart.
+	if _hotdog_cart != null:
+		var cart_jackets: Array[Color] = [Color(0.35, 0.55, 0.65), Color(0.65, 0.45, 0.30), Color(0.45, 0.35, 0.55)]
+		for fi in range(3):
+			var fped: PedMesh = _make_figure(cart_jackets[fi], Color(0.18, 0.16, 0.20), skins[(fi + 1) % skins.size()], hairs[(fi + 2) % hairs.size()], fi % 4)
+			add_child(fped)
+			var fpos: Vector3 = _hotdog_cart.global_transform * Vector3(float(fi) * 0.12, 0.0, 1.6 + float(fi) * 0.85)
+			fpos.y = WorldData.driving_surface_height(Vector2(fpos.x, fpos.z))
+			fped.global_position = fpos
+			fped.look_at(_hotdog_cart.global_position + Vector3(0.0, 0.0, 0.0), Vector3.UP)
+			_food_peds.append(fped)
+			_add_swayer(fped, float(fi) * 1.7, 0.05, 0.35)
+	# Rain-shelter awning and the figures who appear under it when wet.
+	var sh_cands: Array[Vector2] = [RESPRAY_ANCHOR + Vector2(8.0, -7.0), RESPRAY_ANCHOR + Vector2(-12.0, 9.0), RESPRAY_ANCHOR + Vector2(24.0, 16.0), RESPRAY_ANCHOR + Vector2(-30.0, -18.0)]
+	var sh_spot: Vector2 = Vector2.ZERO
+	for cand2: Vector2 in sh_cands:
+		if WorldData.is_water(cand2):
+			continue
+		var inside_b: bool = false
+		for sbi in range(WorldData.buildings.size()):
+			if WorldData.buildings[sbi].bounds.grow(1.5).has_point(cand2):
+				inside_b = true
+				break
+		if not inside_b:
+			sh_spot = cand2
+			break
+	if sh_spot != Vector2.ZERO:
+		var sroot: Node3D = Node3D.new()
+		sroot.name = "RainShelter"
+		sroot.position = Vector3(sh_spot.x, WorldData.driving_surface_height(sh_spot), sh_spot.y)
+		sroot.rotation.y = atan2(RESPRAY_ANCHOR.x - sh_spot.x, RESPRAY_ANCHOR.y - sh_spot.y)
+		add_child(sroot)
+		var skit: MeshKit = MeshKit.new()
+		for sx2: float in [-1.35, 1.35]:
+			skit.cylinder(0.045, 2.35, Vector3(sx2, 1.17, 0.85), Color(0.28, 0.30, 0.34), 7)
+			skit.cylinder(0.045, 2.15, Vector3(sx2, 1.07, -0.85), Color(0.28, 0.30, 0.34), 7)
+		skit.box(Vector3(3.2, 0.07, 2.1), Vector3(0.0, 2.32, 0.0), Color(0.72, 0.30, 0.28), Vector3(0.14, 0.0, 0.0))
+		skit.box(Vector3(3.2, 0.05, 0.5), Vector3(0.0, 2.18, 0.95), Color(0.92, 0.90, 0.86), Vector3(0.14, 0.0, 0.0))
+		skit.box(Vector3(2.5, 0.08, 0.45), Vector3(0.0, 0.48, -0.55), Color(0.55, 0.42, 0.28))
+		skit.commit(sroot, 0.7, 0.2, true, "Awning")
+		var sh_jackets: Array[Color] = [Color(0.25, 0.35, 0.60), Color(0.60, 0.30, 0.30), Color(0.35, 0.45, 0.30)]
+		for hi in range(3):
+			var hped: PedMesh = _make_figure(sh_jackets[hi], Color(0.15, 0.15, 0.18), skins[hi % skins.size()], hairs[(hi + 3) % hairs.size()], hi % 4)
+			sroot.add_child(hped)
+			hped.position = Vector3(-0.85 + float(hi) * 0.85, 0.0, 0.15 - float(hi % 2) * 0.3)
+			hped.rotation.y = PI
+			_shelter_figs.append(hped)
+			_add_swayer(hped, float(hi) * 2.6, 0.05, 0.3)
+
+
+## True when the rain is heavy enough for folk to shelter.
+func _shelter_up(amount: float) -> bool:
+	return amount > 0.35
+
+
+## Animate the ambient crowd: swayers idle, the photographer flashes,
+## the phone zombie walks, the beach pair strolls, shelter fills.
+func _update_crowd(delta: float) -> void:
+	_crowd_t += delta
+	for sv: Variant in _swayers:
+		var sd: Dictionary = sv as Dictionary
+		var sn: PedMesh = sd["node"] as PedMesh
+		if sn == null or not is_instance_valid(sn):
+			continue
+		if sn.get_parent() == null or not sn.visible:
+			continue
+		if _beach_pair.get("adult", null) == sn or _beach_pair.get("kid", null) == sn:
+			continue
+		if not _zombie.is_empty() and _zombie.get("node", null) == sn:
+			continue
+		sn.rotation.y = float(sd["yaw0"]) + sin(_crowd_t * float(sd["freq"]) + float(sd["phase"])) * float(sd["amp"])
+		sn.animate(delta, 0.0, false, 0.0, false, false)
+	if _photo_flash != null:
+		var pp: float = fmod(_crowd_t * 0.14 + 0.3, 1.0)
+		if pp < 0.06:
+			_photo_flash.visible = true
+			_photo_flash.scale = Vector3.ONE * (2.4 * pp / 0.06)
+		else:
+			_photo_flash.visible = false
+			_photo_flash.scale = Vector3.ONE * 0.001
+	if not _zombie.is_empty():
+		var zn: PedMesh = _zombie["node"] as PedMesh
+		var za: Vector3 = _zombie["a"] as Vector3
+		var zb: Vector3 = _zombie["b"] as Vector3
+		var zt: float = float(_zombie["t"]) + delta * 1.25 / maxf(float(_zombie["len"]), 0.1)
+		_zombie["t"] = zt
+		var zph: float = zt - floor(zt)
+		var ztri: float = zph * 2.0
+		var zf: float = ztri if ztri < 1.0 else 2.0 - ztri
+		var zsign: float = 1.0 if zph < 0.5 else -1.0
+		var zp: Vector3 = za.lerp(zb, zf)
+		zp.y = WorldData.driving_surface_height(Vector2(zp.x, zp.z)) + absf(sin(zt * 22.0)) * 0.03
+		zn.global_position = zp
+		var ztrav: Vector3 = (zb - za) * zsign
+		zn.rotation = Vector3(0.16, atan2(-ztrav.x, -ztrav.z), 0.0)
+		zn.animate(delta, 1.25, false, 0.0, false, false)
+	if not _beach_pair.is_empty():
+		var aped2: PedMesh = _beach_pair["adult"] as PedMesh
+		var kped2: PedMesh = _beach_pair["kid"] as PedMesh
+		var bln: MeshInstance3D = _beach_pair["balloon"] as MeshInstance3D
+		var bst: MeshInstance3D = _beach_pair["string"] as MeshInstance3D
+		var pa: Vector3 = _beach_pair["a"] as Vector3
+		var pb: Vector3 = _beach_pair["b"] as Vector3
+		var bt: float = float(_beach_pair["t"]) + delta * 1.1 / maxf(float(_beach_pair["len"]), 0.1)
+		_beach_pair["t"] = bt
+		var bph: float = bt - floor(bt)
+		var btri: float = bph * 2.0
+		var bf: float = btri if btri < 1.0 else 2.0 - btri
+		var bsign: float = 1.0 if bph < 0.5 else -1.0
+		var centre: Vector3 = pa.lerp(pb, bf)
+		var trav: Vector3 = (pb - pa) * bsign
+		var sea3: Vector3 = Vector3(_beach_dir.x, 0.0, _beach_dir.y)
+		var apos: Vector3 = centre
+		apos.y = WorldData.driving_surface_height(Vector2(apos.x, apos.z))
+		aped2.global_position = apos
+		aped2.rotation.y = atan2(-trav.x, -trav.z)
+		aped2.animate(delta, 1.1, false, 0.0, false, false)
+		var kpos: Vector3 = apos + sea3 * 0.85 + trav.normalized() * 0.55
+		kpos.y = WorldData.driving_surface_height(Vector2(kpos.x, kpos.z))
+		kped2.global_position = kpos
+		kped2.rotation.y = atan2(-trav.x, -trav.z)
+		kped2.animate(delta, 1.5, false, 0.0, false, false)
+		var hand: Vector3 = kpos + Vector3(0.0, 0.55, 0.0) + trav.normalized() * 0.12
+		var bpos: Vector3 = hand + Vector3(sin(_crowd_t * 0.9 + 1.0) * 0.32, 1.18 + sin(_crowd_t * 1.35) * 0.07, cos(_crowd_t * 0.77) * 0.28)
+		bln.global_position = bpos
+		var dirv: Vector3 = bpos - hand
+		var ln2: float = maxf(dirv.length(), 0.01)
+		bst.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, dirv.normalized())).scaled(Vector3(1.0, ln2, 1.0)), hand + dirv * 0.5)
+	var shelter_up: bool = _shelter_up(sky_controller.rain_amount if sky_controller != null else 0.0)
+	for fig: Node3D in _shelter_figs:
+		if fig != null and is_instance_valid(fig):
+			fig.visible = shelter_up
+
+
 ## Spray the car in the bay: new paint, damage repaired, wanted cleared.
 func _try_respray() -> bool:
 	if not _in_respray_bay() or _dying_active or player == null or car == null:
@@ -8698,6 +8980,82 @@ func _selftest_tick(delta: float) -> void:
 						sf_min = minf(sf_min, _shack_flag.rotation.y)
 						sf_max = maxf(sf_max, _shack_flag.rotation.y)
 					shack_ok = sf_max - sf_min > 0.1
+				var dive_ok: bool = false
+				var twirl_ok: bool = false
+				if people != null and not people._peds.is_empty():
+					var dp0: Dictionary = people._peds[0] as Dictionary
+					var dpos: Vector2 = dp0["pos"] as Vector2
+					var dyaw: float = float(dp0["yaw"])
+					var dfwd: Vector2 = Vector2(-sin(dyaw), -cos(dyaw))
+					people._check_car_threat(dp0, dpos, dpos - dfwd * 12.0, dfwd * 20.0)
+					dive_ok = bool(dp0.get("dive", false)) and float(dp0["dodge_speed"]) > 6.0
+					dp0["state"] = "walk"
+					dp0["dive"] = false
+					dp0["timer"] = 0.0
+					people._peds[0] = dp0
+					if people._peds.size() > 1:
+						var tp1: Dictionary = people._peds[1] as Dictionary
+						var tnode: PedMesh = tp1["node"] as PedMesh
+						if tnode != null and tnode.set_umbrella(true):
+							tp1["twirl_t"] = 0.1
+							var tw0: float = tnode._umbrella.rotation.y
+							for tw_step in range(6):
+								people._update_ped_umbrella(tp1, tnode, 0.05)
+							twirl_ok = absf(tnode._umbrella.rotation.y - tw0) > 0.5
+							tnode._umbrella.rotation.y = 0.0
+							tnode.set_umbrella(false)
+				var busqueue_ok: bool = false
+				var cross_ok: bool = false
+				var photo_ok: bool = false
+				var zombie_ok: bool = false
+				var kid_ok: bool = false
+				var shelter_ok: bool = _shelter_up(0.9) and not _shelter_up(0.1) and _shelter_figs.size() >= 3
+				if not _bus_peds.is_empty():
+					var bmin: float = (_bus_peds[0] as Node3D).rotation.y
+					var bmax: float = bmin
+					for cr_step in range(10):
+						_update_crowd(0.5)
+						bmin = minf(bmin, (_bus_peds[0] as Node3D).rotation.y)
+						bmax = maxf(bmax, (_bus_peds[0] as Node3D).rotation.y)
+					busqueue_ok = _bus_peds.size() >= 3 and bmax - bmin > 0.02
+				if _cross_peds.size() >= 2:
+					var cmin: float = (_cross_peds[0] as Node3D).rotation.y
+					var cmax: float = cmin
+					for cr_step2 in range(12):
+						_update_crowd(0.5)
+						cmax = maxf(cmax, (_cross_peds[0] as Node3D).rotation.y)
+						cmin = minf(cmin, (_cross_peds[0] as Node3D).rotation.y)
+					cross_ok = cmax - cmin > 0.25
+				if _photo_flash != null:
+					var fmax: float = 0.0
+					for ph_step in range(40):
+						_update_crowd(0.18)
+						fmax = maxf(fmax, _photo_flash.scale.x)
+					photo_ok = fmax > 0.5
+				if not _zombie.is_empty():
+					var zn2: PedMesh = _zombie["node"] as PedMesh
+					var zprev: Vector3 = zn2.global_position
+					var zpath: float = 0.0
+					for zb_step in range(12):
+						_update_crowd(0.5)
+						zpath += zn2.global_position.distance_to(zprev)
+						zprev = zn2.global_position
+					zombie_ok = zpath > 3.0
+				if not _beach_pair.is_empty():
+					var bn2: MeshInstance3D = _beach_pair["balloon"] as MeshInstance3D
+					var kn2: PedMesh = _beach_pair["kid"] as PedMesh
+					var bxmin: float = bn2.global_position.x
+					var bxmax: float = bxmin
+					var bzmin: float = bn2.global_position.z
+					var bzmax: float = bzmin
+					for kd_step in range(12):
+						_update_crowd(0.5)
+						bxmin = minf(bxmin, bn2.global_position.x)
+						bxmax = maxf(bxmax, bn2.global_position.x)
+						bzmin = minf(bzmin, bn2.global_position.z)
+						bzmax = maxf(bzmax, bn2.global_position.z)
+					kid_ok = (bxmax - bxmin) + (bzmax - bzmin) > 0.3 and kn2.scale.y < 0.75
+				var foodqueue_ok: bool = _food_peds.size() >= 3
 				var crashdetail_ok: bool = false
 				var doorpop_ok: bool = false
 				var lampdmg_ok: bool = false
@@ -9079,11 +9437,11 @@ func _selftest_tick(delta: float) -> void:
 					umb_ok = people.umbrellas_up() > 0
 					people.set_rain_umbrellas(false)
 					umb_ok = umb_ok and people.umbrellas_up() == 0
-				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok
-				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s castles=%d" % [
+				var extra_ok: bool = _selftest_focus_on and _selftest_focus_off and map_ok and help_ok and peds_ok and boats_ok and rob_ok and new_ok and umb_ok and balloon_ok and turbine_ok and lighthouse_ok and bag_ok and steam_ok and pigeon_ok and busker_ok and beach_ok and cat_ok and bell_ok and cart_ok and ferry_ok and gulls_ok and fisher_ok and buoy_ok and yacht_ok and kite_ok and pedalo_ok and volley_ok and fountain_ok and ferris_ok and blimp_ok and carousel_ok and palm_ok and fw_ok and ice_ok and lg_ok and duck_ok and leaf_ok and flock_ok and mist_ok and devil_ok and mote_ok and plane_ok and glider_ok and statue_ok and playground_ok and flykite_ok and castle_ok and kayak_ok and cargo_ok and whale_ok and dolphin_ok and van_ok and stall_ok and busstop_ok and postbox_ok and bike_ok and balloon2_ok and festkite_ok and gust_ok and crab_ok and dogwalk_ok and taichi_ok and lampglow_ok and wetpaint_ok and ferrylight_ok and bow_ok and regatta_ok and windsock_ok and rowboat_ok and pelican_ok and cottage_ok and cormorant_ok and bonfire_ok and clock_ok and boardwalk_ok and shack_ok and shower_ok and trawler_ok and glasshouse_ok and wedge_ok and stuck_ok and roadreset_ok and footreset_ok and intro_ok and ac_ok and roofs_ok and chimney_ok and gardensigns_ok and skyline_ok and crane_ok and lamps_ok and dress_ok and camfeel_ok and crashdetail_ok and doorpop_ok and lampdmg_ok and deflate_ok and settle_ok and dive_ok and twirl_ok and busqueue_ok and cross_ok and photo_ok and zombie_ok and kid_ok and foodqueue_ok and shelter_ok
+				print("SELFTEST world focus_on=%s focus_off=%s map_ok=%s pause_help_ok=%s peds=%d footpath_ok=%s boats=%d water_ok=%s robberies=%d robberies_ok=%s umb=%s balloon=%s turbines=%s lighthouse=%s bags=%s steam=%s pigeons=%s busker=%s beach=%s beachtried=%d cat=%s bell=%s cart=%s ferry=%s gulls=%s fisher=%s buoy=%s yacht=%s kite=%s pedalo=%s volley=%s fountain=%s ferris=%s blimp=%s carousel=%s palm=%s fw=%s ice=%s lg=%s duck=%s leaf=%s flock=%s mist=%s devil=%s mote=%s plane=%s glider=%s statue=%s playground=%s flykite=%s castle=%s kayak=%s cargo=%s whale=%s dolphin=%s van=%s stall=%s busstop=%s postbox=%s bike=%s balloon2=%s festkite=%s gust=%s crab=%s dogwalk=%s taichi=%s lampglow=%s wetpaint=%s ferrylight=%s bow=%s regatta=%s windsock=%s rowboat=%s pelican=%s cottage=%s cormorant=%s bonfire=%s clock=%s boardwalk=%s shack=%s shower=%s trawler=%s glasshouse=%s wedge=%s stuck=%s roadreset=%s footreset=%s intro=%s acunits=%s roofs=%s chimney=%s gardensigns=%s skyline=%s crane=%s lamps=%s dress=%s camfeel=%s crashdetail=%s doorpop=%s lampdmg=%s deflate=%s settle=%s dive=%s twirl=%s busqueue=%s cross=%s photo=%s zombie=%s kid=%s foodqueue=%s shelter=%s castles=%d" % [
 					str(_selftest_focus_on), str(_selftest_focus_off), str(map_ok), str(help_ok),
 					people.ped_count(), str(peds_ok), boats.boat_count(), str(boats_ok),
-					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), _castle_flags.size()
+					robberies.spot_count(), str(rob_ok), str(umb_ok), str(balloon_ok), str(turbine_ok), str(lighthouse_ok), str(bag_ok), str(steam_ok), str(pigeon_ok), str(busker_ok), str(beach_ok), _beach_tried, str(cat_ok), str(bell_ok), str(cart_ok), str(ferry_ok), str(gulls_ok), str(fisher_ok), str(buoy_ok), str(yacht_ok), str(kite_ok), str(pedalo_ok), str(volley_ok), str(fountain_ok), str(ferris_ok), str(blimp_ok), str(carousel_ok), str(palm_ok), str(fw_ok), str(ice_ok), str(lg_ok), str(duck_ok), str(leaf_ok), str(flock_ok), str(mist_ok), str(devil_ok), str(mote_ok), str(plane_ok), str(glider_ok), str(statue_ok), str(playground_ok), str(flykite_ok), str(castle_ok), str(kayak_ok), str(cargo_ok), str(whale_ok), str(dolphin_ok), str(van_ok), str(stall_ok), str(busstop_ok), str(postbox_ok), str(bike_ok), str(balloon2_ok), str(festkite_ok), str(gust_ok), str(crab_ok), str(dogwalk_ok), str(taichi_ok), str(lampglow_ok), str(wetpaint_ok), str(ferrylight_ok), str(bow_ok), str(regatta_ok), str(windsock_ok), str(rowboat_ok), str(pelican_ok), str(cottage_ok), str(cormorant_ok), str(bonfire_ok), str(clock_ok), str(boardwalk_ok), str(shack_ok), str(shower_ok), str(trawler_ok), str(glasshouse_ok), str(wedge_ok), str(stuck_ok), str(roadreset_ok), str(footreset_ok), str(intro_ok), str(ac_ok), str(roofs_ok), str(chimney_ok), str(gardensigns_ok), str(skyline_ok), str(crane_ok), str(lamps_ok), str(dress_ok), str(camfeel_ok), str(crashdetail_ok), str(doorpop_ok), str(lampdmg_ok), str(deflate_ok), str(settle_ok), str(dive_ok), str(twirl_ok), str(busqueue_ok), str(cross_ok), str(photo_ok), str(zombie_ok), str(kid_ok), str(foodqueue_ok), str(shelter_ok), _castle_flags.size()
 				])
 				print("SELFTEST upgrade shops=%d home_ok=%s enter_ok=%s wheel_ok=%s unarmed_ok=%s help_hidden_ok=%s map_close_ok=%s map_ctrl_ok=%s places_ok=%s real_lock_ok=%s heat_ok=%s quality_ok=%s trim_ok=%s fps_label=%s new_ok=%s extra_ok=%s" % [
 					shops_n, str(home_ok), str(enter_ok), str(wheel_ok and rearm_ok), str(unarmed_ok),

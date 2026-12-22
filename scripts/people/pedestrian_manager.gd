@@ -257,7 +257,7 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 		"node": node, "kind": "civilian", "road": road, "road_index": int(spot["index"]),
 		"offset": float(spot["offset"]), "dir": float(spot["dir"]), "side": float(spot["side"]),
 		"pos": pos, "walk_speed": walk_speed, "state": "walk", "dog": dog, "dog_phase": dog_phase,
-		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
+		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6, "dive": false,
 		"yaw": yaw, "health": 100.0, "attack_cd": 0.0, "punch_t": 0.0, "reported": false,
 		"name": NAMES[randi() % NAMES.size()], "line_seed": randi() % TALK_LINES.size(),
 	})
@@ -289,7 +289,7 @@ func spawn_cop(pos: Vector3, _stars: int) -> bool:
 		"node": node, "kind": "cop", "road": road, "road_index": -1,
 		"offset": offset, "dir": 1.0, "side": side,
 		"pos": flat, "walk_speed": 3.4, "state": "fight",
-		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
+		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6, "dive": false,
 		"yaw": 0.0, "health": 150.0, "attack_cd": 0.7, "punch_t": 0.0, "reported": false,
 		"name": "Officer", "line_seed": 0,
 	})
@@ -415,6 +415,10 @@ func _physics_process(delta: float) -> void:
 				pos = next
 				speed_now = dodge_speed
 				p["yaw"] = atan2(-dd.x, -dd.y)
+				var dnode: PedMesh = p["node"] as PedMesh
+				if dnode != null:
+					var tilt_t: float = -0.55 if bool(p.get("dive", false)) else 0.0
+					dnode.rotation.x = lerpf(dnode.rotation.x, tilt_t, clampf(delta * 9.0, 0.0, 1.0))
 				p["timer"] = float(p["timer"]) - delta
 				if float(p["timer"]) <= 0.0:
 					p["state"] = "return"
@@ -476,10 +480,13 @@ func _physics_process(delta: float) -> void:
 		var gy: float = WorldData.driving_surface_height(pos)
 		node.global_position = Vector3(pos.x, gy, pos.y)
 		node.rotation.y = float(p["yaw"])
+		if String(p["state"]) != "dodge":
+			node.rotation.x = lerpf(node.rotation.x, 0.0, clampf(delta * 6.0, 0.0, 1.0))
 		node.animate(
 			delta, speed_now, fighting, float(p["punch_t"]),
 			String(p["state"]) == "down", String(p["state"]) == "dodge"
 		)
+		_update_ped_umbrella(p, node, delta)
 		var dog: Node3D = p.get("dog", null) as Node3D
 		if dog != null and is_instance_valid(dog):
 			var dph: float = float(p.get("dog_phase", 0.0))
@@ -517,10 +524,25 @@ func _check_car_threat(p: Dictionary, pos: Vector2, car_pos2: Vector2, car_vel2:
 		dd = -dd
 	if dd.length_squared() < 0.01:
 		return
+	var car_speed: float = car_vel2.length()
+	var diving: bool = miss.length() < 1.7 and car_speed > 13.0
 	p["state"] = "dodge"
 	p["dodge_dir"] = dd
-	p["dodge_speed"] = 4.9
-	p["timer"] = 1.15
+	p["dodge_speed"] = 7.4 if diving else 4.9
+	p["timer"] = 1.35 if diving else 1.15
+	p["dive"] = diving
+
+
+## Umbrellas get a playful twirl every so often in the rain.
+func _update_ped_umbrella(p: Dictionary, node: PedMesh, delta: float) -> void:
+	if node == null or node._umbrella == null or not node._umbrella.visible:
+		return
+	var tw: float = float(p.get("twirl_t", 0.0)) + delta
+	if tw > 9.0:
+		tw = 0.0
+	p["twirl_t"] = tw
+	if tw < 1.1:
+		node._umbrella.rotation.y += (1.1 - tw) * 14.0 * delta
 
 
 func _update_fight(p: Dictionary, delta: float, player_pos2: Vector2) -> float:
