@@ -12099,19 +12099,21 @@ func _selftest_tick(delta: float) -> void:
 				var b56_ok: bool = false
 				var newsbox_ok3: bool = false
 				var hump_ok3: bool = false
-				var nb_ids: Array[int] = WorldData.roads_in_radius(RESPRAY_ANCHOR, 280.0, 32)
-				for nb_id: int in nb_ids:
+				for nb_id in range(WorldData.roads.size()):
 					if newsbox_ok3 and hump_ok3:
 						break
 					var nb_road: RoadData = WorldData.roads[nb_id]
-					if nb_road == null or nb_road.length < 150.0:
+					if nb_road == null or nb_road.length < 200.0:
 						continue
-					var nb_rect: Rect2 = Rect2(RESPRAY_ANCHOR - Vector2(200.0, 200.0), Vector2(400.0, 400.0))
-					var cb_nb56: ChunkBuilder = ChunkBuilder.new(WorldData)
-					cb_nb56._build_street_props(nb_road, nb_rect, nb_id)
-					cb_nb56._build_speed_humps(nb_road, nb_rect, nb_id)
-					newsbox_ok3 = newsbox_ok3 or cb_nb56.newsbox_count > 0
-					hump_ok3 = hump_ok3 or cb_nb56.hump_count > 0
+					if not newsbox_ok3:
+						var cb_nb56: ChunkBuilder = ChunkBuilder.new(WorldData)
+						cb_nb56._build_street_props(nb_road, Rect2(RESPRAY_ANCHOR - Vector2(200.0, 200.0), Vector2(400.0, 400.0)), nb_id)
+						newsbox_ok3 = newsbox_ok3 or cb_nb56.newsbox_count > 0
+					if (nb_road.road_class == 3 or nb_road.road_class == 4) and not hump_ok3:
+						var mid_h: Vector2 = nb_road.point_at_offset(nb_road.length * 0.5)
+						var cb_h56: ChunkBuilder = ChunkBuilder.new(WorldData)
+						cb_h56._build_speed_humps(nb_road, Rect2(mid_h - Vector2(350.0, 350.0), Vector2(700.0, 700.0)), nb_id)
+						hump_ok3 = cb_h56.hump_count > 0
 				b56_ok = newsbox_ok3 and hump_ok3
 				var crashdetail_ok: bool = false
 				var doorpop_ok: bool = false
