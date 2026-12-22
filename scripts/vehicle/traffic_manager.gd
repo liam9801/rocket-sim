@@ -371,12 +371,14 @@ func _process(delta: float) -> void:
 
 ## Occasional, distance-attenuated honk when a car is held up. Globally
 ## rate-limited so a jam does not become a chorus.
-func _try_honk(body: RigidBody3D, dist: float) -> void:
-	if _horn_cd_global > 0.0 or randf() > 0.45:
+func _try_honk(body: RigidBody3D, dist: float, hot: bool = false) -> void:
+	var chance: float = 0.85 if hot else 0.45
+	if _horn_cd_global > 0.0 or randf() > chance:
 		return
 	_horn_cd_global = randf_range(2.5, 5.0)
-	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0)
-	Sfx.play(body, "horn", vol, randf_range(0.94, 1.06))
+	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0) + (2.0 if hot else 0.0)
+	var pitch: float = randf_range(1.12, 1.24) if hot else randf_range(0.94, 1.06)
+	Sfx.play(body, "horn", vol, pitch)
 
 
 func _physics_process(delta: float) -> void:
@@ -438,7 +440,7 @@ func _physics_process(delta: float) -> void:
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
 	# At night the streets quieten a little, GTA-style (never fully empty).
 	var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
-	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now))))
+	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now) * _rush_factor(sky.time_of_day if sky != null and is_instance_valid(sky) else 12.0))))
 	while _driving_count() > cap_now:
 		var drop_idx: int = _last_driving_index()
 		if drop_idx < 0:
@@ -707,7 +709,8 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.85  # ice-cream vans amble to the jingle
 	elif style == 10:
 		speed *= 0.92
-	speed *= _weather_speed_factor()
+	var temper: int = _temper_pick(randf())
+	speed *= _temper_speed(temper)
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -725,6 +728,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"evading": false,
 		"follow_cap": speed,
 		"think_phase": randi() % THINK_TICKS,
+		"temper": temper,
+		"overtake_hold": 0.0,
+		"overtake_lat": 0.0,
+		"overtake_cd": 0.0,
 		"hit_cd": 0.0,
 		"free": false,
 		"free_time": 0.0,
@@ -898,7 +905,7 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			var side: float = absf((pcar - my_pos).dot(right_now))
 			if ahead > 2.0 and ahead < 16.0 and side < 2.1:
 				if p_speed < 1.5:
-					_try_honk(entry["body"] as RigidBody3D, ahead)
+					_try_honk(entry["body"] as RigidBody3D, ahead, int(entry.get("temper", 1)) == 2)
 				speed = minf(speed, maxf(2.0, float(entry["speed"]) * 0.25))
 				evade_active = true
 				entry["evade_hold"] = maxf(float(entry["evade_hold"]), 0.7)
@@ -907,7 +914,9 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 					entry["lateral_target"] = (-1.0 if plat > 0.0 else 1.0) * lane_limit
 	entry["evading"] = evade_active
 	entry["evade_hold"] = maxf(0.0, float(entry.get("evade_hold", 0.0)) - delta)
-	if float(entry["evade_hold"]) <= 0.0:
+	entry["overtake_hold"] = maxf(0.0, float(entry.get("overtake_hold", 0.0)) - delta)
+	entry["overtake_cd"] = maxf(0.0, float(entry.get("overtake_cd", 0.0)) - delta)
+	if float(entry["evade_hold"]) <= 0.0 and float(entry.get("overtake_hold", 0.0)) <= 0.0:
 		entry["lateral_target"] = float(entry.get("lane", 0.0))
 		entry["evading"] = false
 		evade_active = false
@@ -918,29 +927,56 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 	# keep a gap behind the car in front in the same lane and direction
 	var follow_cap: float = speed if think_now else float(entry.get("follow_cap", speed))
 	var held_up_dist: float = -1.0
+	var lane_sign: float = signf(float(entry.get("lane", -1.0)))
+	if lane_sign == 0.0:
+		lane_sign = -1.0
+	var overtake_lat: float = -lane_sign * lane_limit * 0.85
+	var lead_gap: float = -1.0
+	var lead_speed_now: float = 0.0
+	var lead_lat: float = 0.0
+	var oncoming_block: bool = false
 	for other: Dictionary in _cars:
 		if not think_now:
 			break
 		if other.get("body") == entry.get("body"):
 			continue
-		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
+		if other["road"] != road:
 			continue
 		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)) or bool(other.get("parked", false)):
+			continue
+		if signf(float(other["dir"])) != signf(direction):
+			var ogap: float = (float(other["offset"]) - offset) * direction
+			if ogap > -5.0 and ogap < 26.0 and absf(float(other["lateral"]) - overtake_lat) < 2.4:
+				oncoming_block = true
 			continue
 		var gap: float = (float(other["offset"]) - offset) * direction
 		if gap > 0.0 and gap < FOLLOW_GAP and absf(float(other["lateral"]) - lateral) < FOLLOW_LANE_WIDTH:
 			var lead_speed: float = float(other.get("cur_speed", 0.0))
 			var cap: float = lead_speed + maxf(0.0, gap - 6.0) * 1.6
 			follow_cap = minf(follow_cap, cap)
+			if lead_gap < 0.0 or gap < lead_gap:
+				lead_gap = gap
+				lead_speed_now = lead_speed
+				lead_lat = float(other["lateral"])
 			if lead_speed < 2.0 and gap < 6.5 and float(entry.get("cur_speed", 0.0)) > 2.5:
 				held_up_dist = gap
+	if float(entry.get("overtake_hold", 0.0)) > 0.0:
+		entry["lateral_target"] = float(entry.get("overtake_lat", overtake_lat))
+		if absf(lateral - float(entry.get("overtake_lead_lat", lateral))) > 2.2:
+			follow_cap = maxf(follow_cap, speed)
+	elif think_now and _overtake_wanted(int(entry.get("temper", 1)), speed, lead_speed_now, lead_gap, oncoming_block, evade_active, float(entry.get("overtake_cd", 0.0))):
+		entry["overtake_lat"] = overtake_lat
+		entry["overtake_lead_lat"] = lead_lat
+		entry["overtake_hold"] = clampf((lead_gap + 9.0) / maxf(speed, 1.0), 1.4, 4.0)
+		entry["overtake_cd"] = 5.0
+		entry["lateral_target"] = overtake_lat
 	entry["follow_cap"] = follow_cap
 	if held_up_dist > 0.0:
-		_try_honk(entry["body"] as RigidBody3D, held_up_dist)
-	speed = maxf(0.0, minf(speed, follow_cap))
+		_try_honk(entry["body"] as RigidBody3D, held_up_dist, int(entry.get("temper", 1)) == 2)
+	speed = maxf(0.0, minf(speed, follow_cap)) * _wet_speed_factor(sky.rain_amount if sky != null and is_instance_valid(sky) else 0.0)
 
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)
-	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else 2.6) * delta)
+	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else (3.6 if float(entry.get("overtake_hold", 0.0)) > 0.0 else 2.6)) * delta)
 	entry["lateral"] = lateral
 	var prev_speed: float = float(entry.get("cur_speed", speed))
 	var cur_speed: float = move_toward(prev_speed, speed, (3.2 if speed > prev_speed else 9.0) * delta)
@@ -1437,6 +1473,50 @@ func _tail_alpha(night: float, braking: bool) -> float:
 
 
 ## Traffic eases off in the wet: drizzle a touch, rain more so.
+## Driver temperaments: 0 chill, 1 normal, 2 hot-headed.
+func _temper_pick(roll: float) -> int:
+	if roll < 0.30:
+		return 0
+	if roll < 0.80:
+		return 1
+	return 2
+
+
+func _temper_speed(temper: int) -> float:
+	match temper:
+		0:
+			return 0.85
+		2:
+			return 1.15
+	return 1.0
+
+
+## Rush hour: the morning and evening peaks swell the traffic cap.
+func _rush_factor(hour: float) -> float:
+	if (hour >= 7.0 and hour < 9.5) or (hour >= 16.0 and hour < 19.0):
+		return 1.30
+	return 1.0
+
+
+## Live wet-road slowdown for AI cars, from the falling rain.
+func _wet_speed_factor(rain: float) -> float:
+	return clampf(1.0 - 0.20 * rain, 0.80, 1.0)
+
+
+## Decide a lane-change overtake: only the impatient, only with a
+## clear opposite lane, only when genuinely held up.
+func _overtake_wanted(temper: int, speed: float, lead_speed: float, lead_gap: float, oncoming_block: bool, evading: bool, cd: float) -> bool:
+	if evading or oncoming_block or cd > 0.0:
+		return false
+	if lead_gap <= 0.5 or lead_gap > 8.5 or speed < 6.0:
+		return false
+	if temper <= 0:
+		return false
+	if temper == 1 and lead_speed > 3.5:
+		return false
+	return lead_speed < speed * 0.75
+
+
 func _weather_speed_factor() -> float:
 	if sky == null or not is_instance_valid(sky):
 		return 1.0
