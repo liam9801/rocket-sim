@@ -1652,7 +1652,8 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
 		# Roof load heading to the beach or the highway: surfboards on
 		# bars, or a cargo box strapped down.
-		if randi() % 2 == 0:
+		var rl_pick: int = randi() % 3
+		if rl_pick == 0:
 			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z - 0.55), dark)
 			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z + 0.55), dark)
 			var board_cols: Array[Color] = [Color(0.15, 0.65, 0.75), Color(0.92, 0.40, 0.25), Color(0.95, 0.80, 0.20)]
@@ -1660,9 +1661,16 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			for bx_s: float in [-0.28, 0.28]:
 				kit.box(Vector3(0.50, 0.055, 2.30), Vector3(bx_s, roof_top + 0.14, cabin_z), bc_roof)
 				kit.box(Vector3(0.38, 0.05, 0.34), Vector3(bx_s, roof_top + 0.14, cabin_z - 1.28), bc_roof.darkened(0.1))
-		else:
+		elif rl_pick == 1:
 			kit.box(Vector3(1.50, 0.42, 2.00), Vector3(0.0, roof_top + 0.28, cabin_z), Color(0.45, 0.46, 0.48))
 			kit.box(Vector3(1.54, 0.09, 2.04), Vector3(0.0, roof_top + 0.47, cabin_z), Color(0.70, 0.16, 0.12))
+		else:
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z - 0.9), dark)
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z + 0.9), dark)
+			var kayak_cols: Array[Color] = [Color(0.85, 0.45, 0.15), Color(0.15, 0.55, 0.65), Color(0.80, 0.20, 0.20)]
+			kit.box(Vector3(0.62, 0.26, 3.30), Vector3(0.0, roof_top + 0.24, cabin_z), kayak_cols[randi() % 3])
+			kit.box(Vector3(0.40, 0.10, 0.85), Vector3(0.0, roof_top + 0.40, cabin_z - 0.15), Color(0.12, 0.12, 0.13))
+			body.set_meta("kayak_load", true)
 		body.set_meta("roof_load", true)
 	if (style == 7 or style == 9 or style == 10) and randf() < 0.35:
 		# Amber roof beacon on service vehicles: dark base with a
