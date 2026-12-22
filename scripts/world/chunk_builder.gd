@@ -156,6 +156,9 @@ var solar_count: int = 0
 ## Front fences/hedges and backyard clotheslines from the latest builds.
 var fence_count: int = 0
 var yard_count: int = 0
+## Apartment balconies and warehouse docks from the latest builds.
+var balcony_count: int = 0
+var dock_count: int = 0
 
 var _world: Node
 var _vertex_counts: Dictionary = {}
@@ -729,7 +732,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_parapet(a, bb, nrm, height, color)
 		if shop_building and height >= 4.4 and edge_len >= 3.0:
 			_build_shop_edge(a, bb, nrm, edge_len, u0, b, wall_hash)
-		if (b.kind == 0 or b.kind == 1) and not shop_building and height <= 10.5 and edge_len >= 5.0:
+		if edge_len >= 5.0:
 			var hit_f: Dictionary = _world.nearest_road(mid, 20.0)
 			if not hit_f.is_empty():
 				var dist_f: float = float(hit_f.get("distance", 999.0))
@@ -748,7 +751,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 	# Front-of-house details on the street edge, like the real homes: a
 	# projecting bay window, a garage with slatted door and driveway for
 	# some, a footpath to the gate, and a letterbox by the road.
-	if f_found:
+	if f_found and (b.kind == 0 or b.kind == 1) and not shop_building and height <= 10.5:
 		var fdir: Vector2 = (f_b - f_a).normalized()
 		var fmid: Vector2 = (f_a + f_b) * 0.5
 		var fout3: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
@@ -900,6 +903,58 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		var sheet_off: Vector3 = Vector3(cos(fyaw), 0.0, -sin(fyaw)) * 1.18
 		_prop_box(rp3 + sheet_off + Vector3(0.0, 1.45, 0.0), Vector3(1.7, 0.9, 0.03), fyaw + PI * 0.5, Color(0.94, 0.94, 0.92))
 		yard_count += 1
+	# Apartment blocks: real balcony slabs with railings on the street
+	# face each floor, matching the shader's window rows, plus an
+	# entrance canopy at the centre of the frontage.
+	if f_found and b.kind == 1 and height >= BALCONY_MIN_HEIGHT:
+		var fdir_a: Vector2 = (f_b - f_a).normalized()
+		var fmid_a: Vector2 = (f_a + f_b) * 0.5
+		var fout_a: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
+		var fyaw_a: float = atan2(-fdir_a.y, fdir_a.x)
+		var n_fl: int = clampi(int(height / 3.4), 1, 10)
+		var n_ba: int = clampi(int(f_len / 3.6), 1, 9)
+		for fl_a in range(1, n_fl):
+			var y_slab: float = float(fl_a) * 3.4 + 0.92
+			if y_slab > height - 1.2:
+				break
+			for ba_a in range(n_ba):
+				var s_ba: float = -f_len * 0.5 + (float(ba_a) + 0.5) * (f_len / float(n_ba))
+				var bc_a: Vector2 = fmid_a + fdir_a * s_ba
+				var slab_c: Vector3 = Vector3(bc_a.x + f_nrm.x * 0.58, y_slab, bc_a.y + f_nrm.y * 0.58)
+				_prop_box(slab_c, Vector3(3.0, 0.16, 1.18), fyaw_a, Color(0.70, 0.69, 0.66))
+				var rail_c: Vector3 = Vector3(bc_a.x + f_nrm.x * 1.14, y_slab + 0.42, bc_a.y + f_nrm.y * 1.14)
+				var rail_col: Color = Color(0.45, 0.62, 0.68) if _hash01(b.center + Vector2(float(ba_a) * 3.1, float(fl_a) * 7.7)) < 0.5 else Color(0.16, 0.17, 0.19)
+				_prop_box(rail_c, Vector3(3.0, 0.62, 0.05), fyaw_a, rail_col)
+				balcony_count += 1
+		if f_len >= 6.0:
+			var can_c: Vector3 = Vector3(fmid_a.x + f_nrm.x * 0.75, 2.95, fmid_a.y + f_nrm.y * 0.75)
+			_prop_box(can_c, Vector3(3.4, 0.14, 1.5), fyaw_a, Color(0.32, 0.34, 0.36))
+			for ps_a in [-1.5, 1.5]:
+				var post_c: Vector2 = fmid_a + fdir_a * ps_a + f_nrm * 1.35
+				_prop_box(Vector3(post_c.x, 1.45, post_c.y), Vector3(0.09, 2.9, 0.09), fyaw_a, Color(0.25, 0.26, 0.28))
+			front_detail_count += 1
+	# Warehouses and sheds: raised loading dock with a canopy on the
+	# street face, yellow edge line, roller doors above it.
+	if f_found and (b.kind == 2 or b.kind == 5) and f_len >= 8.0:
+		var dock_h: float = _hash01(b.center + Vector2(91.3, 15.8))
+		if dock_h < 0.75:
+			var fdir_d: Vector2 = (f_b - f_a).normalized()
+			var fmid_d: Vector2 = (f_a + f_b) * 0.5
+			var fout_d: Vector3 = Vector3(f_nrm.x, 0.0, f_nrm.y)
+			var fyaw_d: float = atan2(-fdir_d.y, fdir_d.x)
+			var dock_len: float = minf(f_len * 0.6, 14.0)
+			var dock_c2: Vector2 = fmid_d - fdir_d * f_len * 0.08
+			var dock_c: Vector3 = Vector3(dock_c2.x + f_nrm.x * 0.75, 0.45, dock_c2.y + f_nrm.y * 0.75)
+			_prop_box(dock_c, Vector3(dock_len, 0.9, 1.5), fyaw_d, Color(0.55, 0.54, 0.51))
+			var stripe_c: Vector3 = Vector3(dock_c2.x + f_nrm.x * 1.45, 0.93, dock_c2.y + f_nrm.y * 1.45)
+			_prop_box(stripe_c, Vector3(dock_len, 0.05, 0.18), fyaw_d, Color(0.85, 0.68, 0.12))
+			var dcan_c: Vector3 = Vector3(dock_c2.x + f_nrm.x * 0.85, 3.15, dock_c2.y + f_nrm.y * 0.85)
+			_prop_box(dcan_c, Vector3(dock_len + 0.6, 0.12, 1.9), fyaw_d, Color(0.40, 0.42, 0.44))
+			for ps_d in [-1.0, 1.0]:
+				var dpost: Vector2 = dock_c2 + fdir_d * (ps_d * (dock_len * 0.5 - 0.2)) + f_nrm * 1.6
+				_prop_box(Vector3(dpost.x, 1.55, dpost.y), Vector3(0.12, 3.1, 0.12), fyaw_d, Color(0.30, 0.31, 0.33))
+			dock_count += 1
+			front_detail_count += 1
 
 	# Roofs. Small low houses get a pitched hip roof over their footprint, and
 	# tagged pitched shapes override it; everything else keeps a flat roof. The
