@@ -891,7 +891,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		and not flat_shape and envelope_ok and long_side <= 27.0
 	# Buildings tagged with a real pitched roof shape (churches, halls, some
 	# houses) keep that roof even when they are taller than a house.
-	var tagged_pitched: bool = pitched_shape and b.kind != 2 and b.kind != 5 \
+	var tagged_pitched: bool = pitched_shape and b.kind != 2 and (b.kind != 5 or b.roof_shape == 2) \
 		and height <= 20.0 and envelope_ok and long_side <= 42.0
 	var pitched: bool = small_house or tagged_pitched
 	var gabled: bool = b.roof_shape == 2 or b.roof_shape == 5
@@ -1715,7 +1715,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				_flat_tri(Vector3(pa_cn.x, height - 0.05, pa_cn.y), Vector3(pb_cn.x, height - 0.05, pb_cn.y), apex_cn, color, Vector3(out_cn.x, 0.4, out_cn.y))
 			_roof_cyl(u, v, (min_u + max_u) * 0.5, (min_v + max_v) * 0.5, 0.09, height + rise_cn - 0.2, height + rise_cn + 0.35, 6, Color(0.30, 0.31, 0.33), Color(0.30, 0.31, 0.33))
 			cone_count += 1
-		elif b.roof_shape == 6 and b.kind != 5 and fill >= 0.85 and span_u >= 3.0 and span_v >= 3.0:
+		elif b.roof_shape == 6 and fill >= 0.85 and span_u >= 3.0 and span_v >= 3.0:
 			# Skillion roof: one mono-pitch slope from the low eave
 			# to the high rear wall, triangular gable ends.
 			var rise_sk: float = clampf(span_v * 0.22, 0.7, 2.4)
@@ -1728,7 +1728,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_flat_tri(_roof_point(u, v, min_u, min_v, height), _roof_point(u, v, min_u, max_v, height), _roof_point(u, v, min_u, max_v, height + rise_sk), end_wall_sk, Vector3(-u.x, 0.0, -u.y))
 			_flat_tri(_roof_point(u, v, max_u, max_v, height), _roof_point(u, v, max_u, min_v, height), _roof_point(u, v, max_u, max_v, height + rise_sk), end_wall_sk, Vector3(u.x, 0.0, u.y))
 			skill_count += 1
-		elif b.roof_shape == 1 and (b.kind == 0 or b.kind == 1 or b.kind == 3) and height <= 7.5 and fill >= 0.85 and _hash01(b.center + Vector2(29.6, 57.3)) < 0.14:
+		elif b.roof_shape == 1 and (b.kind == 0 or b.kind == 1 or b.kind == 3) and height <= 7.5 and fill >= 0.85 and _hash01(b.center + Vector2(29.6, 57.3)) < 0.05:
 			# Butterfly roof: two slopes rising from a central
 			# valley to opposite eaves, modernist V profile.
 			var rise_bf: float = clampf(span_v * 0.34, 0.9, 3.4)
@@ -1747,7 +1747,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_flat_tri(fe0_bf, be0_bf, _roof_point(u, v, min_u, vm_bf, height - 0.05), wall_bf, Vector3(-u.x, 0.0, -u.y))
 			_flat_tri(be1_bf, fe1_bf, _roof_point(u, v, max_u, vm_bf, height - 0.05), wall_bf, Vector3(u.x, 0.0, u.y))
 			butterfly_count += 1
-		elif b.kind != 5 and height >= 9.0 and fill >= 0.85 and _hash01(b.center + Vector2(63.2, 18.9)) < 0.45:
+		elif b.kind != 5 and height >= 9.0 and fill >= 0.85 and _hash01(b.center + Vector2(63.2, 18.9)) < 0.12:
 			# Mansard roof: steep sloped skirt rising on every edge
 			# from the parapet line to a flat gravel cap.
 			var inset_m: float = 1.15
