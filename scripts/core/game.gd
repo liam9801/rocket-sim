@@ -575,6 +575,7 @@ func _ready() -> void:
 	player.setup_pickups(spawn_t)
 	if _selftest and chunk_manager != null:
 		chunk_manager.stream_ramp_enabled = false
+		chunk_manager.build_budget_usec = 250000
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
 	if car != null:
 		car.warmup_fx()

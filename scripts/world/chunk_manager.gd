@@ -70,6 +70,9 @@ var unload_radius: float = UNLOAD_RADIUS
 var collider_radius: float = COLLIDER_RADIUS
 var shadow_radius: float = SHADOW_RADIUS
 var max_builds_per_frame: int = MAX_BUILDS_PER_FRAME
+## Per-frame chunk-build budget; the self-test raises this so chunks
+## complete promptly (correctness over pacing) -- gameplay keeps 7 ms.
+var build_budget_usec: int = BUILD_BUDGET_USEC
 var trim_level: int = 0
 var build_interval: int = 1
 ## Startup ramp: the streamed radius grows from 35% to full over ~26 s
@@ -255,13 +258,13 @@ func _build_step() -> void:
 				_wip_key = Vector2i(999999, 999999)
 				built += 1
 				continue
-		var remaining: int = BUILD_BUDGET_USEC - int(Time.get_ticks_usec() - started)
+		var remaining: int = build_budget_usec - int(Time.get_ticks_usec() - started)
 		if _wip.step_chunk(maxi(remaining, 1)):
 			_install_chunk(_wip_key, _wip.finish_chunk())
 			_wip = null
 			_wip_key = Vector2i(999999, 999999)
 			built += 1
-		if Time.get_ticks_usec() - started >= BUILD_BUDGET_USEC:
+		if Time.get_ticks_usec() - started >= build_budget_usec:
 			break
 
 
