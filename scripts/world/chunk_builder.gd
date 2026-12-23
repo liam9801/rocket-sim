@@ -155,6 +155,7 @@ var front_detail_count: int = 0
 var solar_count: int = 0
 ## Front fences/hedges and backyard clotheslines from the latest builds.
 var fence_count: int = 0
+var gate_count: int = 0
 var yard_count: int = 0
 ## Apartment balconies and warehouse docks from the latest builds.
 var balcony_count: int = 0
@@ -1049,7 +1050,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 		# driveway, posts and rails (or a clipped hedge), collided like the
 		# OSM fences so cars notice it.
 		var fence_h: float = _hash01(b.center + Vector2(63.7, 19.1))
-		if fence_h < 0.55:
+		if fence_h < 0.82:
 			var out_f: float = clampf(drive_len - 0.6, 1.2, 2.6)
 			var gaps_f: Array[Vector2] = []
 			gaps_f.append(Vector2(path_side * f_len * 0.16 - 0.8, path_side * f_len * 0.16 + 0.8))
@@ -1065,7 +1066,7 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 				cur_f = maxf(cur_f, gap_f.y)
 			if f_len * 0.5 - 0.3 > cur_f:
 				spans_f.append(Vector2(cur_f, f_len * 0.5 - 0.3))
-			var hedge_f: bool = fence_h < 0.22
+			var hedge_f: bool = fence_h < 0.28
 			for span_f: Vector2 in spans_f:
 				var seg_len: float = span_f.y - span_f.x
 				if seg_len < 0.8:
@@ -1084,6 +1085,25 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 						_prop_box(Vector3(pp_f.x, 0.45, pp_f.y), Vector3(0.10, 0.90, 0.10), fyaw, Color(0.92, 0.91, 0.87))
 				colliders.append({"center": Vector3(seg_mid.x, 0.45, seg_mid.y), "size": Vector3(seg_len, 0.9, 0.38), "yaw": fyaw})
 				fence_count += 1
+			# A gate leaf in the path gap for most fenced homes: bars
+			# and rails (pale pales to match a picket fence, dark metal
+			# on a hedge), swung ajar by hash so streets look lived in.
+			if _hash01(b.center + Vector2(17.9, 71.3)) < 0.85:
+				var gate_off_g: float = path_side * f_len * 0.16
+				var hinge_g: Vector2 = fmid + fdir * (gate_off_g - 0.8) + f_nrm * out_f
+				var ajar_g: float = _hash01(b.center + Vector2(23.7, 5.1)) * 0.55
+				var gdir_g: Vector2 = fdir.rotated(ajar_g)
+				var gyaw_g: float = atan2(-gdir_g.y, gdir_g.x)
+				var gate_col_g: Color = Color(0.16, 0.17, 0.18) if hedge_f else Color(0.92, 0.91, 0.87)
+				for bi_g in range(6):
+					var bp_g: Vector2 = hinge_g + gdir_g * ((float(bi_g) + 0.5) / 6.0 * 1.6)
+					_prop_box(Vector3(bp_g.x, 0.45, bp_g.y), Vector3(0.055, 0.90, 0.04), gyaw_g, gate_col_g)
+				for ry_g: float in [0.68, 0.28]:
+					var rp_g: Vector2 = hinge_g + gdir_g * 0.8
+					_prop_box(Vector3(rp_g.x, ry_g, rp_g.y), Vector3(1.6, 0.07, 0.045), gyaw_g, gate_col_g)
+				var gc_g: Vector2 = hinge_g + gdir_g * 0.8
+				colliders.append({"center": Vector3(gc_g.x, 0.45, gc_g.y), "size": Vector3(1.6, 0.9, 0.10), "yaw": gyaw_g})
+				gate_count += 1
 		# Wall air-conditioning units beside the front windows.
 		var ac_h: float = _hash01(b.center + Vector2(27.9, 44.3))
 		if ac_h < 0.62:
