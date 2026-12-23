@@ -1817,6 +1817,10 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			kit.box(Vector3(0.16, 0.03, half_len - 0.55), Vector3(stx_s2, top_y + 0.03, -half_len * 0.42), Color(0.92, 0.92, 0.94))
 			kit.box(Vector3(0.16, 0.03, cabin_len - 0.4), Vector3(stx_s2, roof_top + 0.045, cabin_z), Color(0.92, 0.92, 0.94))
 		body.set_meta("racing_stripes", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.25:
+		for sx_st3: float in [-0.90, 0.90]:
+			kit.box(Vector3(0.03, 0.15, length - 1.1), Vector3(sx_st3, body_y + 0.04, 0.0), paint.lightened(0.35))
+		body.set_meta("side_stripe", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
 	if style == 11:
