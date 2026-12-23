@@ -84,6 +84,8 @@ var _ramp_last_scale: float = 0.35
 var _chunks: Dictionary = {}
 var _cache: Dictionary = {}
 var _queue: Array[Vector2i] = []
+var _wip: ChunkBuilder = null
+var _wip_key: Vector2i = Vector2i(999999, 999999)
 var _center: Vector2i = Vector2i(999999, 999999)
 var _quality_tier: int = 2
 var _frame: int = 0
@@ -197,6 +199,11 @@ func _refresh(p: Vector2) -> void:
 			_chunks.erase(key)
 			_store_cached(key, entry, p)
 
+	# Abandon a half-built chunk that has fallen out of range.
+	if _wip != null and WorldData.chunk_rect(_wip_key).get_center().distance_to(p) > unload_radius:
+		_wip = null
+		_wip_key = Vector2i(999999, 999999)
+
 	# Instantly re-add cached chunks that are back in range.
 	for key_v: Variant in _cache.keys():
 		var key: Vector2i = key_v
@@ -208,7 +215,7 @@ func _refresh(p: Vector2) -> void:
 	for cx in range(_center.x - reach, _center.x + reach + 1):
 		for cz in range(_center.y - reach, _center.y + reach + 1):
 			var key: Vector2i = Vector2i(cx, cz)
-			if _chunks.has(key) or _cache.has(key) or not WorldData.chunks.has(key):
+			if _chunks.has(key) or _cache.has(key) or key == _wip_key or not WorldData.chunks.has(key):
 				continue
 			if WorldData.chunk_rect(key).get_center().distance_to(p) > eff_radius:
 				continue
@@ -230,15 +237,30 @@ func _refresh(p: Vector2) -> void:
 func _build_step() -> void:
 	var started: int = Time.get_ticks_usec()
 	var built: int = 0
-	while built < max_builds_per_frame and not _queue.is_empty():
-		var key: Vector2i = _queue.pop_front()
-		if _chunks.has(key):
-			continue
-		if _cache.has(key):
-			_restore_cached(key)
-			continue
-		_build_chunk(key)
-		built += 1
+	# Chunk builds are sliced: a half-built chunk (builder in _wip) keeps
+	# stepping within this frame's budget instead of one chunk's whole
+	# build landing in a single frame as a hitch.
+	while (_wip != null or not _queue.is_empty()) and built < max_builds_per_frame:
+		if _wip == null:
+			var key: Vector2i = _queue.pop_front()
+			if _chunks.has(key):
+				continue
+			if _cache.has(key):
+				_restore_cached(key)
+				continue
+			_wip = ChunkBuilder.new(WorldData)
+			_wip_key = key
+			if not _wip.begin_chunk(key):
+				_wip = null
+				_wip_key = Vector2i(999999, 999999)
+				built += 1
+				continue
+		var remaining: int = BUILD_BUDGET_USEC - int(Time.get_ticks_usec() - started)
+		if _wip.step_chunk(maxi(remaining, 1)):
+			_install_chunk(_wip_key, _wip.finish_chunk())
+			_wip = null
+			_wip_key = Vector2i(999999, 999999)
+			built += 1
 		if Time.get_ticks_usec() - started >= BUILD_BUDGET_USEC:
 			break
 
@@ -303,6 +325,10 @@ func _restore_cached(key: Vector2i) -> bool:
 func _build_chunk(key: Vector2i) -> void:
 	var builder: ChunkBuilder = ChunkBuilder.new(WorldData)
 	var result: Dictionary = builder.build_chunk(key)
+	_install_chunk(key, result)
+
+
+func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 	if result.is_empty():
 		return
 	var node: Node3D = Node3D.new()
@@ -409,6 +435,8 @@ func clear_all() -> void:
 	_chunks.clear()
 	_cache.clear()
 	_queue.clear()
+	_wip = null
+	_wip_key = Vector2i(999999, 999999)
 	built_triangles = 0
 	built_lamps = 0
 	built_props = 0

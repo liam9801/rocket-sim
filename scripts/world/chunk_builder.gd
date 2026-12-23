@@ -265,13 +265,28 @@ func _init(world_ref: Node) -> void:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
-func build_chunk(key: Vector2i) -> Dictionary:
-	var rect: Rect2 = _world.chunk_rect(key)
+## Resumable chunk build: begin_chunk queues every road, green area,
+## path, pier, rail, barrier and building in the chunk; step_chunk
+## processes items until its microsecond budget runs out (always at
+## least one item); finish_chunk commits the merged mesh. The streamer
+## drives this across frames so no single frame pays a whole chunk's
+## build cost; build_chunk() is the synchronous all-at-once wrapper.
+var _work: Array[Dictionary] = []
+var _work_i: int = 0
+var _begun: bool = false
+var _w_rect: Rect2 = Rect2()
+var _w_padded: Rect2 = Rect2()
+var _w_data: Dictionary = {}
+
+
+func begin_chunk(key: Vector2i) -> bool:
 	var data: Dictionary = _world.chunk_data(key)
 	if data.is_empty():
-		return {}
-	var padded: Rect2 = rect.grow(0.75)
-
+		_begun = false
+		return false
+	_w_data = data
+	_w_rect = _world.chunk_rect(key)
+	_w_padded = _w_rect.grow(0.75)
 	_street_trees = 0
 	_grass_tufts = 0
 	_shrubs = 0
@@ -279,34 +294,83 @@ func build_chunk(key: Vector2i) -> Dictionary:
 	_street_props = 0
 	_catseyes = 0
 	_cones = 0
+	colliders.clear()
+	_work.clear()
 	for idx: Variant in data["roads"] as Array:
-		_build_road(_world.roads[int(idx)] as RoadData, padded, rect, int(idx))
+		_work.append({"t": 0, "i": int(idx)})
 	for idx: Variant in data["green"] as Array:
-		var entry: Dictionary = (_world.green[int(idx)] as Dictionary)
-		var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
-		var gkind: int = int(entry["kind"])
-		_build_green(gpoly, gkind, padded)
-		_build_benches(gpoly, gkind)
-		if gkind == 7 or gkind == 5:
-			_build_trees(gpoly, rect, data)
-			_build_grass_detail(gpoly, rect)
-			_build_kerb(gpoly, rect, data)
+		_work.append({"t": 1, "i": int(idx)})
 	for idx: Variant in (data.get("paths", []) as Array):
-		_build_path(_world.paths[int(idx)] as Dictionary, padded)
+		_work.append({"t": 2, "i": int(idx)})
 	for idx: Variant in data["piers"] as Array:
-		_build_pier(_world.piers[int(idx)] as PackedVector2Array, padded)
-		_build_bollards(_world.piers[int(idx)] as PackedVector2Array, padded)
+		_work.append({"t": 3, "i": int(idx)})
 	for idx: Variant in data["rails"] as Array:
-		_build_rail(_world.rails[int(idx)] as PackedVector2Array, padded)
+		_work.append({"t": 4, "i": int(idx)})
 	for idx: Variant in (data.get("barriers", []) as Array):
-		_build_barrier(_world.barriers[int(idx)] as Dictionary, padded, rect)
+		_work.append({"t": 5, "i": int(idx)})
 	for idx: Variant in data["buildings"] as Array:
-		if WorldData.excluded_buildings.has(int(idx)):
-			continue
-		_build_building(_world.buildings[int(idx)] as BuildingData, rect)
+		_work.append({"t": 6, "i": int(idx)})
+	_work_i = 0
+	_begun = true
+	return true
 
+
+func step_chunk(budget_usec: int) -> bool:
+	if not _begun:
+		return true
+	var started: int = Time.get_ticks_usec()
+	while _work_i < _work.size():
+		_run_item(_work[_work_i])
+		_work_i += 1
+		if Time.get_ticks_usec() - started >= budget_usec:
+			break
+	return _work_i >= _work.size()
+
+
+func _run_item(item: Dictionary) -> void:
+	var idx: int = int(item["i"])
+	match int(item["t"]):
+		0:
+			_build_road(_world.roads[idx] as RoadData, _w_padded, _w_rect, idx)
+		1:
+			var entry: Dictionary = (_world.green[idx] as Dictionary)
+			var gpoly: PackedVector2Array = entry["poly"] as PackedVector2Array
+			var gkind: int = int(entry["kind"])
+			_build_green(gpoly, gkind, _w_padded)
+			_build_benches(gpoly, gkind)
+			if gkind == 7 or gkind == 5:
+				_build_trees(gpoly, _w_rect, _w_data)
+				_build_grass_detail(gpoly, _w_rect)
+				_build_kerb(gpoly, _w_rect, _w_data)
+		2:
+			_build_path(_world.paths[idx] as Dictionary, _w_padded)
+		3:
+			_build_pier(_world.piers[idx] as PackedVector2Array, _w_padded)
+			_build_bollards(_world.piers[idx] as PackedVector2Array, _w_padded)
+		4:
+			_build_rail(_world.rails[idx] as PackedVector2Array, _w_padded)
+		5:
+			_build_barrier(_world.barriers[idx] as Dictionary, _w_padded, _w_rect)
+		6:
+			if not WorldData.excluded_buildings.has(idx):
+				_build_building(_world.buildings[idx] as BuildingData, _w_rect)
+
+
+func finish_chunk() -> Dictionary:
+	if not _begun:
+		return {}
+	while _work_i < _work.size():
+		_run_item(_work[_work_i])
+		_work_i += 1
 	var mesh: ArrayMesh = _commit()
 	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones}
+
+
+func build_chunk(key: Vector2i) -> Dictionary:
+	if not begin_chunk(key):
+		return {}
+	step_chunk(1 << 40)
+	return finish_chunk()
 
 
 # ---------------------------------------------------------------------------
