@@ -257,7 +257,7 @@ func _spawn_civilian(origin: Vector2, min_dist: float = 30.0, max_dist: float = 
 		"node": node, "kind": "civilian", "road": road, "road_index": int(spot["index"]),
 		"offset": float(spot["offset"]), "dir": float(spot["dir"]), "side": float(spot["side"]),
 		"pos": pos, "walk_speed": walk_speed, "state": "walk", "dog": dog, "dog_phase": dog_phase,
-		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
+		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6, "dive": false, "flee_dir": Vector2.ZERO,
 		"yaw": yaw, "health": 100.0, "attack_cd": 0.0, "punch_t": 0.0, "reported": false,
 		"name": NAMES[randi() % NAMES.size()], "line_seed": randi() % TALK_LINES.size(),
 	})
@@ -289,7 +289,7 @@ func spawn_cop(pos: Vector3, _stars: int) -> bool:
 		"node": node, "kind": "cop", "road": road, "road_index": -1,
 		"offset": offset, "dir": 1.0, "side": side,
 		"pos": flat, "walk_speed": 3.4, "state": "fight",
-		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6,
+		"timer": 0.0, "dodge_dir": Vector2.ZERO, "dodge_speed": 4.6, "dive": false, "flee_dir": Vector2.ZERO,
 		"yaw": 0.0, "health": 150.0, "attack_cd": 0.7, "punch_t": 0.0, "reported": false,
 		"name": "Officer", "line_seed": 0,
 	})
@@ -384,6 +384,16 @@ func _physics_process(delta: float) -> void:
 				fighting = true
 				speed_now = _update_fight(p, delta, player_pos2)
 				state = String(p["state"])
+			"handsup":
+				speed_now = 0.0
+				p["timer"] = float(p["timer"]) - delta
+				if float(p["timer"]) <= 0.0:
+					var fd3: Vector2 = p.get("flee_dir", Vector2(1.0, 0.0)) as Vector2
+					p["state"] = "dodge"
+					p["dodge_dir"] = fd3
+					p["dodge_speed"] = randf_range(4.6, 5.4)
+					p["timer"] = randf_range(1.8, 2.6)
+					p["dive"] = randf() < 0.3
 			"talk":
 				# paused to talk to Liam, facing him
 				var to_p: Vector2 = player_pos2 - pos
@@ -415,6 +425,10 @@ func _physics_process(delta: float) -> void:
 				pos = next
 				speed_now = dodge_speed
 				p["yaw"] = atan2(-dd.x, -dd.y)
+				var dnode: PedMesh = p["node"] as PedMesh
+				if dnode != null:
+					var tilt_t: float = -0.55 if bool(p.get("dive", false)) else 0.0
+					dnode.rotation.x = lerpf(dnode.rotation.x, tilt_t, clampf(delta * 9.0, 0.0, 1.0))
 				p["timer"] = float(p["timer"]) - delta
 				if float(p["timer"]) <= 0.0:
 					p["state"] = "return"
@@ -476,10 +490,14 @@ func _physics_process(delta: float) -> void:
 		var gy: float = WorldData.driving_surface_height(pos)
 		node.global_position = Vector3(pos.x, gy, pos.y)
 		node.rotation.y = float(p["yaw"])
+		if String(p["state"]) != "dodge":
+			node.rotation.x = lerpf(node.rotation.x, 0.0, clampf(delta * 6.0, 0.0, 1.0))
 		node.animate(
 			delta, speed_now, fighting, float(p["punch_t"]),
-			String(p["state"]) == "down", String(p["state"]) == "dodge"
+			String(p["state"]) == "down", String(p["state"]) == "dodge",
+			String(p["state"]) == "handsup"
 		)
+		_update_ped_umbrella(p, node, delta)
 		var dog: Node3D = p.get("dog", null) as Node3D
 		if dog != null and is_instance_valid(dog):
 			var dph: float = float(p.get("dog_phase", 0.0))
@@ -517,10 +535,25 @@ func _check_car_threat(p: Dictionary, pos: Vector2, car_pos2: Vector2, car_vel2:
 		dd = -dd
 	if dd.length_squared() < 0.01:
 		return
+	var car_speed: float = car_vel2.length()
+	var diving: bool = miss.length() < 1.7 and car_speed > 13.0
 	p["state"] = "dodge"
 	p["dodge_dir"] = dd
-	p["dodge_speed"] = 4.9
-	p["timer"] = 1.15
+	p["dodge_speed"] = 7.4 if diving else 4.9
+	p["timer"] = 1.35 if diving else 1.15
+	p["dive"] = diving
+
+
+## Umbrellas get a playful twirl every so often in the rain.
+func _update_ped_umbrella(p: Dictionary, node: PedMesh, delta: float) -> void:
+	if node == null or node._umbrella == null or not node._umbrella.visible:
+		return
+	var tw: float = float(p.get("twirl_t", 0.0)) + delta
+	if tw > 9.0:
+		tw = 0.0
+	p["twirl_t"] = tw
+	if tw < 1.1:
+		node._umbrella.rotation.y += (1.1 - tw) * 14.0 * delta
 
 
 func _update_fight(p: Dictionary, delta: float, player_pos2: Vector2) -> float:
@@ -703,20 +736,48 @@ func alert_gunfire(pos: Vector3, radius: float, report_crime: bool = true) -> vo
 	var p2: Vector2 = Vector2(pos.x, pos.z)
 	var witnesses: int = 0
 	for p: Dictionary in _peds:
-		if String(p["state"]) == "down" or String(p["kind"]) == "cop":
+		if String(p["state"]) == "down":
 			continue
 		var pp: Vector2 = p["pos"] as Vector2
-		if pp.distance_to(p2) > radius:
+		var dist_g: float = pp.distance_to(p2)
+		var is_cop_g: bool = String(p["kind"]) == "cop"
+		if is_cop_g:
+			# Officers don't run from gunfire: they move on the shooter.
+			if dist_g <= radius * 1.5 and String(p["state"]) != "fight":
+				witnesses += 1
+				p["state"] = "fight"
+				p["attack_cd"] = 0.3
+				p["timer"] = 0.0
+			continue
+		if dist_g > radius:
 			continue
 		witnesses += 1
-		if String(p["state"]) == "walk" or String(p["state"]) == "return" or String(p["state"]) == "linger":
+		var st_g: String = String(p["state"])
+		if st_g == "walk" or st_g == "return" or st_g == "linger" or st_g == "dodge":
 			var away: Vector2 = pp - p2
 			if away.length_squared() < 0.01:
 				away = Vector2(1.0, 0.0)
-			p["state"] = "dodge"
-			p["dodge_dir"] = away.normalized()
-			p["dodge_speed"] = 4.6
-			p["timer"] = 3.0
+			away = away.normalized()
+			p["flee_dir"] = away
+			var roll_g: float = randf()
+			if dist_g < 9.0 and roll_g < 0.35 and st_g != "dodge":
+				# Very close: hands up first, then run.
+				p["state"] = "handsup"
+				p["timer"] = randf_range(0.9, 1.4)
+				p["dive"] = false
+			elif dist_g < 12.0 and roll_g < 0.45:
+				# Close: dive for cover as they scatter.
+				p["state"] = "dodge"
+				p["dodge_dir"] = away
+				p["dodge_speed"] = 6.4
+				p["timer"] = 1.3
+				p["dive"] = true
+			else:
+				p["state"] = "dodge"
+				p["dodge_dir"] = away
+				p["dodge_speed"] = randf_range(4.2, 5.2)
+				p["timer"] = randf_range(2.2, 3.4)
+				p["dive"] = false
 	if witnesses > 0 and report_crime and _gunfire_crime_cd <= 0.0:
 		_gunfire_crime_cd = 5.0
 		crime.emit(1, "Gunfire in public")

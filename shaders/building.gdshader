@@ -25,6 +25,7 @@ varying vec3 world_normal;
 varying vec3 tint;
 varying float kind;
 varying float apt;
+varying float mat_code;   // real OSM building:material (0 = untagged)
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
@@ -81,10 +82,13 @@ void vertex() {
 		wall_uv = vec3(UV.x, UV.y, -1.0);
 	}
 	tint = COLOR.rgb;
-	// COLOR.a = (kind + 0.1 * apartment) / 5.0
-	float ka = COLOR.a * 5.0;
-	kind = floor(ka + 0.001);
-	apt = step(0.05, ka - kind);
+	// COLOR.a packs (kind * 20 + apartment * 8 + OSM material 0-6) / 120.
+	float ka = COLOR.a * 120.0;
+	float kind_raw = floor(ka * 0.05 + 0.001);
+	kind = clamp(kind_raw, 0.0, 5.0);
+	float rem_code = ka - kind_raw * 20.0;
+	apt = step(7.5, rem_code);
+	mat_code = clamp(floor(rem_code - apt * 8.0 + 0.5), 0.0, 6.0);
 }
 
 void fragment() {
@@ -107,6 +111,16 @@ void fragment() {
 	float tfade = 1.0 - smoothstep(0.10, 0.34, max(fwidth(tq.x), fwidth(tq.y)));
 	float seams = max(smoothstep(0.42, 0.5, tqf.x), smoothstep(0.42, 0.5, tqf.y)) * tfade;
 	roof_albedo *= 1.0 - 0.10 * seams;
+	// Tile courses climb the pitch in horizontal rows; metal sheets run
+	// in vertical ribs. Both follow the world slope, not the flat grid.
+	float course_f = fract(world_pos.y * 2.6);
+	float course_shadow = (1.0 - smoothstep(0.0, 0.10, course_f)) * (1.0 - smoothstep(0.82, 1.0, course_f));
+	float is_tile_roof = step(style, 3.5) * step(0.5, is_roof_tri);
+	roof_albedo *= 1.0 - 0.13 * course_shadow * is_tile_roof * tfade;
+	float is_sheet_roof = step(3.5, style) * step(style, 5.5) * step(0.5, is_roof_tri);
+	float roof_rib = 0.5 + 0.5 * sin((world_pos.x + world_pos.z) * 9.4);
+	roof_albedo *= 0.96 + 0.08 * roof_rib * is_sheet_roof;
+	roof_albedo *= 1.0 + (hash21(floor(tq)) - 0.5) * 0.10 * step(style, 0.5) * is_tile_roof * tfade;
 
 	// ---- facade -----------------------------------------------------------
 	float pitch = window_pitch;
@@ -124,6 +138,24 @@ void fragment() {
 	float bseed = fract((tint.r * 13.1 + tint.g * 7.7 + tint.b * 5.3) * 17.3);
 	// Untagged buildings are mostly houses with the odd corner shop.
 	float houses = max(is_res, is_unk * (1.0 - step(bseed, 0.25)));
+	// Apparent wall material: the real OSM tag when present, otherwise
+	// the finish a street of this kind usually wears in real life.
+	float amat = mat_code;
+	if (amat < 0.5) {
+		if (is_ind > 0.5) {
+			amat = (bseed < 0.30) ? 1.0 : 4.0;
+		} else if (houses > 0.5) {
+			amat = (bseed < 0.42) ? 1.0 : ((bseed < 0.72) ? 2.0 : 3.0);
+		} else {
+			amat = (bseed < 0.22) ? 5.0 : 2.0;
+		}
+	}
+	float is_brick = step(0.5, amat) * step(amat, 1.5);
+	float is_render = step(1.5, amat) * step(amat, 2.5);
+	float is_board = step(2.5, amat) * step(amat, 3.5);
+	float is_metal_wall = step(3.5, amat) * step(amat, 4.5);
+	float is_glass_b = step(4.5, amat) * step(amat, 5.5);
+	float is_stone = step(5.5, amat);
 
 	float u = wall_uv.x;
 	float v = wall_uv.y;
@@ -135,21 +167,62 @@ void fragment() {
 	float upper = 1.0 - ground;
 
 	vec3 wall = tint * (0.86 + 0.26 * grain);
-	// brick courses on houses (0.28 m bricks, staggered joints)
+	// Brick courses (0.28 m bricks, staggered joints) on brick walls.
 	float row = v * 3.57;
 	float row_id = floor(row);
 	float course_line = step(0.90, fract(row));
 	float joint_line = step(0.93, fract(u * 2.1 + row_id * 0.5));
 	float brick_fade = 1.0 - smoothstep(0.18, 0.55, fwidth(row) + fwidth(u * 2.1));
-	float brick = max(course_line, joint_line) * brick_fade * houses;
+	float brick = max(course_line, joint_line) * brick_fade * is_brick;
 	wall *= 1.0 - 0.22 * brick;
+	// Ashlar stone blocks: bigger courses, deeper joints.
+	float srow = v * 3.33;
+	float stone_line = max(step(0.92, fract(srow)), step(0.95, fract(u * 0.9 + floor(srow) * 0.5)));
+	float stone_fade = 1.0 - smoothstep(0.18, 0.55, fwidth(srow) + fwidth(u * 0.9));
+	wall *= 1.0 - 0.28 * stone_line * stone_fade * is_stone;
+	// Weatherboard: overlapping boards with a shadowed lip each course.
+	float brow = v * 5.9;
+	float board_line = step(0.86, fract(brow)) * (1.0 - smoothstep(0.18, 0.55, fwidth(brow)));
+	wall *= 1.0 - 0.26 * board_line * is_board;
+	wall *= 1.0 + (hash21(vec2(floor(brow), bseed * 7.0)) - 0.5) * 0.10 * is_board;
+	// Corrugated iron: fine vertical ribs, panel seams, rust creeping up.
+	float rib = 0.5 + 0.5 * sin(u * 41.89);
+	wall *= mix(1.0, 0.92 + 0.12 * rib, is_metal_wall);
+	float seam_m = step(0.97, fract(u / 3.0)) * (1.0 - smoothstep(0.2, 0.6, fwidth(u / 3.0)));
+	wall *= 1.0 - 0.22 * seam_m * is_metal_wall;
+	if (low_detail < 0.5) {
+		float rust_n = ntex(vec2(u * 0.45 + bseed * 13.0, v * 0.05)).b;
+		float rust = smoothstep(0.62, 0.88, rust_n) * (1.0 - smoothstep(0.0, 3.5, v)) * is_metal_wall;
+		wall = mix(wall, vec3(0.40, 0.25, 0.15), rust * 0.55);
+	}
+	// Render patchiness: broad tonal drift instead of courses.
+	if (low_detail < 0.5) {
+		wall *= 1.0 + (ntex(vec2(u * 0.11 + bseed * 7.0, v * 0.11)).g - 0.5) * 0.10 * max(is_render, is_brick * 0.4);
+	}
+	// Per-brick tone variation (hash only).
+	// Downpipes: dark vertical pipes dropping at regular intervals.
+	float dp_d = abs(fract((u + bseed * 7.3) / 7.3 + 0.5) - 0.5) * 7.3;
+	float downpipe = (1.0 - smoothstep(0.035, 0.055, dp_d)) * fade;
+	wall *= 1.0 - 0.42 * downpipe;
+	wall += vec3(0.09, 0.09, 0.09) * (1.0 - smoothstep(0.0, 0.02, abs(dp_d - 0.05))) * fade;
+	// Graffiti pieces on warehouse and shed walls near the ground.
+	if (is_ind > 0.5 && low_detail < 0.5) {
+		vec2 gcell = vec2(floor(u / 2.6), floor(v / 1.4));
+		float gh = hash21(gcell + vec2(bseed * 31.0, 4.7));
+		float gmask = step(0.84, gh) * (1.0 - step(2.8, v)) * fade;
+		vec2 gf2 = fract(vec2(u / 2.6, v / 1.4));
+		float blob = smoothstep(0.48, 0.14, length((gf2 - 0.5) * vec2(1.0, 1.7)));
+		vec3 gcol = mix(vec3(0.72, 0.28, 0.52), vec3(0.18, 0.52, 0.72), step(0.5, fract(gh * 7.0)));
+		gcol = mix(gcol, vec3(0.85, 0.63, 0.14), step(0.82, fract(gh * 3.0)));
+		wall = mix(wall, gcol * (0.78 + 0.32 * grain), clamp(gmask * blob * 0.85, 0.0, 1.0));
+	}
 	// concrete plinth at the base of the wall
 	wall *= 1.0 - 0.16 * (1.0 - step(0.55, v)) * fade;
 	if (low_detail < 0.5) {
 		// Per-brick tone variation (hash only), then fine render trowel grain.
 		float brick_cell_x = floor(u * 2.1 + row_id * 0.5);
 		float brick_id = hash21(vec2(brick_cell_x, row_id + bseed * 3.0));
-		wall *= 1.0 + (brick_id - 0.5) * 0.13 * houses * brick_fade;
+		wall *= 1.0 + (brick_id - 0.5) * 0.13 * is_brick * brick_fade;
 		wall *= 0.95 + 0.10 * ntex(vec2(u * 1.6 + bseed * 11.0, v * 1.3)).r;
 		// Vertical weather streaks, heavier toward the ground and under sills.
 		float streak = ntex(vec2(u * 0.55 + bseed * 17.0, v * 0.06)).r;
@@ -163,16 +236,29 @@ void fragment() {
 	vec3 frame_col = mix(wall, vec3(0.88, 0.87, 0.82), 0.70);
 	vec3 sill_col = vec3(0.74, 0.73, 0.69) * (0.90 + 0.20 * grain);
 
-	// upper-floor window openings, frames, sills and glazing bars
-	float in_x = step(0.20, f.x) * step(f.x, 0.80);
-	float in_y = step(0.27, f.y) * step(f.y, 0.80);
+	// upper-floor window openings, frames, sills and glazing bars.
+	// Window proportions vary per opening like real streets: standard
+	// sash, tall Victorian, wide picture, with bars to match.
+	float r_wtype = hash21(cell_id + vec2(9.3, 4.1));
+	float w_tall = step(0.50, r_wtype) * (1.0 - step(0.72, r_wtype));
+	float w_pic = step(0.72, r_wtype) * (1.0 - step(0.88, r_wtype));
+	float in_x = mix(step(0.20, f.x) * step(f.x, 0.80), step(0.12, f.x) * step(f.x, 0.88), w_pic);
+	in_x = mix(in_x, step(0.30, f.x) * step(f.x, 0.70), w_tall);
+	float in_y = mix(step(0.27, f.y) * step(f.y, 0.80), step(0.40, f.y) * step(f.y, 0.78), w_pic);
+	in_y = mix(in_y, step(0.16, f.y) * step(f.y, 0.88), w_tall);
 	float win_rect = in_x * in_y;
 	float fr_x = step(0.155, f.x) * step(f.x, 0.845);
 	float fr_y = step(0.21, f.y) * step(f.y, 0.845);
 	float frame_u = max(fr_x * fr_y - win_rect, 0.0) * fade * upper;
 	float bar_x = (1.0 - step(0.017, abs(f.x - 0.5))) * in_y;
 	float bar_y = (1.0 - step(0.014, abs(f.y - 0.585))) * in_x;
-	float bars_u = max(bar_x, bar_y);
+	float bars_u = max(bar_x, bar_y) * (1.0 - w_pic);
+	bars_u = max(bars_u, (1.0 - step(0.014, abs(f.y - 0.36))) * in_x * w_tall);
+	// Glass towers: floor-to-ceiling panes, hairline mullions only.
+	float g_rect = step(0.03, f.x) * step(f.x, 0.97) * step(0.10, f.y) * step(f.y, 0.97);
+	float g_bars = max(1.0 - step(0.012, abs(f.x - 0.5)), 1.0 - step(0.012, abs(f.y - 0.12))) * g_rect;
+	win_rect = mix(win_rect, g_rect, is_glass_b);
+	bars_u = mix(bars_u, g_bars, is_glass_b);
 	float win_u = win_rect * (1.0 - bars_u) * fade * upper;
 	float bars_up = bars_u * win_rect * fade * upper;
 	float sill_u = step(0.145, f.x) * step(f.x, 0.855) * step(0.185, f.y) * (1.0 - step(0.225, f.y)) * fade * upper;
@@ -244,6 +330,8 @@ void fragment() {
 		facade_col = mix(facade_col, vec3(0.84, 0.83, 0.78), lip * 0.55);
 	}
 	facade_col = mix(facade_col, glass, win_u);
+	// Metal spandrel band below each glass-tower pane.
+	facade_col = mix(facade_col, vec3(0.30, 0.32, 0.34), is_glass_b * step(f.y, 0.10) * step(0.03, f.x) * step(f.x, 0.97) * fade * upper);
 	facade_col = mix(facade_col, frame_col * 0.92, bars_up);
 	facade_rough = mix(facade_rough, 0.45, max(frame_u, sill_u));
 	facade_rough = mix(facade_rough, 0.12, win_u);

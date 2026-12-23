@@ -64,10 +64,40 @@ const LIP_IN_PROFILE: Array[Vector2] = [
 ]
 
 
-static func paint_material(paint: Color) -> StandardMaterial3D:
+static func paint_material(paint: Color, style: int = 0) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_color = paint
+	match style:
+		1:  # chrome
+			mat.metallic = 1.0
+			mat.roughness = 0.08
+			mat.clearcoat_enabled = false
+			mat.rim_enabled = true
+			mat.rim = 0.3
+			mat.rim_tint = 0.4
+			return mat
+		2:  # matte stealth
+			mat.metallic = 0.15
+			mat.roughness = 0.92
+			mat.clearcoat_enabled = false
+			mat.rim_enabled = true
+			mat.rim = 0.15
+			mat.rim_tint = 0.2
+			return mat
+		3:  # pearl
+			mat.metallic = 0.75
+			mat.roughness = 0.18
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 1.0
+			mat.clearcoat_roughness = 0.05
+			mat.emission_enabled = true
+			mat.emission = paint
+			mat.emission_energy_multiplier = 0.10
+			mat.rim_enabled = true
+			mat.rim = 0.7
+			mat.rim_tint = 0.6
+			return mat
 	mat.metallic = 0.55
 	mat.roughness = 0.26
 	mat.clearcoat_enabled = true
@@ -276,7 +306,7 @@ static func _radial_mask(size: int, color: Color, gain: float) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
+static func build_body(paint: Color, damage: float = 0.0, style: int = 0) -> ArrayMesh:
 	var paint_st: SurfaceTool = SurfaceTool.new()
 	var glass_st: SurfaceTool = SurfaceTool.new()
 	var trim_st: SurfaceTool = SurfaceTool.new()
@@ -323,6 +353,21 @@ static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
 	_box(trim_st, Vector3(0.34, 0.845, -1.32), Vector3(0.20, 0.02, 0.34), Color(0.06, 0.06, 0.07))
 	_box(trim_st, Vector3(-0.34, 0.845, -1.32), Vector3(0.20, 0.02, 0.34), Color(0.06, 0.06, 0.07))
 
+	# cabin interior silhouettes: dash, front seats, rear bench
+	_box(trim_st, Vector3(0.0, 0.84, -0.58), Vector3(1.34, 0.20, 0.34), Color(0.10, 0.10, 0.12))
+	for side: float in [-1.0, 1.0]:
+		_box(trim_st, Vector3(0.34 * side, 0.66, 0.02), Vector3(0.52, 0.16, 0.46), Color(0.16, 0.14, 0.18))
+		_box(trim_st, Vector3(0.34 * side, 0.92, 0.22), Vector3(0.52, 0.52, 0.14), Color(0.16, 0.14, 0.18))
+	_box(trim_st, Vector3(0.0, 0.68, 0.78), Vector3(1.30, 0.18, 0.42), Color(0.15, 0.13, 0.17))
+	_box(trim_st, Vector3(0.0, 0.94, 0.95), Vector3(1.30, 0.50, 0.14), Color(0.15, 0.13, 0.17))
+	# door handles and the fuel flap
+	for side: float in [-1.0, 1.0]:
+		_box(trim_st, Vector3(0.935 * side, 0.80, -0.08), Vector3(0.03, 0.045, 0.22), Color(0.55, 0.56, 0.58))
+		_box(trim_st, Vector3(0.935 * side, 0.80, 0.78), Vector3(0.03, 0.045, 0.22), Color(0.55, 0.56, 0.58))
+	_box(trim_st, Vector3(0.935, 0.72, 1.55), Vector3(0.03, 0.16, 0.16), Color(0.45, 0.46, 0.48))
+	# shark-fin aerial
+	_box(trim_st, Vector3(0.0, 1.40, 0.62), Vector3(0.05, 0.16, 0.30), Color(0.08, 0.08, 0.09))
+
 	# headlights (front faces -Z)
 	_box(head_st, Vector3(0.47, 0.565, -2.17), Vector3(0.36, 0.10, 0.05), Color.WHITE)
 	_box(head_st, Vector3(-0.47, 0.565, -2.17), Vector3(0.36, 0.10, 0.05), Color.WHITE)
@@ -342,7 +387,7 @@ static func build_body(paint: Color, damage: float = 0.0) -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var dmg: float = clampf(damage, 0.0, 100.0) / 100.0
 	var layers: Array = [
-		[paint_st, paint_material(paint)],
+		[paint_st, paint_material(paint, style)],
 		[glass_st, glass_material()],
 		[trim_st, trim_material()],
 		[chrome_st, chrome_material()],

@@ -94,6 +94,16 @@ var _lamp_pool_mat: StandardMaterial3D = null
 var _lamp_ind_mat: StandardMaterial3D = null
 var _lamp_t: float = 0.0
 var _horn_cd_global: float = 0.0
+var _shard_pool: Array[Dictionary] = []
+var _puff_pool: Array[Dictionary] = []
+var _fx_ready: bool = false
+var _fx_glass_mesh: PrismMesh = null
+var _fx_debris_mesh: BoxMesh = null
+var _fx_puff_mesh: SphereMesh = null
+var _fx_glass_mat: StandardMaterial3D = null
+var _fx_debris_mat: StandardMaterial3D = null
+var _fx_smoke_mat: StandardMaterial3D = null
+var _fx_dust_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -222,6 +232,176 @@ static func hit_spin_rate(body_xf: Transform3D, hit_point: Vector3, rel: Vector3
 
 ## Set the hit car free: it becomes a dynamic rigid body with the shove from
 ## the crash, so it slides, spins and gets pushed again on later hits.
+## Pooled crash debris and smoke for NPC cars: the same
+## language as the player car's crash detail, shared fleet-wide.
+func _ensure_traffic_fx() -> void:
+	if _fx_ready:
+		return
+	_fx_ready = true
+	_fx_glass_mesh = PrismMesh.new()
+	_fx_glass_mesh.size = Vector3(0.10, 0.02, 0.14)
+	_fx_debris_mesh = BoxMesh.new()
+	_fx_debris_mesh.size = Vector3(0.16, 0.05, 0.20)
+	_fx_puff_mesh = SphereMesh.new()
+	_fx_puff_mesh.radius = 0.5
+	_fx_puff_mesh.height = 1.0
+	_fx_puff_mesh.radial_segments = 8
+	_fx_puff_mesh.rings = 5
+	_fx_glass_mat = StandardMaterial3D.new()
+	_fx_glass_mat.albedo_color = Color(0.65, 0.82, 0.95, 0.75)
+	_fx_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_glass_mat.roughness = 0.15
+	_fx_glass_mat.metallic = 0.4
+	_fx_debris_mat = StandardMaterial3D.new()
+	_fx_debris_mat.albedo_color = Color(0.16, 0.16, 0.18)
+	_fx_debris_mat.roughness = 0.7
+	_fx_smoke_mat = StandardMaterial3D.new()
+	_fx_smoke_mat.albedo_color = Color(0.25, 0.25, 0.27, 0.42)
+	_fx_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fx_smoke_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_fx_dust_mat = StandardMaterial3D.new()
+	_fx_dust_mat.albedo_color = Color(0.55, 0.48, 0.36, 0.38)
+	_fx_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fx_dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fx_dust_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for i in range(22):
+		var sh := MeshInstance3D.new()
+		sh.mesh = _fx_glass_mesh if i < 14 else _fx_debris_mesh
+		sh.material_override = _fx_glass_mat if i < 14 else _fx_debris_mat
+		sh.top_level = true
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sh.visible = false
+		add_child(sh)
+		_shard_pool.append({"node": sh, "vel": Vector3.ZERO, "axis": Vector3.UP, "spin": 0.0, "life": 0.0, "max_life": 1.0, "size": 1.0})
+	for j in range(26):
+		var pf := MeshInstance3D.new()
+		pf.mesh = _fx_puff_mesh
+		pf.material_override = _fx_smoke_mat
+		pf.top_level = true
+		pf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pf.visible = false
+		add_child(pf)
+		_puff_pool.append({"node": pf, "vel": Vector3.ZERO, "life": 0.0, "max_life": 1.0, "size": 1.0, "grow": 2.0})
+
+
+## Shards and dust at an NPC impact, plus lasting damage lean.
+func _traffic_hit_fx(entry: Dictionary, point: Vector3, closing: float) -> void:
+	_ensure_traffic_fx()
+	var strength: float = clampf(closing, 1.0, 28.0)
+	entry["dmg"] = clampf(float(entry.get("dmg", 0.0)) + strength * 0.055, 0.0, 1.0)
+	var side_sign: float = 1.0 if randf() < 0.5 else -1.0
+	entry["dmg_lean"] = clampf(float(entry.get("dmg_lean", 0.0)) + side_sign * strength * 0.004, -0.13, 0.13)
+	var n: int = clampi(int(strength * 0.5), 3, 10)
+	var spawned: int = 0
+	for shv: Dictionary in _shard_pool:
+		if spawned >= n:
+			break
+		var sn: MeshInstance3D = shv["node"] as MeshInstance3D
+		if sn == null or not is_instance_valid(sn) or sn.visible:
+			continue
+		var debris: bool = sn.mesh == _fx_debris_mesh
+		if debris and strength < 10.0:
+			continue
+		var ang: float = randf() * TAU
+		var outv: Vector3 = Vector3(cos(ang), 0.0, sin(ang)) * randf_range(1.0, 3.2)
+		shv["vel"] = outv + Vector3.UP * randf_range(1.8, 3.6)
+		shv["axis"] = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+		shv["spin"] = randf_range(4.0, 11.0)
+		shv["life"] = 0.0
+		shv["max_life"] = randf_range(0.9, 1.6)
+		shv["size"] = randf_range(0.7, 1.5)
+		sn.global_position = point
+		sn.scale = Vector3.ONE * float(shv["size"])
+		sn.visible = true
+		spawned += 1
+	for ci in range(3):
+		_traffic_puff(point + Vector3(randf_range(-0.4, 0.4), 0.15, randf_range(-0.4, 0.4)), Vector3(randf_range(-0.7, 0.7), randf_range(0.4, 1.0), randf_range(-0.7, 0.7)), randf_range(0.35, 0.55), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
+
+
+## One pooled puff (smoke or dust) at a world position.
+func _traffic_puff(pos: Vector3, vel: Vector3, size: float, mat: Material, ttl: float, grow: float) -> void:
+	_ensure_traffic_fx()
+	for pv: Dictionary in _puff_pool:
+		var pn: MeshInstance3D = pv["node"] as MeshInstance3D
+		if pn == null or not is_instance_valid(pn) or pn.visible:
+			continue
+		pn.material_override = mat
+		pn.global_position = pos
+		pn.scale = Vector3.ONE * size
+		pn.visible = true
+		pv["vel"] = vel
+		pv["life"] = 0.0
+		pv["max_life"] = ttl
+		pv["size"] = size
+		pv["grow"] = grow
+		return
+
+
+## Integrate pooled NPC crash FX; damaged cars trail engine smoke.
+func _update_traffic_fx(delta: float) -> void:
+	if not _fx_ready:
+		return
+	for shv: Dictionary in _shard_pool:
+		var sn2: Node3D = shv["node"] as Node3D
+		if sn2 == null or not is_instance_valid(sn2) or not sn2.visible:
+			continue
+		var life2: float = float(shv["life"]) + delta
+		shv["life"] = life2
+		var vel2: Vector3 = shv["vel"] as Vector3
+		vel2.y -= 6.5 * delta
+		var gp: Vector3 = sn2.global_position + vel2 * delta
+		var floor_y: float = WorldData.driving_surface_height(Vector2(gp.x, gp.z)) + 0.05
+		if gp.y < floor_y and vel2.y < 0.0:
+			gp.y = floor_y
+			vel2.y *= -0.35
+			vel2.x *= 0.7
+			vel2.z *= 0.7
+		shv["vel"] = vel2
+		sn2.global_position = gp
+		sn2.rotate_object_local(shv["axis"] as Vector3, float(shv["spin"]) * delta)
+		var remain2: float = float(shv["max_life"]) - life2
+		if remain2 <= 0.0:
+			sn2.visible = false
+		elif remain2 < 0.25:
+			sn2.scale = Vector3.ONE * float(shv["size"]) * (remain2 / 0.25)
+	for pv2: Dictionary in _puff_pool:
+		var pn2: Node3D = pv2["node"] as Node3D
+		if pn2 == null or not is_instance_valid(pn2) or not pn2.visible:
+			continue
+		var plife: float = float(pv2["life"]) + delta
+		pv2["life"] = plife
+		var pvel: Vector3 = pv2["vel"] as Vector3
+		pvel.y += 0.55 * delta
+		pvel *= maxf(0.0, 1.0 - 1.6 * delta)
+		pv2["vel"] = pvel
+		pn2.global_position += pvel * delta
+		var prem: float = float(pv2["max_life"]) - plife
+		if prem <= 0.0:
+			pn2.visible = false
+			continue
+		var psize: float = float(pv2["size"]) * (1.0 + float(pv2["grow"]) * (plife / maxf(float(pv2["max_life"]), 0.01)))
+		if prem < 0.3:
+			psize *= prem / 0.3
+		pn2.scale = Vector3.ONE * psize
+	for entry2: Dictionary in _cars:
+		var dmg2: float = float(entry2.get("dmg", 0.0))
+		if dmg2 < 0.4:
+			continue
+		var active2: bool = bool(entry2.get("free", false)) or bool(entry2.get("wreck", false)) or dmg2 > 0.75
+		if not active2:
+			continue
+		var st2: float = float(entry2.get("smoke_t", 0.0)) - delta
+		if st2 > 0.0:
+			entry2["smoke_t"] = st2
+			continue
+		entry2["smoke_t"] = randf_range(0.18, 0.4)
+		var bd2: RigidBody3D = entry2["body"] as RigidBody3D
+		if bd2 != null and is_instance_valid(bd2):
+			var hood2: Vector3 = bd2.global_position + Vector3(0.0, 0.95, 0.0) - bd2.global_transform.basis.z * 0.9
+			_traffic_puff(hood2, Vector3(randf_range(-0.2, 0.2), randf_range(0.7, 1.2), randf_range(-0.2, 0.2)), randf_range(0.3, 0.45), _fx_smoke_mat, randf_range(0.9, 1.4), 1.6)
+
+
 func _release_hit(entry: Dictionary) -> void:
 	var pend: Dictionary = entry.get("pending", {}) as Dictionary
 	entry.erase("pending")
@@ -257,6 +437,7 @@ func _release_hit(entry: Dictionary) -> void:
 	entry["stuck_time"] = 0.0
 	entry["world_pos"] = Vector2(body.global_position.x, body.global_position.z)
 	crashed.emit(clampf(closing, 2.0, 22.0))
+	_traffic_hit_fx(entry, pend.get("point", Vector3.ZERO) as Vector3, closing)
 
 
 ## A hit car coasts as a rigid body. When it slows down it either rejoins the
@@ -275,6 +456,11 @@ func _drive_free(entry: Dictionary, delta: float) -> void:
 		return
 	var speed: float = Vector2(body.linear_velocity.x, body.linear_velocity.z).length()
 	entry["free_time"] = float(entry["free_time"]) + delta
+	var prev_spd: float = float(entry.get("free_prev_speed", speed))
+	if prev_spd - speed > 5.0 and float(entry.get("hit_cd", 0.0)) <= 0.0:
+		entry["hit_cd"] = 0.7
+		_traffic_hit_fx(entry, pos + Vector3.UP * 0.6, prev_spd - speed)
+	entry["free_prev_speed"] = speed
 	if speed < FREE_SETTLE_SPEED:
 		entry["settle_time"] = float(entry["settle_time"]) + delta
 	else:
@@ -343,18 +529,24 @@ func _process(delta: float) -> void:
 			var tmat: StandardMaterial3D = car_body.get_meta("tail_mat") as StandardMaterial3D
 			if tmat != null:
 				tmat.albedo_color.a = _tail_alpha(night, bool(entry.get("braking", false)))
+			if car_body.has_meta("taxi_sign_mat"):
+				var sgn_mat: StandardMaterial3D = car_body.get_meta("taxi_sign_mat") as StandardMaterial3D
+				if sgn_mat != null:
+					sgn_mat.albedo_color.a = lerpf(0.30, 0.95, night)
 			var ind_on: float = 0.0
+			if bool(entry.get("hazards", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
+				ind_on = 0.95
 			if bool(entry.get("turning", false)) and fmod(float(Time.get_ticks_msec()) * 0.001 * 1.4, 1.0) < 0.55:
 				ind_on = 0.95
 			var tsign: float = float(entry.get("turn_sign", 0.0))
 			if car_body.has_meta("ind_l_mat"):
 				var lmat: StandardMaterial3D = car_body.get_meta("ind_l_mat") as StandardMaterial3D
 				if lmat != null:
-					lmat.albedo_color.a = ind_on if tsign > 0.0 else 0.0
+					lmat.albedo_color.a = ind_on if (tsign > 0.0 or bool(entry.get("hazards", false))) else 0.0
 			if car_body.has_meta("ind_r_mat"):
 				var rmat: StandardMaterial3D = car_body.get_meta("ind_r_mat") as StandardMaterial3D
 				if rmat != null:
-					rmat.albedo_color.a = ind_on if tsign < 0.0 else 0.0
+					rmat.albedo_color.a = ind_on if (tsign < 0.0 or bool(entry.get("hazards", false))) else 0.0
 			if car_body.has_meta("beacon_l_mat"):
 				var bph: float = fmod(float(Time.get_ticks_msec()) * 0.001 * 2.6, 1.0)
 				var blm: StandardMaterial3D = car_body.get_meta("beacon_l_mat") as StandardMaterial3D
@@ -371,12 +563,14 @@ func _process(delta: float) -> void:
 
 ## Occasional, distance-attenuated honk when a car is held up. Globally
 ## rate-limited so a jam does not become a chorus.
-func _try_honk(body: RigidBody3D, dist: float) -> void:
-	if _horn_cd_global > 0.0 or randf() > 0.45:
+func _try_honk(body: RigidBody3D, dist: float, hot: bool = false) -> void:
+	var chance: float = 0.85 if hot else 0.45
+	if _horn_cd_global > 0.0 or randf() > chance:
 		return
 	_horn_cd_global = randf_range(2.5, 5.0)
-	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0)
-	Sfx.play(body, "horn", vol, randf_range(0.94, 1.06))
+	var vol: float = clampf(-8.0 - dist * 0.12, -26.0, -8.0) + (2.0 if hot else 0.0)
+	var pitch: float = randf_range(1.12, 1.24) if hot else randf_range(0.94, 1.06)
+	Sfx.play(body, "horn", vol, pitch)
 
 
 func _physics_process(delta: float) -> void:
@@ -423,6 +617,15 @@ func _physics_process(delta: float) -> void:
 			body.queue_free()
 			continue
 		_drive(entry, delta, _tick_frame)
+		if int(entry.get("style", 0)) == 11 and not bool(entry.get("parked", false)):
+			var bbody: RigidBody3D = entry["body"] as RigidBody3D
+			if bbody != null and is_instance_valid(bbody):
+				var brush3: MeshInstance3D = bbody.get_node_or_null("Brush") as MeshInstance3D
+				if brush3 != null:
+					brush3.rotate_object_local(Vector3.UP, delta * 9.0)
+					if float(entry.get("cur_speed", 0.0)) > 1.0 and randf() < delta * 2.5:
+						_ensure_traffic_fx()
+						_traffic_puff(brush3.global_position + Vector3(0.0, 0.15, 0.0), Vector3(randf_range(-0.4, 0.4), randf_range(0.3, 0.7), randf_range(-0.4, 0.4)), randf_range(0.25, 0.4), _fx_dust_mat, randf_range(0.4, 0.7), 1.8)
 		if bool(entry.get("dead", false)):
 			# A one-way dead end or a car lost to the water: retire it.
 			body.queue_free()
@@ -435,10 +638,11 @@ func _physics_process(delta: float) -> void:
 			continue
 		keep.append(entry)
 	_cars = keep
+	_update_traffic_fx(delta)
 	# The quality setting or the 30 FPS governor can lower max_cars at runtime.
 	# At night the streets quieten a little, GTA-style (never fully empty).
 	var night_now: float = sky.night_factor if sky != null and is_instance_valid(sky) else 0.0
-	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now))))
+	var cap_now: int = maxi(3, int(round(float(max_cars) * lerpf(1.0, 0.78, night_now) * _rush_factor(sky.time_of_day if sky != null and is_instance_valid(sky) else 12.0))))
 	while _driving_count() > cap_now:
 		var drop_idx: int = _last_driving_index()
 		if drop_idx < 0:
@@ -560,6 +764,9 @@ func _build_parked() -> void:
 			continue
 		var paint: Color = PAINTS[(placed * 3 + 1) % PAINTS.size()]
 		var style: int = [0, 1, 2, 3, 4, 7][(placed * 7) % 6]
+		if placed % 6 == 5:
+			style = 4  # delivery panel van, hazards on below
+			paint = Color(0.88, 0.88, 0.86)
 		var body: RigidBody3D = _build_car(paint, style)
 		add_child(body)
 		var direction: float = _pick_spawn_direction(road, offset)
@@ -590,6 +797,7 @@ func _build_parked() -> void:
 			"stuck_time": 0.0,
 			"world_pos": Vector2.ZERO,
 			"parked": true,
+			"hazards": placed % 6 == 5,
 		}
 		_cars.append(entry)
 		_place(entry, 0.016, true)
@@ -693,6 +901,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		style = 9  # ice-cream van
 	elif best_road.width >= 6.5 and randf() < 0.02:
 		style = 10  # fire truck
+	elif best_road.width >= 6.5 and randf() < 0.015:
+		style = 11  # street sweeper
+	elif randf() < 0.05:
+		style = 12  # ute with a loaded tray
 	var body: RigidBody3D = _build_car(paint, style)
 	add_child(body)
 	var speed: float = randf_range(8.5, 13.8) - minf(float(best_road.road_class), 4.0) * 0.35
@@ -707,7 +919,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		speed *= 0.85  # ice-cream vans amble to the jingle
 	elif style == 10:
 		speed *= 0.92
-	speed *= _weather_speed_factor()
+	elif style == 11:
+		speed *= 0.42  # sweepers crawl along the gutter
+	var temper: int = _temper_pick(randf())
+	speed *= _temper_speed(temper)
 	var lane: float = _lane_for(best_road)
 	var entry: Dictionary = {
 		"body": body,
@@ -725,6 +940,10 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"evading": false,
 		"follow_cap": speed,
 		"think_phase": randi() % THINK_TICKS,
+		"temper": temper,
+		"overtake_hold": 0.0,
+		"overtake_lat": 0.0,
+		"overtake_cd": 0.0,
 		"hit_cd": 0.0,
 		"free": false,
 		"free_time": 0.0,
@@ -734,6 +953,9 @@ func _try_spawn_near(origin: Vector2, want_point: Vector2, candidates: Array[int
 		"paint": paint,
 		"style": style,
 		"stuck_time": 0.0,
+		"dmg": 0.0,
+		"dmg_lean": 0.0,
+		"smoke_t": 0.0,
 		"world_pos": Vector2.ZERO,
 	}
 	_cars.append(entry)
@@ -898,7 +1120,7 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 			var side: float = absf((pcar - my_pos).dot(right_now))
 			if ahead > 2.0 and ahead < 16.0 and side < 2.1:
 				if p_speed < 1.5:
-					_try_honk(entry["body"] as RigidBody3D, ahead)
+					_try_honk(entry["body"] as RigidBody3D, ahead, int(entry.get("temper", 1)) == 2)
 				speed = minf(speed, maxf(2.0, float(entry["speed"]) * 0.25))
 				evade_active = true
 				entry["evade_hold"] = maxf(float(entry["evade_hold"]), 0.7)
@@ -907,7 +1129,9 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 					entry["lateral_target"] = (-1.0 if plat > 0.0 else 1.0) * lane_limit
 	entry["evading"] = evade_active
 	entry["evade_hold"] = maxf(0.0, float(entry.get("evade_hold", 0.0)) - delta)
-	if float(entry["evade_hold"]) <= 0.0:
+	entry["overtake_hold"] = maxf(0.0, float(entry.get("overtake_hold", 0.0)) - delta)
+	entry["overtake_cd"] = maxf(0.0, float(entry.get("overtake_cd", 0.0)) - delta)
+	if float(entry["evade_hold"]) <= 0.0 and float(entry.get("overtake_hold", 0.0)) <= 0.0:
 		entry["lateral_target"] = float(entry.get("lane", 0.0))
 		entry["evading"] = false
 		evade_active = false
@@ -918,29 +1142,56 @@ func _drive(entry: Dictionary, delta: float, tick: int = 0) -> void:
 	# keep a gap behind the car in front in the same lane and direction
 	var follow_cap: float = speed if think_now else float(entry.get("follow_cap", speed))
 	var held_up_dist: float = -1.0
+	var lane_sign: float = signf(float(entry.get("lane", -1.0)))
+	if lane_sign == 0.0:
+		lane_sign = -1.0
+	var overtake_lat: float = -lane_sign * lane_limit * 0.85
+	var lead_gap: float = -1.0
+	var lead_speed_now: float = 0.0
+	var lead_lat: float = 0.0
+	var oncoming_block: bool = false
 	for other: Dictionary in _cars:
 		if not think_now:
 			break
 		if other.get("body") == entry.get("body"):
 			continue
-		if other["road"] != road or signf(float(other["dir"])) != signf(direction):
+		if other["road"] != road:
 			continue
 		if bool(other.get("free", false)) or bool(other.get("wreck", false)) or bool(other.get("dead", false)) or bool(other.get("parked", false)):
+			continue
+		if signf(float(other["dir"])) != signf(direction):
+			var ogap: float = (float(other["offset"]) - offset) * direction
+			if ogap > -5.0 and ogap < 26.0 and absf(float(other["lateral"]) - overtake_lat) < 2.4:
+				oncoming_block = true
 			continue
 		var gap: float = (float(other["offset"]) - offset) * direction
 		if gap > 0.0 and gap < FOLLOW_GAP and absf(float(other["lateral"]) - lateral) < FOLLOW_LANE_WIDTH:
 			var lead_speed: float = float(other.get("cur_speed", 0.0))
 			var cap: float = lead_speed + maxf(0.0, gap - 6.0) * 1.6
 			follow_cap = minf(follow_cap, cap)
+			if lead_gap < 0.0 or gap < lead_gap:
+				lead_gap = gap
+				lead_speed_now = lead_speed
+				lead_lat = float(other["lateral"])
 			if lead_speed < 2.0 and gap < 6.5 and float(entry.get("cur_speed", 0.0)) > 2.5:
 				held_up_dist = gap
+	if float(entry.get("overtake_hold", 0.0)) > 0.0:
+		entry["lateral_target"] = float(entry.get("overtake_lat", overtake_lat))
+		if absf(lateral - float(entry.get("overtake_lead_lat", lateral))) > 2.2:
+			follow_cap = maxf(follow_cap, speed)
+	elif think_now and _overtake_wanted(int(entry.get("temper", 1)), speed, lead_speed_now, lead_gap, oncoming_block, evade_active, float(entry.get("overtake_cd", 0.0))):
+		entry["overtake_lat"] = overtake_lat
+		entry["overtake_lead_lat"] = lead_lat
+		entry["overtake_hold"] = clampf((lead_gap + 9.0) / maxf(speed, 1.0), 1.4, 4.0)
+		entry["overtake_cd"] = 5.0
+		entry["lateral_target"] = overtake_lat
 	entry["follow_cap"] = follow_cap
 	if held_up_dist > 0.0:
-		_try_honk(entry["body"] as RigidBody3D, held_up_dist)
-	speed = maxf(0.0, minf(speed, follow_cap))
+		_try_honk(entry["body"] as RigidBody3D, held_up_dist, int(entry.get("temper", 1)) == 2)
+	speed = maxf(0.0, minf(speed, follow_cap)) * _wet_speed_factor(sky.rain_amount if sky != null and is_instance_valid(sky) else 0.0)
 
 	var target_lat: float = clampf(float(entry["lateral_target"]), -lane_limit, lane_limit)
-	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else 2.6) * delta)
+	lateral = move_toward(lateral, target_lat, (5.5 if evade_active else (3.6 if float(entry.get("overtake_hold", 0.0)) > 0.0 else 2.6)) * delta)
 	entry["lateral"] = lateral
 	var prev_speed: float = float(entry.get("cur_speed", speed))
 	var cur_speed: float = move_toward(prev_speed, speed, (3.2 if speed > prev_speed else 9.0) * delta)
@@ -1036,6 +1287,7 @@ func _place(entry: Dictionary, delta: float = 0.016, snap_yaw: bool = false) -> 
 		lean_target = clampf(delta_yaw * 0.35, -0.07, 0.07)
 	lean = lerpf(lean, lean_target, clampf(1.0 - exp(-8.0 * delta), 0.0, 1.0))
 	entry["lean"] = lean
+	lean += float(entry.get("dmg_lean", 0.0))
 	entry["turning"] = absf(delta_yaw) > 0.30
 	entry["turn_sign"] = signf(delta_yaw)
 	var basis: Basis = Basis(Vector3.UP, float(entry["yaw"]))
@@ -1164,6 +1416,8 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		paint = Color(0.96, 0.76, 0.80)  # pastel pink ice-cream van
 	if style == 10:
 		paint = Color(0.78, 0.13, 0.10)  # fire-engine red
+	if style == 11:
+		paint = Color(0.30, 0.55, 0.28)  # council green
 
 	# Body styles: 0 sedan, 1 hatchback, 2 SUV / wagon, 3 ute, 4 panel van, 5 motorcycle, 6 bus, 7 taxi (sedan base), 8 rigid truck, 9 ice-cream van, 10 fire truck.
 	var length: float = 4.2
@@ -1245,7 +1499,27 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 			cabin_y = 1.95
 			cabin_z = -1.20
 			wheel_r = 0.46
+		11:
+			length = 4.90
+			body_h = 0.95
+			body_y = 0.85
+			cabin_len = 3.90
+			cabin_h = 0.95
+			cabin_y = 1.55
+			cabin_z = 0.15
+			wheel_r = 0.36
+			wheel_base = 1.60
 			wheel_base = 3.40
+		12:
+			length = 5.10
+			body_h = 0.72
+			body_y = 0.72
+			cabin_len = 1.70
+			cabin_h = 0.62
+			cabin_y = 1.32
+			cabin_z = -0.95
+			wheel_r = 0.35
+			wheel_base = 1.55
 	# Collision follows the body length/height (vans are longer and taller).
 	shape.size = Vector3(1.78, maxf(1.05, body_h + 0.55), length + 0.15)
 	var half_len: float = length * 0.5
@@ -1337,8 +1611,234 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		for sz: float in [-wheel_base, wheel_base]:
 			kit.cylinder(wheel_r, 0.22, Vector3(sx, wheel_r, sz), dark, 10, Vector3(0.0, 0.0, PI * 0.5))
 			kit.cylinder(wheel_r * 0.52, 0.03, Vector3(sx + signf(sx) * 0.115, wheel_r, sz), hub, 8, Vector3(0.0, 0.0, PI * 0.5))
+	if style == 11:
+		# Sweeper gear: rear hopper tank, side skirts, beacon bar base.
+		kit.box(Vector3(1.9, 0.9, 2.2), Vector3(0.0, body_y + body_h * 0.5 + 0.55, length * 0.28), paint.darkened(0.15))
+		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(-1.0, 0.42, 0.2), dark)
+		kit.box(Vector3(0.12, 0.5, 3.4), Vector3(1.0, 0.42, 0.2), dark)
+		kit.box(Vector3(1.2, 0.07, 0.3), Vector3(0.0, cabin_y + cabin_h + 0.04, cabin_z - cabin_len * 0.28), dark)
+	if style == 12:
+		# Ute tray: open load bed behind the single cab with
+		# timber crates and a barrel riding in it.
+		var tray_z: float = length * 0.26
+		kit.box(Vector3(1.70, 0.08, 2.15), Vector3(0.0, top_y + 0.02, tray_z), dark)
+		kit.box(Vector3(0.06, 0.42, 2.15), Vector3(-0.86, top_y + 0.25, tray_z), paint)
+		kit.box(Vector3(0.06, 0.42, 2.15), Vector3(0.86, top_y + 0.25, tray_z), paint)
+		kit.box(Vector3(1.78, 0.42, 0.06), Vector3(0.0, top_y + 0.25, tray_z + 1.08), paint.darkened(0.08))
+		kit.box(Vector3(0.62, 0.55, 0.62), Vector3(-0.42, top_y + 0.34, tray_z - 0.45), Color(0.62, 0.48, 0.30))
+		kit.box(Vector3(0.55, 0.48, 0.55), Vector3(0.45, top_y + 0.30, tray_z - 0.20), Color(0.55, 0.42, 0.26))
+		kit.box(Vector3(0.58, 0.50, 0.58), Vector3(-0.38, top_y + 0.88, tray_z - 0.42), Color(0.58, 0.45, 0.28))
+		kit.cylinder(0.21, 0.72, Vector3(0.48, top_y + 0.42, tray_z + 0.55), Color(0.25, 0.42, 0.72), 10)
+		if randf() < 0.4:
+			# Canopy model: colour-coded shell over the tray with a
+			# dark glass band, the tradie-spec ute.
+			kit.box(Vector3(1.70, 0.72, 2.05), Vector3(0.0, top_y + 0.52, tray_z - 0.05), paint.darkened(0.05))
+			kit.box(Vector3(1.74, 0.30, 1.20), Vector3(0.0, top_y + 0.62, tray_z + 0.45), Color(0.12, 0.16, 0.20))
+			body.set_meta("ute_canopy", true)
+		if randf() < 0.45:
+			# Steel bull bar across the front: three uprights with
+			# two cross rails, very ute.
+			for bx_b: float in [-0.62, 0.0, 0.62]:
+				kit.box(Vector3(0.09, 0.55, 0.09), Vector3(bx_b, top_y - 0.28, -half_len - 0.16), dark)
+			kit.box(Vector3(1.66, 0.09, 0.09), Vector3(0.0, top_y - 0.02, -half_len - 0.16), dark)
+			kit.box(Vector3(1.66, 0.08, 0.08), Vector3(0.0, top_y - 0.52, -half_len - 0.16), dark)
+			if randf() < 0.6:
+				for sx_sp: float in [-0.45, 0.45]:
+					kit.cylinder(0.095, 0.09, Vector3(sx_sp, top_y + 0.10, -half_len - 0.18), dark, 10, Vector3(PI * 0.5, 0.0, 0.0))
+					kit.cylinder(0.075, 0.02, Vector3(sx_sp, top_y + 0.10, -half_len - 0.24), Color(0.92, 0.88, 0.70), 10, Vector3(PI * 0.5, 0.0, 0.0))
+				body.set_meta("spotlights", true)
+			body.set_meta("bullbar", true)
+		if randf() < 0.4:
+			kit.box(Vector3(0.50, 0.055, 2.0), Vector3(0.28, top_y + 0.66, tray_z + 0.15), Color(0.16, 0.62, 0.72), Vector3(0.0, 0.18, 0.0))
+			body.set_meta("tray_board", true)
+		if randf() < 0.5:
+			for hx_h: float in [-0.78, 0.78]:
+				kit.box(Vector3(0.07, 1.05, 0.07), Vector3(hx_h, top_y + 0.55, tray_z - 0.98), dark)
+			kit.box(Vector3(1.66, 0.08, 0.08), Vector3(0.0, top_y + 1.06, tray_z - 0.98), dark)
+			for hx2_h: float in [-0.39, 0.39]:
+				kit.box(Vector3(0.05, 0.95, 0.05), Vector3(hx2_h, top_y + 0.55, tray_z - 0.98), dark)
+			body.set_meta("headache_rack", true)
+		if not body.has_meta("ute_canopy") and randf() < 0.5:
+			for tb_x: float in [-0.68, 0.68]:
+				kit.box(Vector3(0.30, 0.48, 1.70), Vector3(tb_x, top_y + 0.28, tray_z), Color(0.72, 0.73, 0.74))
+				kit.box(Vector3(0.32, 0.08, 1.72), Vector3(tb_x, top_y + 0.55, tray_z), Color(0.50, 0.51, 0.53))
+			body.set_meta("toolboxes", true)
+		body.set_meta("ute_tray", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.14:
+		# Roof load heading to the beach or the highway: surfboards on
+		# bars, or a cargo box strapped down.
+		var rl_pick: int = randi() % 3
+		if rl_pick == 0:
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z - 0.55), dark)
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z + 0.55), dark)
+			var board_cols: Array[Color] = [Color(0.15, 0.65, 0.75), Color(0.92, 0.40, 0.25), Color(0.95, 0.80, 0.20)]
+			var bc_roof: Color = board_cols[randi() % board_cols.size()]
+			for bx_s: float in [-0.28, 0.28]:
+				kit.box(Vector3(0.50, 0.055, 2.30), Vector3(bx_s, roof_top + 0.14, cabin_z), bc_roof)
+				kit.box(Vector3(0.38, 0.05, 0.34), Vector3(bx_s, roof_top + 0.14, cabin_z - 1.28), bc_roof.darkened(0.1))
+		elif rl_pick == 1:
+			kit.box(Vector3(1.50, 0.42, 2.00), Vector3(0.0, roof_top + 0.28, cabin_z), Color(0.45, 0.46, 0.48))
+			kit.box(Vector3(1.54, 0.09, 2.04), Vector3(0.0, roof_top + 0.47, cabin_z), Color(0.70, 0.16, 0.12))
+		else:
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z - 0.9), dark)
+			kit.box(Vector3(1.25, 0.05, 0.16), Vector3(0.0, roof_top + 0.07, cabin_z + 0.9), dark)
+			var kayak_cols: Array[Color] = [Color(0.85, 0.45, 0.15), Color(0.15, 0.55, 0.65), Color(0.80, 0.20, 0.20)]
+			kit.box(Vector3(0.62, 0.26, 3.30), Vector3(0.0, roof_top + 0.24, cabin_z), kayak_cols[randi() % 3])
+			kit.box(Vector3(0.40, 0.10, 0.85), Vector3(0.0, roof_top + 0.40, cabin_z - 0.15), Color(0.12, 0.12, 0.13))
+			body.set_meta("kayak_load", true)
+		body.set_meta("roof_load", true)
+	if (style == 7 or style == 9 or style == 10) and randf() < 0.35:
+		# Amber roof beacon on service vehicles: dark base with a
+		# glowing amber dome.
+		kit.box(Vector3(0.40, 0.07, 0.26), Vector3(0.0, roof_top + 0.10, cabin_z), dark)
+		kit.box(Vector3(0.34, 0.13, 0.20), Vector3(0.0, roof_top + 0.20, cabin_z), Color(0.95, 0.55, 0.10))
+		body.set_meta("beacon", true)
+	if style == 2 and randf() < 0.30:
+		# Extension ladder strapped to the roof rails, tradie wagon.
+		for lx_l: float in [-0.28, 0.28]:
+			kit.box(Vector3(0.05, 0.05, cabin_len - 0.5), Vector3(lx_l, roof_top + 0.17, cabin_z), Color(0.62, 0.63, 0.65))
+		var n_rung: int = int((cabin_len - 0.8) / 0.45)
+		for ri_l in range(n_rung):
+			var rz_l: float = cabin_z - (cabin_len * 0.5 - 0.4) + 0.45 * float(ri_l)
+			kit.box(Vector3(0.56, 0.04, 0.07), Vector3(0.0, roof_top + 0.17, rz_l), Color(0.45, 0.46, 0.48))
+		body.set_meta("roof_ladder", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.20:
+		# Green P plate showing in the rear window.
+		kit.box(Vector3(0.24, 0.30, 0.025), Vector3(-0.42, cabin_y + cabin_h * 0.12, cabin_z + cabin_len * 0.5 + 0.045), Color(0.75, 0.90, 0.55))
+		body.set_meta("p_plate", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.10:
+		# Bike on a trunk rack: two wheels and a frame across the rear.
+		for wx_r: float in [-0.35, 0.35]:
+			kit.cylinder(0.32, 0.045, Vector3(wx_r, top_y + 0.05, half_len + 0.30), dark, 12, Vector3(0.0, 0.0, PI * 0.5))
+		kit.box(Vector3(0.85, 0.05, 0.05), Vector3(0.0, top_y + 0.30, half_len + 0.30), paint.darkened(0.2))
+		kit.box(Vector3(0.05, 0.30, 0.05), Vector3(0.0, top_y + 0.18, half_len + 0.28), dark)
+		body.set_meta("bike_rack", true)
+	if style == 3 and not convertible and randf() < 0.30:
+		for sx_sp2: float in [-0.55, 0.55]:
+			kit.box(Vector3(0.07, 0.24, 0.07), Vector3(sx_sp2, top_y + 0.10, half_len - 0.30), dark)
+		kit.box(Vector3(1.45, 0.06, 0.35), Vector3(0.0, top_y + 0.24, half_len - 0.32), paint.darkened(0.15), Vector3(0.18, 0.0, 0.0))
+		body.set_meta("spoiler", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		kit.box(Vector3(1.46, 0.20, 0.10), Vector3(0.0, cabin_y + cabin_h * 0.40, cabin_z - cabin_len * 0.5 - 0.01), Color(0.08, 0.09, 0.11))
+		body.set_meta("tint_strip", true)
+	if style == 0 and randf() < 0.30:
+		kit.box(Vector3(1.82, 0.16, 0.12), Vector3(0.0, body_y - 0.12, -half_len - 0.05), Color(0.78, 0.79, 0.81))
+		kit.box(Vector3(1.82, 0.16, 0.12), Vector3(0.0, body_y - 0.12, half_len + 0.05), Color(0.78, 0.79, 0.81))
+		body.set_meta("chrome_bumpers", true)
+	if style == 2 and not convertible and randf() < 0.45:
+		for rx_r2: float in [-0.62, 0.62]:
+			kit.box(Vector3(0.06, 0.06, cabin_len - 0.6), Vector3(rx_r2, roof_top + 0.11, cabin_z), Color(0.70, 0.71, 0.73))
+		for rz_r2: float in [-0.8, 0.8]:
+			kit.box(Vector3(1.30, 0.045, 0.07), Vector3(0.0, roof_top + 0.11, cabin_z + rz_r2 * (cabin_len * 0.5 - 0.3)), Color(0.55, 0.56, 0.58))
+		body.set_meta("roof_rails", true)
+	if (style == 2 or style == 12) and randf() < 0.35:
+		kit.box(Vector3(0.34, 0.09, 0.38), Vector3(0.0, body_y - 0.18, half_len + 0.14), dark)
+		kit.cylinder(0.045, 0.10, Vector3(0.0, body_y - 0.08, half_len + 0.22), Color(0.60, 0.61, 0.63), 8)
+		body.set_meta("towbar", true)
+	if style == 4 and randf() < 0.40:
+		for nx_n2: float in [-0.55, 0.55]:
+			kit.box(Vector3(0.07, 0.58, 0.07), Vector3(nx_n2, body_y - 0.02, -half_len - 0.20), dark)
+		kit.box(Vector3(1.24, 0.07, 0.07), Vector3(0.0, body_y + 0.24, -half_len - 0.20), dark)
+		kit.box(Vector3(1.24, 0.07, 0.07), Vector3(0.0, body_y - 0.28, -half_len - 0.20), dark)
+		body.set_meta("nudge_bar", true)
+	if style == 4 and randf() < 0.30:
+		kit.cylinder(0.055, 1.20, Vector3(0.82, roof_top - 0.02, cabin_z - cabin_len * 0.5 + 0.22), dark, 8)
+		kit.box(Vector3(0.13, 0.13, 0.26), Vector3(0.82, roof_top + 0.56, cabin_z - cabin_len * 0.5 + 0.24), dark, Vector3(0.15, 0.0, 0.0))
+		kit.box(Vector3(0.09, 0.35, 0.09), Vector3(0.82, body_y + 0.45, cabin_z - cabin_len * 0.5 + 0.30), dark)
+		body.set_meta("snorkel", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		for sx_ss2: float in [-0.98, 0.98]:
+			kit.box(Vector3(0.16, 0.055, cabin_len - 0.7), Vector3(sx_ss2, body_y - body_h * 0.30, cabin_z), dark)
+		body.set_meta("side_steps", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.40:
+		kit.box(Vector3(0.07, 0.13, 0.30), Vector3(0.0, roof_top + 0.10, cabin_z + cabin_len * 0.32), paint.darkened(0.15), Vector3(-0.22, 0.0, 0.0))
+		body.set_meta("fin_antenna", true)
+	if style == 3 and not convertible and randf() < 0.45:
+		kit.box(Vector3(0.05, 0.05, 0.42), Vector3(0.0, cabin_y + cabin_h * 0.18, cabin_z + cabin_len * 0.5 + 0.10), dark, Vector3(-0.35, 0.0, 0.0))
+		kit.box(Vector3(0.34, 0.045, 0.045), Vector3(0.08, cabin_y + cabin_h * 0.26, cabin_z + cabin_len * 0.5 + 0.16), dark, Vector3(-0.35, 0.0, 0.12))
+		body.set_meta("rear_wiper", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		kit.box(Vector3(1.62, 0.20, 0.06), Vector3(0.0, top_y + 0.04, -half_len + 0.10), Color(0.35, 0.36, 0.38), Vector3(-0.30, 0.0, 0.0))
+		body.set_meta("bonnet_protector", true)
+	if style == 4 and randf() < 0.30:
+		kit.box(Vector3(1.30, 0.09, 0.10), Vector3(0.0, roof_top + 0.10, cabin_z - cabin_len * 0.5 + 0.10), dark)
+		kit.box(Vector3(1.22, 0.05, 0.03), Vector3(0.0, roof_top + 0.10, cabin_z - cabin_len * 0.5 + 0.04), Color(0.92, 0.94, 0.96))
+		body.set_meta("light_bar", true)
+	if style == 9 and randf() < 0.35:
+		kit.cylinder(0.065, cabin_len - 0.9, Vector3(0.93, roof_top - 0.28, cabin_z), Color(0.78, 0.79, 0.80), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		kit.box(Vector3(0.03, 0.16, cabin_len - 1.0), Vector3(0.97, roof_top - 0.42, cabin_z), Color(0.60, 0.62, 0.65))
+		body.set_meta("side_awning", true)
+	if (style == 4 or style == 12) and randf() < 0.40:
+		for mx_m2: float in [-0.78, 0.78]:
+			kit.box(Vector3(0.34, 0.30, 0.04), Vector3(mx_m2, wheel_r + 0.02, half_len - 0.55), dark)
+		body.set_meta("mud_flaps", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		kit.cylinder(0.016, 1.55, Vector3(0.84, top_y + 0.78, -half_len + 0.55), dark, 6, Vector3(0.06, 0.0, -0.10))
+		kit.sphere(0.035, Vector3(0.89, top_y + 1.54, -half_len + 0.50), Color(0.85, 0.25, 0.20), 6, 5)
+		body.set_meta("whip_aerial", true)
+	if (style == 4 or style == 12) and randf() < 0.35:
+		for lx_lc2: float in [-0.58, 0.58]:
+			kit.box(Vector3(0.44, 0.20, 0.05), Vector3(lx_lc2, body_y + 0.06, -half_len - 0.04), Color(0.16, 0.17, 0.19))
+		body.set_meta("lamp_covers", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		for vx_v2: float in [-0.76, 0.76]:
+			kit.box(Vector3(0.05, 0.11, cabin_len - 0.55), Vector3(vx_v2, cabin_y + cabin_h * 0.30, cabin_z), Color(0.10, 0.11, 0.12), Vector3(0.0, 0.0, 0.35 * signf(vx_v2)))
+		body.set_meta("window_visors", true)
+	if (style == 1 or style == 3) and randf() < 0.30:
+		kit.cylinder(0.075, 0.28, Vector3(0.45, body_y - body_h * 0.28, half_len + 0.10), Color(0.72, 0.73, 0.75), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		kit.cylinder(0.055, 0.03, Vector3(0.45, body_y - body_h * 0.28, half_len + 0.24), Color(0.12, 0.12, 0.13), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		body.set_meta("sports_exhaust", true)
+	if style == 4 and randf() < 0.30:
+		kit.cylinder(0.34, 0.22, Vector3(0.0, body_y + 0.12, half_len + 0.24), dark, 14, Vector3(PI * 0.5, 0.0, 0.0))
+		kit.cylinder(0.15, 0.24, Vector3(0.0, body_y + 0.12, half_len + 0.24), Color(0.62, 0.63, 0.65), 10, Vector3(PI * 0.5, 0.0, 0.0))
+		body.set_meta("rear_spare", true)
+	if style == 1 and randf() < 0.30:
+		kit.box(Vector3(0.55, 0.13, 0.85), Vector3(0.0, top_y + 0.12, -half_len + 1.15), paint.darkened(0.25), Vector3(0.06, 0.0, 0.0))
+		kit.box(Vector3(0.45, 0.04, 0.10), Vector3(0.0, top_y + 0.16, -half_len + 0.78), dark, Vector3(0.06, 0.0, 0.0))
+		body.set_meta("bonnet_scoop", true)
+	if style == 12 and not body.has_meta("ute_canopy") and randf() < 0.40:
+		kit.box(Vector3(0.34, 0.42, 0.17), Vector3(0.0, top_y + 0.22, half_len - 0.38), Color(0.38, 0.42, 0.28))
+		kit.box(Vector3(0.26, 0.07, 0.05), Vector3(0.0, top_y + 0.47, half_len - 0.38), Color(0.30, 0.34, 0.22))
+		kit.cylinder(0.04, 0.07, Vector3(-0.12, top_y + 0.46, half_len - 0.38), Color(0.22, 0.24, 0.18), 8)
+		body.set_meta("jerry_can", true)
+	if (style == 1 or style == 3) and randf() < 0.30:
+		kit.box(Vector3(1.35, 0.16, 0.30), Vector3(0.0, body_y - body_h * 0.42, half_len - 0.05), dark, Vector3(0.25, 0.0, 0.0))
+		for fx_d2: float in [-0.45, -0.15, 0.15, 0.45]:
+			kit.box(Vector3(0.04, 0.14, 0.26), Vector3(fx_d2, body_y - body_h * 0.44, half_len - 0.02), dark, Vector3(0.25, 0.0, 0.0))
+		body.set_meta("diffuser", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.25:
+		kit.box(Vector3(0.85, 0.035, 0.75), Vector3(0.0, roof_top + 0.045, cabin_z - 0.15), Color(0.09, 0.10, 0.12))
+		body.set_meta("sunroof", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.35:
+		kit.box(Vector3(1.30, 0.34, 0.04), Vector3(0.0, cabin_y + cabin_h * 0.10, cabin_z + cabin_len * 0.5 + 0.03), Color(0.08, 0.09, 0.11), Vector3(0.22, 0.0, 0.0))
+		body.set_meta("rear_tint", true)
+	if (style == 1 or style == 3) and randf() < 0.20:
+		for stx_s2: float in [-0.22, 0.22]:
+			kit.box(Vector3(0.16, 0.03, half_len - 0.55), Vector3(stx_s2, top_y + 0.03, -half_len * 0.42), Color(0.92, 0.92, 0.94))
+			kit.box(Vector3(0.16, 0.03, cabin_len - 0.4), Vector3(stx_s2, roof_top + 0.045, cabin_z), Color(0.92, 0.92, 0.94))
+		body.set_meta("racing_stripes", true)
+	if (style == 0 or style == 1 or style == 2 or style == 3) and not convertible and randf() < 0.25:
+		for sx_st3: float in [-0.90, 0.90]:
+			kit.box(Vector3(0.03, 0.15, length - 1.1), Vector3(sx_st3, body_y + 0.04, 0.0), paint.lightened(0.35))
+		body.set_meta("side_stripe", true)
 	kit.commit(body, 0.42, 0.18, true, "CarMesh")
 	_add_lamp_glow(body, half_len, top_y)
+	if style == 11:
+		var brush_n2 := MeshInstance3D.new()
+		brush_n2.name = "Brush"
+		var brm2 := CylinderMesh.new()
+		brm2.top_radius = 0.26
+		brm2.bottom_radius = 0.26
+		brm2.height = 1.7
+		brm2.radial_segments = 10
+		brush_n2.mesh = brm2
+		var brmat: StandardMaterial3D = StandardMaterial3D.new()
+		brmat.albedo_color = Color(0.22, 0.20, 0.16)
+		brmat.roughness = 0.9
+		brush_n2.material_override = brmat
+		brush_n2.rotation.z = PI * 0.5
+		brush_n2.position = Vector3(0.0, 0.27, -half_len - 0.25)
+		body.add_child(brush_n2)
 	if style == 9:
 		var jp: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 		jp.stream = Sfx.stream("jingle")
@@ -1347,12 +1847,27 @@ func _build_car(paint: Color, style: int = 0, force_open: bool = false) -> Rigid
 		jp.unit_size = 6.0
 		body.add_child(jp)
 		body.set_meta("jingle", jp)
-	if style == 10:
+	if style == 7:
+		var sign_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sign_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sign_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sign_mat.albedo_color = Color(1.0, 0.85, 0.45, 0.25)
+		var sign_i := MeshInstance3D.new()
+		sign_i.name = "TaxiSign"
+		var sgn_m := BoxMesh.new()
+		sgn_m.size = Vector3(0.62, 0.16, 0.20)
+		sign_i.mesh = sgn_m
+		sign_i.material_override = sign_mat
+		sign_i.position = Vector3(0.0, roof_top + 0.10, cabin_z)
+		sign_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(sign_i)
+		body.set_meta("taxi_sign_mat", sign_mat)
+	if style == 10 or style == 11:
 		for sideb: float in [-1.0, 1.0]:
 			var bmat: StandardMaterial3D = StandardMaterial3D.new()
 			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			bmat.albedo_color = Color(1.0, 0.16, 0.10, 0.9) if sideb < 0.0 else Color(0.15, 0.35, 1.0, 0.9)
+			bmat.albedo_color = Color(1.0, 0.62, 0.10, 0.9) if style == 11 else (Color(1.0, 0.16, 0.10, 0.9) if sideb < 0.0 else Color(0.15, 0.35, 1.0, 0.9))
 			var binst: MeshInstance3D = MeshInstance3D.new()
 			var bm2: BoxMesh = BoxMesh.new()
 			bm2.size = Vector3(0.36, 0.17, 0.26)
@@ -1437,6 +1952,50 @@ func _tail_alpha(night: float, braking: bool) -> float:
 
 
 ## Traffic eases off in the wet: drizzle a touch, rain more so.
+## Driver temperaments: 0 chill, 1 normal, 2 hot-headed.
+func _temper_pick(roll: float) -> int:
+	if roll < 0.30:
+		return 0
+	if roll < 0.80:
+		return 1
+	return 2
+
+
+func _temper_speed(temper: int) -> float:
+	match temper:
+		0:
+			return 0.85
+		2:
+			return 1.15
+	return 1.0
+
+
+## Rush hour: the morning and evening peaks swell the traffic cap.
+func _rush_factor(hour: float) -> float:
+	if (hour >= 7.0 and hour < 9.5) or (hour >= 16.0 and hour < 19.0):
+		return 1.30
+	return 1.0
+
+
+## Live wet-road slowdown for AI cars, from the falling rain.
+func _wet_speed_factor(rain: float) -> float:
+	return clampf(1.0 - 0.20 * rain, 0.80, 1.0)
+
+
+## Decide a lane-change overtake: only the impatient, only with a
+## clear opposite lane, only when genuinely held up.
+func _overtake_wanted(temper: int, speed: float, lead_speed: float, lead_gap: float, oncoming_block: bool, evading: bool, cd: float) -> bool:
+	if evading or oncoming_block or cd > 0.0:
+		return false
+	if lead_gap <= 0.5 or lead_gap > 8.5 or speed < 6.0:
+		return false
+	if temper <= 0:
+		return false
+	if temper == 1 and lead_speed > 3.5:
+		return false
+	return lead_speed < speed * 0.75
+
+
 func _weather_speed_factor() -> float:
 	if sky == null or not is_instance_valid(sky):
 		return 1.0

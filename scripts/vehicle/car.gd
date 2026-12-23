@@ -148,6 +148,8 @@ const MAX_FX: int = 44
 const MAX_FX_POOL: int = 24
 
 var paint_color: Color = Color(0.62, 0.07, 0.08)
+var paint_style: int = 0
+const PAINT_STYLE_NAMES: Array[String] = ["Stock", "Chrome", "Matte", "Pearl"]
 
 var throttle: float = 0.0
 var brake_input: float = 0.0
@@ -214,6 +216,35 @@ var _wheel_spins: Array[Node3D] = []
 var _headlights: Array[SpotLight3D] = []
 var _beam_pivots: Array[Node3D] = []
 var _brake_material: StandardMaterial3D = null
+var _ind_left_mat: StandardMaterial3D = null
+var _ind_right_mat: StandardMaterial3D = null
+var _ind_t: float = 0.0
+var _brake_level: float = 0.0
+var _exhaust_flip: bool = false
+var _wiper_pivot: Node3D = null
+var _steer_wheel_spin: Node3D = null
+var _pool_mat: StandardMaterial3D = null
+var _shard_pool: Array[Dictionary] = []
+var _hazard_t: float = 0.0
+var _settle_x: float = 0.0
+var _settle_v: float = 0.0
+var _lamp_broken: bool = false
+var _cracked_mat: StandardMaterial3D = null
+var _steam_mat: StandardMaterial3D = null
+var _drift_smoke_t: float = 0.0
+var _dress_gear: int = 1
+var _drift_puff_total: int = 0
+var _backfire_total: int = 0
+var _beam_left: MeshInstance3D = null
+var _beam_right: MeshInstance3D = null
+var _beam_mat: StandardMaterial3D = null
+var _disc_mat: StandardMaterial3D = null
+var _brake_heat: float = 0.0
+var _drift_amount: float = 0.0
+var _flame_mat: StandardMaterial3D = null
+var _flame_t: float = 0.0
+var _flames: Array[MeshInstance3D] = []
+var _brake_pool_mat: StandardMaterial3D = null
 var _reverse_material: StandardMaterial3D = null
 var _spawn: Transform3D = Transform3D.IDENTITY
 var _flipped_time: float = 0.0
@@ -341,7 +372,7 @@ func _ready() -> void:
 
 	_body_instance = MeshInstance3D.new()
 	_body_instance.name = "Body"
-	_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+	_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 	_body_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_body_instance)
 	_build_door()
@@ -365,12 +396,141 @@ func _ready() -> void:
 	reverse_instance.mesh = CarMesh.build_lamp_mesh(false)
 	reverse_instance.material_override = _reverse_material
 	add_child(reverse_instance)
+	_ind_left_mat = CarMesh.lamp_material(Color(0.45, 0.20, 0.02), Color(1.0, 0.55, 0.08))
+	_ind_right_mat = CarMesh.lamp_material(Color(0.45, 0.20, 0.02), Color(1.0, 0.55, 0.08))
+	for spec: Array in [[-0.80, 0.565, -2.16, 0], [0.80, 0.565, -2.16, 1], [-0.82, 0.665, 2.14, 0], [0.82, 0.665, 2.14, 1]]:
+		var ind_mi := MeshInstance3D.new()
+		var ind_bm := BoxMesh.new()
+		ind_bm.size = Vector3(0.24, 0.09, 0.05)
+		ind_mi.mesh = ind_bm
+		ind_mi.material_override = _ind_left_mat if int(spec[3]) == 0 else _ind_right_mat
+		ind_mi.position = Vector3(float(spec[0]), float(spec[1]), float(spec[2]))
+		ind_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ind_mi)
+	_pool_mat = StandardMaterial3D.new()
+	_pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_pool_mat.albedo_texture = CarMesh.glow_texture()
+	_pool_mat.albedo_color = Color(1.0, 0.92, 0.72, 0.0)
+	_pool_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pool := MeshInstance3D.new()
+	pool.name = "HeadlightPool"
+	var pool_qm := QuadMesh.new()
+	pool_qm.size = Vector2(2.6, 4.2)
+	pool.mesh = pool_qm
+	pool.material_override = _pool_mat
+	pool.rotation.x = -PI * 0.5
+	pool.position = Vector3(0.0, -0.28, -4.3)
+	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pool)
+	_beam_mat = StandardMaterial3D.new()
+	_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_beam_mat.albedo_color = Color(1.0, 0.88, 0.66, 0.0)
+	_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = 0.07
+	beam_mesh.bottom_radius = 0.62
+	beam_mesh.height = 4.6
+	beam_mesh.radial_segments = 10
+	for bx3: float in [-0.56, 0.56]:
+		var beam := MeshInstance3D.new()
+		beam.name = "HeadlightBeam"
+		beam.mesh = beam_mesh
+		beam.material_override = _beam_mat
+		beam.rotation.x = -PI * 0.5
+		beam.position = Vector3(bx3, 0.60, -4.15)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.visible = false
+		add_child(beam)
+		if bx3 < 0.0:
+			_beam_left = beam
+		else:
+			_beam_right = beam
+	_brake_pool_mat = StandardMaterial3D.new()
+	_brake_pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_brake_pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_brake_pool_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_brake_pool_mat.albedo_texture = CarMesh.glow_texture()
+	_brake_pool_mat.albedo_color = Color(1.0, 0.16, 0.10, 0.0)
+	_brake_pool_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_brake_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var brake_pool := MeshInstance3D.new()
+	brake_pool.name = "BrakePool"
+	var bpqm := QuadMesh.new()
+	bpqm.size = Vector2(2.3, 1.6)
+	brake_pool.mesh = bpqm
+	brake_pool.material_override = _brake_pool_mat
+	brake_pool.rotation.x = -PI * 0.5
+	brake_pool.position = Vector3(0.0, -0.30, 2.9)
+	brake_pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(brake_pool)
+	var wiper_base: Node3D = Node3D.new()
+	wiper_base.name = "WiperBase"
+	wiper_base.position = Vector3(0.0, 0.94, -0.97)
+	wiper_base.rotation.x = -0.52
+	add_child(wiper_base)
+	_wiper_pivot = Node3D.new()
+	_wiper_pivot.name = "WiperArm"
+	wiper_base.add_child(_wiper_pivot)
+	var wiper_arm := MeshInstance3D.new()
+	var wm2 := BoxMesh.new()
+	wm2.size = Vector3(0.035, 0.52, 0.02)
+	wiper_arm.mesh = wm2
+	var dress_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dress_mat.albedo_color = Color(0.08, 0.08, 0.09)
+	dress_mat.roughness = 0.6
+	wiper_arm.material_override = dress_mat
+	wiper_arm.position = Vector3(0.0, 0.26, 0.0)
+	wiper_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wiper_pivot.add_child(wiper_arm)
+	var wheel_tilt: Node3D = Node3D.new()
+	wheel_tilt.name = "SteeringWheelTilt"
+	wheel_tilt.position = Vector3(-0.34, 0.98, -0.66)
+	wheel_tilt.rotation.x = -0.62
+	add_child(wheel_tilt)
+	_steer_wheel_spin = Node3D.new()
+	_steer_wheel_spin.name = "SteeringWheel"
+	wheel_tilt.add_child(_steer_wheel_spin)
+	var swheel := MeshInstance3D.new()
+	var swm := TorusMesh.new()
+	swm.inner_radius = 0.085
+	swm.outer_radius = 0.125
+	swm.rings = 14
+	swm.ring_segments = 6
+	swheel.mesh = swm
+	swheel.material_override = dress_mat
+	swheel.rotation.x = PI * 0.5
+	swheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_steer_wheel_spin.add_child(swheel)
 
+	_disc_mat = StandardMaterial3D.new()
+	_disc_mat.albedo_color = Color(0.32, 0.32, 0.35)
+	_disc_mat.metallic = 0.85
+	_disc_mat.roughness = 0.35
+	_disc_mat.emission_enabled = true
+	_disc_mat.emission = Color(1.0, 0.32, 0.06)
+	_disc_mat.emission_energy_multiplier = 0.0
+	var disc_mesh := CylinderMesh.new()
+	disc_mesh.top_radius = 0.155
+	disc_mesh.bottom_radius = 0.155
+	disc_mesh.height = 0.035
+	disc_mesh.radial_segments = 14
 	for i in range(4):
 		var pivot: Node3D = CarMesh.create_wheel(self, WHEEL_RADIUS, WHEEL_WIDTH)
 		pivot.position = WHEEL_LOCAL[i] - Vector3(0.0, REST_LENGTH, 0.0)
 		_wheel_pivots.append(pivot)
 		_wheel_spins.append(pivot.get_node("Spin") as Node3D)
+		var disc := MeshInstance3D.new()
+		disc.name = "BrakeDisc"
+		disc.mesh = disc_mesh
+		disc.material_override = _disc_mat
+		disc.rotation.z = PI * 0.5
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(_wheel_spins[i] as Node3D).add_child(disc)
 
 	for side: float in [-1.0, 1.0]:
 		var light: SpotLight3D = SpotLight3D.new()
@@ -449,6 +609,9 @@ func respawn() -> void:
 	_episode_time = 0.0
 	_recent_lifts = 0
 	_recent_lift_time = 99.0
+	_settle_x = 0.0
+	_settle_v = 0.0
+	_hazard_t = 0.0
 	_shift_timer = 0.0
 	_manual_timer = 0.0
 	_axle_torque = 0.0
@@ -546,6 +709,7 @@ func _physics_process(delta: float) -> void:
 	_update_door(delta)
 	_update_wheel_visuals()
 	_update_crash(delta)
+	_update_crash_detail(delta)
 	_apply_traffic_shove()
 	_update_blob_shadow()
 	_update_floor_scrape(delta)
@@ -555,6 +719,7 @@ func _physics_process(delta: float) -> void:
 	_update_underglow(delta)
 	_update_damage_fx(delta)
 	_update_exhaust(delta)
+	_update_car_dressing(delta)
 	if _audio != null:
 		_audio.update_audio(rpm, throttle, maxf(slip_amount, wheelspin * 0.9), speed_mps, gear)
 		_audio.set_rain(road_wetness)
@@ -659,12 +824,131 @@ func _update_crash(delta: float) -> void:
 	damage = clampf(damage + strength * 0.85 * mod_factor("armor"), 0.0, 100.0)
 	_refresh_damage_state()
 	_spawn_crash_fx(hit_point, hit_normal, strength)
+	_spawn_crash_detail(hit_point, hit_normal, strength)
 	crashed.emit(strength)
 	if _crash_player != null and strength > 4.5:
 		_crash_player.stream = Sfx.stream("crash")
 		_crash_player.volume_db = clampf(-15.0 + strength * 1.1, -14.0, -2.0)
 		_crash_player.pitch_scale = randf_range(0.86, 1.12)
 		_crash_player.play()
+
+
+## Loose glass shards and bodywork debris: a small pooled set of
+## world-space tumbling fragments with simple ballistic motion.
+func _ensure_shard_pool() -> void:
+	if not _shard_pool.is_empty():
+		return
+	var glass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.62, 0.82, 0.90, 0.75)
+	glass_mat.roughness = 0.12
+	glass_mat.metallic = 0.1
+	var glass_mesh := PrismMesh.new()
+	glass_mesh.size = Vector3(0.10, 0.02, 0.14)
+	glass_mesh.left_to_right = 0.3
+	var debris_mat: StandardMaterial3D = StandardMaterial3D.new()
+	debris_mat.albedo_color = Color(0.16, 0.16, 0.18)
+	debris_mat.roughness = 0.9
+	var debris_mesh := BoxMesh.new()
+	debris_mesh.size = Vector3(0.16, 0.09, 0.22)
+	for i in range(18):
+		var mi := MeshInstance3D.new()
+		mi.mesh = glass_mesh if i < 12 else debris_mesh
+		mi.material_override = glass_mat if i < 12 else debris_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.top_level = true
+		mi.visible = false
+		add_child(mi)
+		var ax: Vector3 = Vector3(float(randi() % 10 - 5), float(randi() % 10 - 5), float(randi() % 10 - 5))
+		if ax.length_squared() < 0.01:
+			ax = Vector3.UP
+		_shard_pool.append({"node": mi, "vel": Vector3.ZERO, "axis": ax.normalized(), "spin": 0.0, "life": 0.0, "max_life": 1.0, "active": false, "glass": i < 12})
+
+
+## Crash detail spray: shards and debris fly, the door pops on a side
+## hit, hazards blink after a hard shunt, the body settles on its
+## springs, and a frontal smash vents steam and throws up dust.
+func _spawn_crash_detail(point: Vector3, _normal: Vector3, strength: float) -> void:
+	var local_p: Vector3 = global_transform.affine_inverse() * point
+	if strength > 10.0 and local_p.x > 0.7:
+		open_door(999.0)
+		_door_open = 0.92
+	if strength > 9.0:
+		_hazard_t = 6.0
+		Sfx.play(self, "alarm", -11.0, 1.0)
+	_settle_v += (-1.0 if local_p.z < 0.0 else 1.0) * clampf(strength * 0.06, 0.0, 1.4)
+	if strength > 12.0 and local_p.z < -1.0:
+		if _steam_mat == null:
+			_steam_mat = _fx_material(Color(0.90, 0.95, 1.0), 0.5)
+		for si in range(5):
+			var sp: Vector3 = global_transform * Vector3(randf_range(-0.5, 0.5), 0.85, -1.85)
+			_spawn_smoke_puff(sp, Vector3(randf_range(-0.6, 0.6), randf_range(1.2, 2.2), randf_range(-1.2, -0.4)), randf_range(0.16, 0.24), _steam_mat, randf_range(0.8, 1.3), 2.2)
+	if strength > 6.0:
+		_ensure_shard_pool()
+		var out_dir: Vector3 = Vector3(point.x - global_position.x, 0.0, point.z - global_position.z).normalized()
+		if out_dir.length_squared() < 0.01:
+			out_dir = -global_transform.basis.z
+		var want: int = clampi(int(strength * 0.55), 3, 12)
+		var spawned: int = 0
+		for entry: Dictionary in _shard_pool:
+			if spawned >= want:
+				break
+			if bool(entry["active"]):
+				continue
+			var is_glass: bool = bool(entry["glass"])
+			if not is_glass and strength < 11.0:
+				continue
+			var node: MeshInstance3D = entry["node"] as MeshInstance3D
+			node.visible = true
+			node.global_position = point + Vector3(randf_range(-0.25, 0.25), randf_range(0.0, 0.3), randf_range(-0.25, 0.25))
+			node.scale = Vector3.ONE
+			entry["vel"] = out_dir * randf_range(1.8, 4.2) + Vector3.UP * randf_range(1.8, 4.2) + Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+			entry["spin"] = randf_range(6.0, 14.0)
+			entry["life"] = 0.0
+			entry["max_life"] = 0.95 if is_glass else 1.35
+			entry["active"] = true
+			spawned += 1
+		for di in range(4):
+			var dp: Vector3 = point + out_dir * randf_range(0.3, 1.0)
+			dp.y = maxf(dp.y, WorldData.driving_surface_height(Vector2(dp.x, dp.z)) + 0.25)
+			_spawn_smoke_puff(dp, out_dir * randf_range(0.6, 1.6) + Vector3.UP * randf_range(0.3, 0.8), 0.22, _fx_dust_mat, 0.9, 2.0)
+
+
+func _update_crash_detail(delta: float) -> void:
+	if _shard_pool.is_empty():
+		return
+	for entry: Dictionary in _shard_pool:
+		if not bool(entry["active"]):
+			continue
+		var node: MeshInstance3D = entry["node"] as MeshInstance3D
+		if node == null or not is_instance_valid(node):
+			entry["active"] = false
+			continue
+		var life: float = float(entry["life"]) + delta
+		var max_life: float = float(entry["max_life"])
+		if life >= max_life:
+			entry["active"] = false
+			node.visible = false
+			continue
+		entry["life"] = life
+		var vel: Vector3 = entry["vel"] as Vector3
+		vel.y -= 6.5 * delta
+		var pos: Vector3 = node.global_position + vel * delta
+		var floor_y: float = WorldData.driving_surface_height(Vector2(pos.x, pos.z)) + 0.05
+		if pos.y < floor_y:
+			pos.y = floor_y
+			vel.y = -vel.y * 0.35
+			vel.x = vel.x * 0.6
+			vel.z = vel.z * 0.6
+			entry["spin"] = float(entry["spin"]) * 0.5
+		entry["vel"] = vel
+		node.global_position = pos
+		var axis: Vector3 = entry["axis"] as Vector3
+		if axis.length_squared() > 0.01:
+			node.rotate_object_local(axis, float(entry["spin"]) * delta)
+		var remain: float = 1.0 - life / max_life
+		var sc: float = clampf(remain * 3.0, 0.15, 1.0)
+		node.scale = Vector3.ONE * sc
 
 
 ## Place the physics road floor under the car at the surface height (road,
@@ -815,7 +1099,7 @@ func _refresh_body_damage(force: bool = false) -> void:
 		_pending_damage_bucket = -1
 		_damage_bucket = bucket
 		if _body_instance != null and is_instance_valid(_body_instance):
-			_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+			_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 			refresh_wet_paint()
 		return
 	if bucket == _damage_bucket and _pending_damage_bucket < 0:
@@ -836,7 +1120,7 @@ func _update_damage_rebuild(delta: float) -> void:
 	_damage_bucket = _pending_damage_bucket
 	_pending_damage_bucket = -1
 	if _body_instance != null and is_instance_valid(_body_instance):
-		_body_instance.mesh = CarMesh.build_body(paint_color, damage)
+		_body_instance.mesh = CarMesh.build_body(paint_color, damage, paint_style)
 		refresh_wet_paint()
 
 
@@ -909,7 +1193,8 @@ func refresh_wet_paint() -> void:
 	if pm == null:
 		return
 	var w: float = clampf(road_wetness, 0.0, 1.0)
-	pm.roughness = lerpf(0.26, 0.10, w)
+	var base_r: float = _paint_base_roughness()
+	pm.roughness = lerpf(base_r, base_r * 0.25, w)
 	pm.albedo_color = paint_color.darkened(0.18 * w)
 	pm.clearcoat_roughness = lerpf(0.08, 0.03, w)
 
@@ -927,6 +1212,32 @@ func set_paint(color: Color) -> void:
 	damage = 0.0
 	_refresh_damage_state(true)
 	_build_door()
+
+
+## Base (dry) paint roughness for the current style.
+func _paint_base_roughness() -> float:
+	match paint_style:
+		1:
+			return 0.08
+		2:
+			return 0.92
+		3:
+			return 0.18
+	return 0.26
+
+
+## Apply a paint finish: 0 Stock, 1 Chrome, 2 Matte, 3 Pearl.
+func set_paint_style(style: int) -> void:
+	paint_style = clampi(style, 0, 3)
+	_refresh_damage_state(true)
+	_build_door()
+	refresh_wet_paint()
+
+
+## Advance to the next paint finish (respray fun) and name it.
+func cycle_paint_style() -> String:
+	set_paint_style((paint_style + 1) % 4)
+	return PAINT_STYLE_NAMES[paint_style]
 
 
 const MOD_MAX_LEVEL: int = 3
@@ -1211,11 +1522,83 @@ func _update_drivetrain(delta: float) -> void:
 
 	# Brake lights also show when the accelerator is used to stop a backward roll.
 	braking = (gear >= 1 and brake_input > 0.05) or (throttle > 0.05 and forward_speed < -0.3)
-	var brake_light: float = 4.5 if braking else 0.0
+	_update_lamps(delta)
+
+
+## Brake flare (fast attack, lazy release), reverse lamp, headlight
+## ground pool and the amber indicators: steering blinks one side, a
+## parked car with the handbrake set blinks both.
+## Headlight beam strength: a faint cone that reads stronger in the wet.
+func _beam_alpha(on: bool, wet: float) -> float:
+	if not on:
+		return 0.0
+	return 0.045 + 0.11 * clampf(wet, 0.0, 1.0)
+
+
+func _update_lamps(delta: float) -> void:
+	var brake_target: float = 5.5 if braking else 0.0
+	var rate: float = 26.0 if braking else 7.0
+	_brake_level = move_toward(_brake_level, brake_target, rate * delta)
 	if _brake_material != null:
-		_brake_material.emission_energy_multiplier = brake_light
+		_brake_material.emission_energy_multiplier = _brake_level
+	if _brake_pool_mat != null:
+		var bpc: Color = _brake_pool_mat.albedo_color
+		bpc.a = _brake_level * 0.055
+		_brake_pool_mat.albedo_color = bpc
 	if _reverse_material != null:
 		_reverse_material.emission_energy_multiplier = 2.6 if gear == -1 else 0.0
+	if _pool_mat != null:
+		var pc: Color = _pool_mat.albedo_color
+		pc.a = move_toward(pc.a, 0.30 if headlights_on else 0.0, delta * 2.5)
+		_pool_mat.albedo_color = pc
+	if _beam_mat != null:
+		var bc3: Color = _beam_mat.albedo_color
+		bc3.a = move_toward(bc3.a, _beam_alpha(headlights_on, road_wetness), delta * 3.0)
+		_beam_mat.albedo_color = bc3
+	var beams_on: bool = _beam_mat != null and _beam_mat.albedo_color.a > 0.004
+	if _beam_left != null:
+		_beam_left.visible = beams_on
+	if _beam_right != null:
+		_beam_right.visible = beams_on
+	_ind_t += delta
+	var blink_on: bool = fmod(_ind_t * 1.5, 1.0) < 0.55
+	var left_on: bool = false
+	var right_on: bool = false
+	if steer_input < -0.55:
+		left_on = blink_on
+	elif steer_input > 0.55:
+		right_on = blink_on
+	if _hazard_t > 0.0:
+		_hazard_t = maxf(0.0, _hazard_t - delta)
+		left_on = blink_on
+		right_on = blink_on
+	elif handbrake and absf(speed_mps) < 0.4:
+		left_on = blink_on
+		right_on = blink_on
+	if _ind_left_mat != null:
+		_ind_left_mat.emission_energy_multiplier = 2.6 if left_on else 0.0
+	if _ind_right_mat != null:
+		_ind_right_mat.emission_energy_multiplier = 2.6 if right_on else 0.0
+	if _body_instance != null and is_instance_valid(_body_instance):
+		if damage > 35.0 and not _lamp_broken:
+			_lamp_broken = true
+			_cracked_mat = StandardMaterial3D.new()
+			_cracked_mat.albedo_color = Color(0.15, 0.16, 0.17, 0.88)
+			_cracked_mat.metallic = 0.05
+			_cracked_mat.roughness = 0.3
+			_cracked_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_cracked_mat.emission_enabled = true
+			_cracked_mat.emission = Color(1.0, 0.92, 0.72)
+			_cracked_mat.emission_energy_multiplier = 0.0
+			_body_instance.set_surface_override_material(4, _cracked_mat)
+		elif damage <= 35.0 and _lamp_broken:
+			_lamp_broken = false
+			_body_instance.set_surface_override_material(4, null)
+	if _lamp_broken and _cracked_mat != null:
+		var flick: float = 0.0
+		if headlights_on:
+			flick = 1.4 if sin(_ind_t * 23.0) * sin(_ind_t * 7.7) > 0.25 else 0.15
+		_cracked_mat.emission_energy_multiplier = flick
 
 
 ## Next gear for the automatic from the pedal, road speed and engine rpm, or
@@ -1579,6 +1962,8 @@ func _update_wheel_visuals() -> void:
 		var spin: Node3D = _wheel_spins[i]
 		# Positive wheel speed rolls the car toward -Z, which is a negative X rotation.
 		spin.rotation.x = -_wheel_spin[i]
+		var squash: float = clampf((damage - 65.0) / 35.0, 0.0, 1.0) * 0.18
+		spin.scale = Vector3(1.0, 1.0 - squash, 1.0)
 
 
 func set_headlights(enabled: bool) -> void:
@@ -1631,6 +2016,8 @@ func _build_fx() -> void:
 	_fx_spark_mat = _fx_material(Color(1.0, 0.72, 0.25), 1.0)
 	_fx_smoke_mat = _fx_material(Color(0.62, 0.63, 0.64), 0.42)
 	_fx_dust_mat = _fx_material(Color(0.55, 0.48, 0.36), 0.38)
+	if _steam_mat == null:
+		_steam_mat = _fx_material(Color(0.90, 0.95, 1.0), 0.5)
 	_fx_engine_mat = _fx_material(Color(0.20, 0.20, 0.21), 0.52)
 	# Neon underglow kit (mod shop): an additive ground-hugging quad,
 	# parked in world space by _update_underglow. Hidden until fitted.
@@ -2099,10 +2486,111 @@ func _update_exhaust(delta: float) -> void:
 	if load < 0.12 and speed_now > 0.5:
 		return
 	_exhaust_timer = lerpf(0.30, 0.07, load)
-	var pos: Vector3 = global_transform * Vector3(0.48, 0.32, 2.15)
+	_exhaust_flip = not _exhaust_flip
+	var pos: Vector3 = global_transform * Vector3(0.44 if _exhaust_flip else -0.44, 0.32, 2.18)
 	var back: Vector3 = -global_transform.basis.z
 	var vel: Vector3 = back * (1.6 + load * 2.4) + linear_velocity * 0.25 + Vector3.UP * 0.55 + Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2))
 	_spawn_smoke_puff(pos, vel, lerpf(0.12, 0.22, load), _fx_smoke_mat, 0.55, 1.5)
+
+
+## Dressing that runs with the physics step: windscreen wipers sweep
+## when the road is wet (and park along the base when dry), the
+## steering wheel spins with the steering, and the body pitches and
+## rolls a touch under acceleration, braking and cornering.
+## Small additive flame cones at both exhaust tips, lit briefly
+## on backfires.
+func _ensure_exhaust_flames() -> void:
+	if not _flames.is_empty():
+		return
+	_flame_mat = StandardMaterial3D.new()
+	_flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_flame_mat.albedo_color = Color(1.0, 0.55, 0.18, 0.55)
+	_flame_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var fmesh := CylinderMesh.new()
+	fmesh.top_radius = 0.015
+	fmesh.bottom_radius = 0.075
+	fmesh.height = 0.5
+	fmesh.radial_segments = 8
+	for fx5: float in [-0.44, 0.44]:
+		var fl2 := MeshInstance3D.new()
+		fl2.mesh = fmesh
+		fl2.material_override = _flame_mat
+		fl2.rotation.x = PI * 0.5
+		fl2.position = Vector3(fx5, 0.32, 2.42)
+		fl2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fl2.visible = false
+		add_child(fl2)
+		_flames.append(fl2)
+
+
+func _update_car_dressing(delta: float) -> void:
+	if _wiper_pivot != null:
+		if road_wetness > 0.30:
+			_wiper_pivot.rotation.z = -0.35 + (0.5 + 0.5 * sin(_ind_t * 3.4)) * 1.15
+		else:
+			_wiper_pivot.rotation.z = lerpf(_wiper_pivot.rotation.z, -1.30, clampf(delta * 3.0, 0.0, 1.0))
+	if _steer_wheel_spin != null:
+		_steer_wheel_spin.rotation.z = _steer_angle * 2.1
+	if _body_instance != null:
+		_settle_v += (-38.0 * _settle_x - 6.0 * _settle_v) * delta
+		_settle_x += _settle_v * delta
+		var pitch_target: float = throttle * 0.016 - brake_input * 0.020 + _settle_x * 0.12
+		var roll_target: float = clampf(-steer_input * clampf(absf(speed_mps) / 18.0, 0.0, 1.0) * 0.030, -0.035, 0.035)
+		var blend: float = clampf(delta * 7.0, 0.0, 1.0)
+		_body_instance.rotation.x = lerpf(_body_instance.rotation.x, pitch_target, blend)
+		_body_instance.rotation.z = lerpf(_body_instance.rotation.z, roll_target, blend)
+	# Tyre smoke when drifting on the handbrake or spinning up.
+	_drift_smoke_t -= delta
+	var spinning: bool = wheelspin > 0.35 and throttle > 0.5
+	var drifting: bool = handbrake and absf(speed_mps) > 7.0
+	var braking_hard: bool = brake_input > 0.75 and absf(speed_mps) > 12.0
+	if (spinning or drifting or braking_hard) and _drift_smoke_t <= 0.0 and _fx_dust_mat != null:
+		_drift_smoke_t = 0.07
+		var wz_list: Array = [-1.35] if (braking_hard and not spinning and not drifting) else [1.35]
+		for wz4: float in wz_list:
+			for sx3: float in [-0.72, 0.72]:
+				var wpos3: Vector3 = to_global(Vector3(sx3, 0.06, wz4))
+				var wvel3: Vector3 = -global_transform.basis.z * randf_range(0.4, 1.2) + Vector3.UP * randf_range(0.3, 0.9)
+				_spawn_smoke_puff(wpos3, wvel3, randf_range(0.28, 0.42), _fx_dust_mat, randf_range(0.5, 0.9), 2.2)
+				_drift_puff_total += 1
+	# Backfire pop on a hard upshift.
+	if gear > _dress_gear and throttle > 0.6 and _steam_mat != null:
+		var epos3: Vector3 = to_global(Vector3(0.44 if _exhaust_flip else -0.44, 0.32, 2.18))
+		var evel3: Vector3 = global_transform.basis.z * randf_range(2.0, 3.5) + Vector3.UP * 0.4
+		_spawn_smoke_puff(epos3, evel3, 0.30, _steam_mat, 0.45, 3.0)
+		_backfire_total += 1
+		_ensure_exhaust_flames()
+		_flame_t = 0.09
+	_dress_gear = maxi(gear, 0)
+	# Brake discs heat up under hard braking and glow dull orange.
+	var speed_ratio3: float = clampf(absf(speed_mps) / 25.0, 0.0, 1.0)
+	var heat_in: float = brake_input * speed_ratio3 * 0.55
+	var heat_out: float = 0.05 + speed_ratio3 * 0.30
+	_brake_heat = clampf(_brake_heat + (heat_in - heat_out) * delta, 0.0, 1.0)
+	if _disc_mat != null:
+		_disc_mat.emission_energy_multiplier = _brake_heat * _brake_heat * 3.2
+	if _flame_t > 0.0:
+		_flame_t -= delta
+		var fshow: bool = _flame_t > 0.0
+		for fi5 in range(_flames.size()):
+			var fl: MeshInstance3D = _flames[fi5]
+			var active_fl: bool = fshow and ((fi5 == 1) == _exhaust_flip)
+			fl.visible = active_fl
+			if active_fl:
+				var fs: float = randf_range(0.75, 1.3)
+				fl.scale = Vector3(fs, fs, randf_range(0.8, 1.5))
+	# Rev-limiter pops: hard on the limiter, the exhaust crackles.
+	if throttle > 0.85 and rpm > REDLINE_RPM * 0.94 and randf() < delta * 6.0:
+		_ensure_exhaust_flames()
+		_flame_t = maxf(_flame_t, 0.07)
+	# Lateral slide amount, fed to the drift camera.
+	var lat_vel2: float = absf(linear_velocity.dot(global_transform.basis.x))
+	var drift_target2: float = clampf((lat_vel2 - 2.0) / 6.0, 0.0, 1.0) * clampf(absf(speed_mps) / 10.0, 0.0, 1.0)
+	if handbrake:
+		drift_target2 = maxf(drift_target2, clampf(absf(speed_mps) / 18.0, 0.0, 1.0) * clampf(lat_vel2 / 5.0, 0.0, 1.0))
+	_drift_amount = lerpf(_drift_amount, drift_target2, clampf(delta * 6.0, 0.0, 1.0))
 
 
 ## One blast of the horn (G): positional 3D, rate-limited. Returns false

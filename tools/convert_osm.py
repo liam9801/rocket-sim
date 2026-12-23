@@ -12,7 +12,7 @@ historic, leisure, healthcare and transport places. Output units: decimetres
 (int) in a local metric frame,
 +x east, +z south, y up.
 """
-import json, math, os, re, sys
+import json, math, os, random, re, sys
 
 LAT0 = -37.8415
 LON0 = 144.9260
@@ -377,15 +377,136 @@ def building_kind(tags):
     return 0
 
 
-def building_height(tags, kind):
+def roof_rise(shape, short_span):
+    """Height a pitched roof adds above the eaves, in metres."""
+    if shape in (2, 3, 4, 5):
+        return min(max(short_span * 0.30, 0.9), 3.2)
+    if shape == 6:
+        return min(max(short_span * 0.20, 0.6), 2.2) * 0.6
+    return 0.0
+
+
+def estimate_eaves_height(kind, area, rng):
+    """Plausible eaves (wall-top) height for a building with no height or
+    level tags: by building kind and real footprint area. Australian
+    storey heights (~2.7-3.1 m floor-to-floor) drive the bands."""
+    r = rng.random
+    if kind == 1:  # houses, terraces, apartments
+        if area < 90:
+            return 5.2 + r() * 1.8
+        if area < 180:
+            return 5.4 + r() * 2.4
+        if area < 350:
+            return 6.0 + r() * 2.8
+        if area < 1200:
+            return 7.0 + r() * 5.0
+        return 11.0 + r() * 13.0
+    if kind == 2:  # industrial
+        base = 5.0 + r() * 3.0
+        if area > 1500:
+            base += 1.5 + r() * 2.5
+        return base
+    if kind == 3:  # commercial
+        if area < 300:
+            return 4.0 + r() * 1.8
+        return 5.2 + r() * 3.6
+    if kind == 4:  # civic
+        if area < 800:
+            return 5.8 + r() * 4.6
+        return 7.5 + r() * 6.0
+    if kind == 5:  # garages, sheds, huts
+        if area < 120:
+            return 2.6 + r() * 1.3
+        return 3.1 + r() * 1.7
+    # kind 0: generic building=yes (mostly houses and small blocks)
+    if area < 40:
+        return 2.7 + r() * 1.1
+    if area < 90:
+        return 4.4 + r() * 2.0
+    if area < 200:
+        return 5.2 + r() * 2.4
+    if area < 500:
+        return 5.8 + r() * 3.0
+    if area < 1500:
+        return 6.4 + r() * 4.0
+    return 7.5 + r() * 7.5
+
+
+def estimate_roof_shape(kind, area, aspect, rng):
+    """Plausible roof shape code for an untagged building, following real
+    Port Melbourne stock: gabled/hipped houses, flat blocks and shops,
+    skillion sheds and factory roofs on big industrial footprints."""
+    r = rng.random()
+    if kind == 5:
+        return 6 if r < 0.45 else (2 if r < 0.75 else 1)
+    if kind == 2:
+        if area > 800 and r < 0.18:
+            return 7
+        if r < 0.52:
+            return 1
+        if r < 0.72:
+            return 6
+        if r < 0.90:
+            return 2
+        return 1
+    if kind == 3:
+        if r < 0.78:
+            return 1
+        if r < 0.88:
+            return 6
+        return 2
+    if kind == 4:
+        if r < 0.40:
+            return 2
+        if r < 0.65:
+            return 3
+        if r < 0.85:
+            return 4
+        return 1
+    if kind == 1:
+        if area < 200:
+            if aspect >= 1.3:
+                return 2 if r < 0.60 else 3
+            return 3 if r < 0.60 else (2 if r < 0.85 else 1)
+        if area < 600:
+            if r < 0.45:
+                return 1
+            if r < 0.75:
+                return 3
+            if r < 0.90:
+                return 2
+            return 6
+        return 1 if r < 0.70 else (3 if r < 0.90 else 2)
+    # kind 0 generic
+    if area < 200:
+        if aspect >= 1.3:
+            return 2 if r < 0.55 else 3
+        return 3 if r < 0.55 else (2 if r < 0.80 else (6 if r < 0.90 else 1))
+    if area < 600:
+        if r < 0.50:
+            return 1
+        if r < 0.72:
+            return 3
+        if r < 0.88:
+            return 2
+        return 6
+    return 1 if r < 0.62 else (3 if r < 0.82 else (2 if r < 0.92 else 6))
+
+
+def building_height(tags, kind, area=0.0, short_span=0.0, shape=0, rng=None):
+    """Eaves (wall-top) height in metres -- the height the game builds
+    walls to. A real OSM `height` tag is total height, so pitched roofs
+    lose their rise; level counts give honest storey heights."""
     h = num(tags.get("height"))
     if h is not None and 1.5 < h < 300:
-        return h
+        return max(h - roof_rise(shape, short_span), 2.3)
     lv = num(tags.get("building:levels"))
     if lv is not None and 0.5 < lv < 90:
         roof = num(tags.get("roof:levels"), 0.0) or 0.0
-        return 3.35 * lv + 1.0 + roof * 3.0
-    return {0: 9.0, 1: 7.5, 2: 9.5, 3: 8.0, 4: 14.0, 5: 4.5}.get(kind, 9.0)
+        return 3.1 * lv + 0.4 + roof * 2.6
+    if rng is None:
+        rng = random.Random(12345)
+    return estimate_eaves_height(kind, area, rng)
 
 
 def read_elements(path):
@@ -663,25 +784,41 @@ def main():
             })
             land_pts.extend(pts[::6])
         elif "building" in tags:
-            if poly_area(pts) < 28.0:
+            area_b = poly_area(pts)
+            if area_b < 28.0:
                 continue
             kind = building_kind(tags)
             flat = pack(pts, 0.45)
             if len(flat) < 8:
                 continue
             centroid = poly_centroid(pts)
-            b = {"p": flat, "h": int(round(building_height(tags, kind) * 10)), "k": kind}
-            # Real tags from OSM: wall and roof colour, roof shape and
-            # material. These drive the true-to-life look.
+            xs_b = [pt[0] for pt in pts]
+            zs_b = [pt[1] for pt in pts]
+            span_xb = max(xs_b) - min(xs_b)
+            span_zb = max(zs_b) - min(zs_b)
+            short_span_b = min(span_xb, span_zb)
+            aspect_b = max(span_xb, span_zb) / max(short_span_b, 0.1)
+            seed_b = ((int(round(centroid[0] * 10)) * 73856093)
+                      ^ (int(round(centroid[1] * 10)) * 19349663)
+                      ^ (kind * 83492791) ^ (int(area_b) * 2971215073))
+            rng_b = random.Random(seed_b & 0x7FFFFFFF)
+            # Real roof:shape tag wins; otherwise a kind/area-based estimate
+            # keeps every building's shape plausible for Port Melbourne.
+            shape_b = roof_shape_code(tags)
+            if not shape_b:
+                shape_b = estimate_roof_shape(kind, area_b, aspect_b, rng_b)
+            b = {"p": flat,
+                 "h": int(round(building_height(tags, kind, area_b, short_span_b, shape_b, rng_b) * 10)),
+                 "k": kind, "rs": shape_b}
+            # Real tags from OSM: wall and roof colour and material.
+            # (Run tools/accuracy_pass.py afterwards to bake colours for
+            # the untagged majority from the same kind-based palettes.)
             wall_col = parse_color(tags.get("building:colour"))
             if wall_col is not None:
                 b["bc"] = wall_col
             roof_col = parse_color(tags.get("roof:colour"))
             if roof_col is not None:
                 b["rc"] = roof_col
-            shape = roof_shape_code(tags)
-            if shape:
-                b["rs"] = shape
             mat = material_code(tags)
             if mat:
                 b["bm"] = mat
@@ -773,6 +910,7 @@ def main():
             "origin": [LAT0, LON0],
             "attribution": "Map data (c) OpenStreetMap contributors, ODbL 1.0",
             "bounds": bbox,
+            "height_model": "eaves-v2",
             "counts": {"roads": len(roads), "buildings": len(buildings), "water": len(water),
                        "green": len(green), "piers": len(piers), "rails": len(rails),
                        "barriers": len(barriers), "paths": len(paths), "pois": len(pois)},
