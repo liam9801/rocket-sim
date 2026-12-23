@@ -575,7 +575,6 @@ func _ready() -> void:
 	player.setup_pickups(spawn_t)
 	if _selftest and chunk_manager != null:
 		chunk_manager.stream_ramp_enabled = false
-		chunk_manager.build_budget_usec = 250000
 	people.prewarm(Vector2(spawn_t.origin.x, spawn_t.origin.z), 5)
 	if car != null:
 		car.warmup_fx()
@@ -702,6 +701,9 @@ func _build_player() -> void:
 	chunk_manager = ChunkManager.new()
 	chunk_manager.name = "City"
 	add_child(chunk_manager)
+	if _selftest:
+		chunk_manager.stream_ramp_enabled = false
+		chunk_manager.build_budget_usec = 250000
 
 	car = Car.new()
 	car.name = "Car"
