@@ -318,6 +318,7 @@ reload_foot={
 
 [physics]
 
+3d/physics_engine="GodotPhysics"
 common/physics_ticks_per_second=60
 3d/default_gravity=9.81
 
