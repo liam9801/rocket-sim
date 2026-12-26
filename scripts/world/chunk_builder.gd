@@ -251,7 +251,10 @@ var gnome_count: int = 0
 var kerbbin_count: int = 0
 
 var _world: Node
-var _vertex_counts: Dictionary = {}
+var _tris_road: int = 0
+var _tris_flat: int = 0
+var _tris_building: int = 0
+var _tris_glow: int = 0
 var _street_trees: int = 0
 var _grass_tufts: int = 0
 var _shrubs: int = 0
@@ -297,7 +300,10 @@ func begin_chunk(key: Vector2i) -> bool:
 	_catseyes = 0
 	_cones = 0
 	colliders.clear()
-	_vertex_counts.clear()
+	_tris_road = 0
+	_tris_flat = 0
+	_tris_building = 0
+	_tris_glow = 0
 	_work.clear()
 	for idx: Variant in data["roads"] as Array:
 		_work.append({"t": 0, "i": int(idx)})
@@ -366,9 +372,7 @@ func finish_chunk() -> Dictionary:
 		_run_item(_work[_work_i])
 		_work_i += 1
 	var mesh: ArrayMesh = _commit()
-	var total_tris: int = 0
-	for vc_v: Variant in _vertex_counts.values():
-		total_tris += int(vc_v) / 3
+	var total_tris: int = _tris_road + _tris_flat + _tris_building + _tris_glow
 	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones, "tris": total_tris}
 
 
@@ -3555,7 +3559,7 @@ func _lamp_bar(a: Vector2, b: Vector2, y: float, half_w: float, half_h: float, c
 
 
 func _glow_tri(a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color, normal: Vector3) -> void:
-	_vertex_counts[glow_st] = int(_vertex_counts.get(glow_st, 0)) + 3
+	_tris_glow += 1
 	glow_st.set_color(ca)
 	glow_st.set_normal(normal)
 	glow_st.set_uv(Vector2.ZERO)
@@ -3932,7 +3936,14 @@ func _tri(
 	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3,
 	ua: Vector2, ub: Vector2, uc: Vector2, color: Color
 ) -> void:
-	_vertex_counts[st] = int(_vertex_counts.get(st, 0)) + 3
+	if st == building_st:
+		_tris_building += 1
+	elif st == road_st:
+		_tris_road += 1
+	elif st == flat_st:
+		_tris_flat += 1
+	elif st == glow_st:
+		_tris_glow += 1
 	st.set_color(color)
 	st.set_normal(normal)
 	st.set_uv(ua)
@@ -3958,14 +3969,14 @@ func _quad(
 func _commit() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var pairs: Array = [
-		[road_st, WorldMaterials.road()],
-		[flat_st, WorldMaterials.flat()],
-		[building_st, WorldMaterials.building()],
-		[glow_st, WorldMaterials.glow()],
+		[road_st, WorldMaterials.road(), _tris_road],
+		[flat_st, WorldMaterials.flat(), _tris_flat],
+		[building_st, WorldMaterials.building(), _tris_building],
+		[glow_st, WorldMaterials.glow(), _tris_glow],
 	]
 	for pair: Variant in pairs:
 		var st: SurfaceTool = pair[0] as SurfaceTool
-		if int(_vertex_counts.get(st, 0)) == 0:
+		if int(pair[2]) == 0:
 			continue
 		st.set_material(pair[1] as Material)
 		st.commit(mesh)
