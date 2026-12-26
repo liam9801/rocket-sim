@@ -12670,6 +12670,12 @@ func _selftest_tick(delta: float) -> void:
 				var crab_ok: bool = _crabs.size() >= 2
 				if crab_ok:
 					var cbnode0: Node3D = (_crabs[0] as Dictionary)["node"] as Node3D
+					# Force a dart now: the freeze/dart phase at test time is
+					# whatever the wall-clock self-test happened to reach.
+					var cb0d: Dictionary = _crabs[0] as Dictionary
+					cb0d["darting"] = false
+					cb0d["timer"] = 0.1
+					cb0d["dart_t"] = 0.0
 					var cbp0: Vector3 = cbnode0.position
 					var cb_best: float = 0.0
 					for cb_step in range(10):
