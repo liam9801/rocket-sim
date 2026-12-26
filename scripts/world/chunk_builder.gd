@@ -297,6 +297,7 @@ func begin_chunk(key: Vector2i) -> bool:
 	_catseyes = 0
 	_cones = 0
 	colliders.clear()
+	_vertex_counts.clear()
 	_work.clear()
 	for idx: Variant in data["roads"] as Array:
 		_work.append({"t": 0, "i": int(idx)})
@@ -365,7 +366,10 @@ func finish_chunk() -> Dictionary:
 		_run_item(_work[_work_i])
 		_work_i += 1
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones}
+	var total_tris: int = 0
+	for vc_v: Variant in _vertex_counts.values():
+		total_tris += int(vc_v) / 3
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones, "tris": total_tris}
 
 
 func build_chunk(key: Vector2i) -> Dictionary:

@@ -344,10 +344,15 @@ func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 		instance.mesh = mesh
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(instance)
-		for surface in range(mesh.get_surface_count()):
-			var arrays: Array = mesh.surface_get_arrays(surface)
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			tri_count += verts.size() / 3
+		# The builder counted its own triangles as it went; reading them
+		# back off the mesh would copy every vertex array on install.
+		if result.has("tris"):
+			tri_count = int(result["tris"])
+		else:
+			for surface in range(mesh.get_surface_count()):
+				var arrays: Array = mesh.surface_get_arrays(surface)
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				tri_count += verts.size() / 3
 	# Count only chunks that are loaded right now (unloaded ones subtract again).
 	built_triangles += tri_count
 	var lamps: int = int(result.get("lamps", 0))
@@ -373,16 +378,22 @@ func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 
 
 func _update_colliders(p: Vector2) -> void:
+	# Creating/freeing a body with hundreds of shape nodes costs a frame
+	# spike; spread boundary crossings over ambient ticks, one each way.
+	var made_body: bool = false
+	var freed_body: bool = false
 	for key_v: Variant in _chunks.keys():
 		var key: Vector2i = key_v
 		var entry: Dictionary = _chunks[key]
 		var distance: float = WorldData.chunk_rect(key).get_center().distance_to(p)
 		var body: Variant = entry["body"]
-		if distance < collider_radius and body == null:
+		if distance < collider_radius and body == null and not made_body:
 			entry["body"] = _make_body(entry)
-		elif distance > collider_radius + 140.0 and body != null:
+			made_body = true
+		elif distance > collider_radius + 140.0 and body != null and not freed_body:
 			(body as StaticBody3D).queue_free()
 			entry["body"] = null
+			freed_body = true
 
 
 ## Near chunks cast sun shadows; far chunks skip the shadow pass.
