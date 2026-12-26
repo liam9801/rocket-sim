@@ -487,7 +487,16 @@ func _physics_process(delta: float) -> void:
 			p["timer"] = 0.45
 
 		p["pos"] = pos
-		var gy: float = WorldData.driving_surface_height(pos)
+		# Ground height only changes at kerb/road edges: reuse the last
+		# query while the ped stays within 0.6 m of where it was taken.
+		var gy: float = float(p.get("gy", -9999.0))
+		var gy_dx: float = pos.x - float(p.get("gy_x", 1.0e9))
+		var gy_dy: float = pos.y - float(p.get("gy_y", 1.0e9))
+		if gy < -9000.0 or gy_dx * gy_dx + gy_dy * gy_dy > 0.36:
+			gy = WorldData.driving_surface_height(pos)
+			p["gy"] = gy
+			p["gy_x"] = pos.x
+			p["gy_y"] = pos.y
 		node.global_position = Vector3(pos.x, gy, pos.y)
 		node.rotation.y = float(p["yaw"])
 		if String(p["state"]) != "dodge":

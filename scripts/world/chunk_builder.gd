@@ -251,7 +251,10 @@ var gnome_count: int = 0
 var kerbbin_count: int = 0
 
 var _world: Node
-var _vertex_counts: Dictionary = {}
+var _tris_road: int = 0
+var _tris_flat: int = 0
+var _tris_building: int = 0
+var _tris_glow: int = 0
 var _street_trees: int = 0
 var _grass_tufts: int = 0
 var _shrubs: int = 0
@@ -297,6 +300,10 @@ func begin_chunk(key: Vector2i) -> bool:
 	_catseyes = 0
 	_cones = 0
 	colliders.clear()
+	_tris_road = 0
+	_tris_flat = 0
+	_tris_building = 0
+	_tris_glow = 0
 	_work.clear()
 	for idx: Variant in data["roads"] as Array:
 		_work.append({"t": 0, "i": int(idx)})
@@ -365,7 +372,8 @@ func finish_chunk() -> Dictionary:
 		_run_item(_work[_work_i])
 		_work_i += 1
 	var mesh: ArrayMesh = _commit()
-	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones}
+	var total_tris: int = _tris_road + _tris_flat + _tris_building + _tris_glow
+	return {"mesh": mesh, "colliders": colliders, "lamps": _street_lamps, "props": _street_props, "cateyes": _catseyes, "cones": _cones, "tris": total_tris}
 
 
 func build_chunk(key: Vector2i) -> Dictionary:
@@ -971,6 +979,12 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 	var shop_building: bool = b.kind == 3 or b.kind == 4 or (b.kind == 0 and bseed > 0.25)
 	var parapet: bool = not pitched and b.kind != 5 and height >= 3.4 and poly.size() <= 24
 
+	# One road query per building (at its centre, reaching past the
+	# farthest edge) instead of one per wall edge: the front edge is the
+	# edge whose midpoint sits closest to that road's closest point.
+	var front_hit: Dictionary = _world.nearest_road(b.center, 20.0 + (span_u + span_v) * 0.5)
+	var front_pt: Vector2 = front_hit.get("point", Vector2(1.0e9, 1.0e9)) as Vector2
+	var front_road: RoadData = front_hit.get("road") as RoadData
 	# Walls, with parapets on flat roofs and awnings / hanging signs on shops.
 	var perimeter: float = 0.0
 	# Street-facing edge for houses: bays, garages and paths go where the
@@ -1025,20 +1039,17 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_parapet(a, bb, nrm, height, color)
 		if shop_building and height >= 4.4 and edge_len >= 3.0:
 			_build_shop_edge(a, bb, nrm, edge_len, u0, b, wall_hash)
-		if edge_len >= 5.0:
-			var hit_f: Dictionary = _world.nearest_road(mid, 20.0)
-			if not hit_f.is_empty():
-				var dist_f: float = float(hit_f.get("distance", 999.0))
-				if dist_f < f_dist:
-					f_dist = dist_f
-					f_found = true
-					f_a = a
-					f_b = bb
-					f_nrm = nrm
-					f_u0 = u0
-					f_len = edge_len
-					var road_f: RoadData = hit_f.get("road") as RoadData
-					f_road_half = road_f.width * 0.5 if road_f != null else 3.5
+		if edge_len >= 5.0 and front_road != null:
+			var dist_f: float = mid.distance_to(front_pt)
+			if dist_f < f_dist:
+				f_dist = dist_f
+				f_found = true
+				f_a = a
+				f_b = bb
+				f_nrm = nrm
+				f_u0 = u0
+				f_len = edge_len
+				f_road_half = front_road.width * 0.5
 		perimeter += edge_len
 
 	# Front-of-house details on the street edge, like the real homes: a
@@ -3548,7 +3559,7 @@ func _lamp_bar(a: Vector2, b: Vector2, y: float, half_w: float, half_h: float, c
 
 
 func _glow_tri(a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color, normal: Vector3) -> void:
-	_vertex_counts[glow_st] = int(_vertex_counts.get(glow_st, 0)) + 3
+	_tris_glow += 1
 	glow_st.set_color(ca)
 	glow_st.set_normal(normal)
 	glow_st.set_uv(Vector2.ZERO)
@@ -3925,7 +3936,14 @@ func _tri(
 	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3,
 	ua: Vector2, ub: Vector2, uc: Vector2, color: Color
 ) -> void:
-	_vertex_counts[st] = int(_vertex_counts.get(st, 0)) + 3
+	if st == building_st:
+		_tris_building += 1
+	elif st == road_st:
+		_tris_road += 1
+	elif st == flat_st:
+		_tris_flat += 1
+	elif st == glow_st:
+		_tris_glow += 1
 	st.set_color(color)
 	st.set_normal(normal)
 	st.set_uv(ua)
@@ -3951,14 +3969,14 @@ func _quad(
 func _commit() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var pairs: Array = [
-		[road_st, WorldMaterials.road()],
-		[flat_st, WorldMaterials.flat()],
-		[building_st, WorldMaterials.building()],
-		[glow_st, WorldMaterials.glow()],
+		[road_st, WorldMaterials.road(), _tris_road],
+		[flat_st, WorldMaterials.flat(), _tris_flat],
+		[building_st, WorldMaterials.building(), _tris_building],
+		[glow_st, WorldMaterials.glow(), _tris_glow],
 	]
 	for pair: Variant in pairs:
 		var st: SurfaceTool = pair[0] as SurfaceTool
-		if int(_vertex_counts.get(st, 0)) == 0:
+		if int(pair[2]) == 0:
 			continue
 		st.set_material(pair[1] as Material)
 		st.commit(mesh)

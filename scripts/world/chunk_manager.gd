@@ -344,10 +344,15 @@ func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 		instance.mesh = mesh
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(instance)
-		for surface in range(mesh.get_surface_count()):
-			var arrays: Array = mesh.surface_get_arrays(surface)
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			tri_count += verts.size() / 3
+		# The builder counted its own triangles as it went; reading them
+		# back off the mesh would copy every vertex array on install.
+		if result.has("tris"):
+			tri_count = int(result["tris"])
+		else:
+			for surface in range(mesh.get_surface_count()):
+				var arrays: Array = mesh.surface_get_arrays(surface)
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				tri_count += verts.size() / 3
 	# Count only chunks that are loaded right now (unloaded ones subtract again).
 	built_triangles += tri_count
 	var lamps: int = int(result.get("lamps", 0))
@@ -370,6 +375,10 @@ func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 		"colliders": result["colliders"],
 		"body": null,
 	}
+	if target != null and is_instance_valid(target):
+		var tp_v: Vector2 = Vector2(target.global_position.x, target.global_position.z)
+		if WorldData.chunk_rect(key).get_center().distance_to(tp_v) < collider_radius:
+			_chunks[key]["body"] = _make_body(_chunks[key])
 
 
 func _update_colliders(p: Vector2) -> void:
