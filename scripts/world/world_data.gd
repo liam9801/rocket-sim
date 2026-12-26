@@ -57,6 +57,7 @@ var excluded_buildings: Dictionary = {}
 var _grip_cache: Dictionary = {}
 var _water_cache: Dictionary = {}
 var _kerb_cache: Dictionary = {}
+var _bridges: Array[RoadData] = []
 var _kerb_chunks: Dictionary = {}
 
 
@@ -395,20 +396,16 @@ func chunk_data(key: Vector2i) -> Dictionary:
 
 ## Deck elevation at a point: 0 on the flat city, raised on bridges.
 func ground_height(p: Vector2) -> float:
-	var base: Vector2i = chunk_of(p)
-	for cx in range(base.x - 1, base.x + 2):
-		for cz in range(base.y - 1, base.y + 2):
-			var data: Dictionary = chunk_data(Vector2i(cx, cz))
-			if data.is_empty():
-				continue
-			var indices: Array = data["roads"] as Array
-			for idx: Variant in indices:
-				var road: RoadData = roads[int(idx)]
-				if not road.is_bridge or not road.bounds.grow(2.0).has_point(p):
-					continue
-				var hit: Dictionary = road.closest_point(p)
-				if float(hit["distance"]) <= road.width * 0.5 + 0.2:
-					return ROAD_SURFACE_Y + road.height_at_offset(float(hit["offset"]))
+	if _bridges.is_empty():
+		for road_b: RoadData in roads:
+			if road_b.is_bridge:
+				_bridges.append(road_b)
+	for road in _bridges:
+		if not road.bounds.grow(2.0).has_point(p):
+			continue
+		var hit: Dictionary = road.closest_point(p)
+		if float(hit["distance"]) <= road.width * 0.5 + 0.2:
+			return ROAD_SURFACE_Y + road.height_at_offset(float(hit["offset"]))
 	return 0.0
 
 
@@ -710,27 +707,32 @@ func nearest_road(p: Vector2, max_distance: float = 120.0) -> Dictionary:
 	var best_distance: float = max_distance
 	var base: Vector2i = chunk_of(p)
 	var reach: int = int(ceilf(max_distance / CHUNK_SIZE)) + 1
-	for cx in range(base.x - reach, base.x + reach + 1):
-		for cz in range(base.y - reach, base.y + reach + 1):
-			var data: Dictionary = chunk_data(Vector2i(cx, cz))
-			if data.is_empty():
-				continue
-			for idx: Variant in data["roads"] as Array:
-				var road: RoadData = roads[int(idx)]
-				if not road.is_drivable():
+	# Search in expanding rings so best_distance shrinks early and the
+	# bounds test rejects most roads without a closest_point scan.
+	for ring: int in range(reach + 1):
+		for cx in range(base.x - ring, base.x + ring + 1):
+			for cz in range(base.y - ring, base.y + ring + 1):
+				if ring > 0 and absi(cx - base.x) != ring and absi(cz - base.y) != ring:
 					continue
-				if not road.bounds.grow(best_distance).has_point(p):
+				var data: Dictionary = chunk_data(Vector2i(cx, cz))
+				if data.is_empty():
 					continue
-				var hit: Dictionary = road.closest_point(p)
-				var d: float = float(hit["distance"])
-				if d < best_distance:
-					best_distance = d
-					best = {
-						"road": road,
-						"distance": d,
-						"offset": float(hit["offset"]),
-						"point": hit["point"] as Vector2,
-					}
+				for idx: Variant in data["roads"] as Array:
+					var road: RoadData = roads[int(idx)]
+					if not road.is_drivable():
+						continue
+					if not road.bounds.grow(best_distance).has_point(p):
+						continue
+					var hit: Dictionary = road.closest_point(p)
+					var d: float = float(hit["distance"])
+					if d < best_distance:
+						best_distance = d
+						best = {
+							"road": road,
+							"distance": d,
+							"offset": float(hit["offset"]),
+							"point": hit["point"] as Vector2,
+						}
 	return best
 
 
