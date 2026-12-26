@@ -156,6 +156,8 @@ var solar_count: int = 0
 ## Front fences/hedges and backyard clotheslines from the latest builds.
 var fence_count: int = 0
 var gate_count: int = 0
+var skirt_count: int = 0
+var wear_count: int = 0
 var yard_count: int = 0
 ## Apartment balconies and warehouse docks from the latest builds.
 var balcony_count: int = 0
@@ -556,6 +558,7 @@ func _build_road(road: RoadData, rect: Rect2, chunk_rect: Rect2, road_index: int
 		_build_power_lines(road, chunk_rect, road_index)
 		_build_parked_cars(road, chunk_rect, road_index)
 		_build_speed_humps(road, chunk_rect, road_index)
+		_build_road_wear(road, chunk_rect, road_index)
 
 
 ## Height offset above ROAD_Y for one carriageway: 0 to about 1.6 cm, larger
@@ -1010,6 +1013,14 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			Vector3(a.x, 0.0, a.y), Vector3(bb.x, 0.0, bb.y),
 			Vector3(bb.x, height, bb.y), Vector3(a.x, height, a.y),
 			n3, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, height), Vector2(u0, height), color)
+		# Splash-back grime band grounds the building on its slab.
+		var skirt_h: float = 0.45
+		var skirt_o: Vector3 = n3 * 0.04
+		_quad(building_st,
+			Vector3(a.x, 0.0, a.y) + skirt_o, Vector3(bb.x, 0.0, bb.y) + skirt_o,
+			Vector3(bb.x, skirt_h, bb.y) + skirt_o, Vector3(a.x, skirt_h, a.y) + skirt_o,
+			n3, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, skirt_h), Vector2(u0, skirt_h), color.darkened(0.45))
+		skirt_count += 1
 		if parapet and edge_len >= 1.2:
 			_parapet(a, bb, nrm, height, color)
 		if shop_building and height >= 4.4 and edge_len >= 3.0:
@@ -2789,6 +2800,39 @@ func _near_other_road(pnt: Vector2, own: RoadData, dist: float) -> bool:
 
 ## Speed humps across local streets: alternating yellow and
 ## dark segments every 55 m or so, clear of junction ends.
+## Road wear: tar seams across the lanes, darker patched rectangles
+## and square iron covers -- the small stains that stop asphalt
+## reading as one flat, new surface.
+func _build_road_wear(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
+	if road.is_bridge or road.length < 30.0:
+		return
+	var phase_w: float = _noise01(float(road_index) * 1.37, float(road_index) * 0.83) * 34.0
+	var offs_w: float = phase_w
+	while offs_w < road.length:
+		if offs_w > 10.0 and offs_w < road.length - 10.0:
+			var pt_w: Vector2 = road.point_at_offset(offs_w)
+			if chunk_rect.grow(4.0).has_point(pt_w):
+				var dir_w: Vector2 = road.direction_at_offset(offs_w)
+				var perp_w: Vector2 = Vector2(-dir_w.y, dir_w.x)
+				var y_w: float = road.height_at_offset(offs_w) + ROAD_Y
+				var yaw_w: float = atan2(-perp_w.y, perp_w.x)
+				var h_w: float = _hash01(pt_w + Vector2(31.7, 7.9))
+				if h_w < 0.45:
+					_prop_box(Vector3(pt_w.x, y_w + 0.02, pt_w.y), Vector3(road.width * 0.96, 0.03, 0.45), yaw_w, Color(0.10, 0.10, 0.11))
+					wear_count += 1
+				elif h_w < 0.78:
+					var lat_w: float = (h_w - 0.615) * road.width * 0.55
+					var c_w: Vector2 = pt_w + perp_w * lat_w
+					_prop_box(Vector3(c_w.x, y_w + 0.018, c_w.y), Vector3(road.width * 0.52, 0.025, 3.8), yaw_w, Color(0.165, 0.165, 0.175))
+					wear_count += 1
+				else:
+					var lat2_w: float = ((h_w - 0.78) / 0.22 - 0.5) * road.width * 0.6
+					var c2_w: Vector2 = pt_w + perp_w * lat2_w
+					_prop_box(Vector3(c2_w.x, y_w + 0.022, c2_w.y), Vector3(0.8, 0.03, 0.8), yaw_w + 0.4, Color(0.23, 0.24, 0.25))
+					wear_count += 1
+		offs_w += 34.0
+
+
 func _build_speed_humps(road: RoadData, chunk_rect: Rect2, road_index: int) -> void:
 	if road.road_class != 3 and road.road_class != 4:
 		return
