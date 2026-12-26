@@ -375,25 +375,23 @@ func _install_chunk(key: Vector2i, result: Dictionary) -> void:
 		"colliders": result["colliders"],
 		"body": null,
 	}
+	if target != null and is_instance_valid(target):
+		var tp_v: Vector2 = Vector2(target.global_position.x, target.global_position.z)
+		if WorldData.chunk_rect(key).get_center().distance_to(tp_v) < collider_radius:
+			_chunks[key]["body"] = _make_body(_chunks[key])
 
 
 func _update_colliders(p: Vector2) -> void:
-	# Creating/freeing a body with hundreds of shape nodes costs a frame
-	# spike; spread boundary crossings over ambient ticks, one each way.
-	var made_body: bool = false
-	var freed_body: bool = false
 	for key_v: Variant in _chunks.keys():
 		var key: Vector2i = key_v
 		var entry: Dictionary = _chunks[key]
 		var distance: float = WorldData.chunk_rect(key).get_center().distance_to(p)
 		var body: Variant = entry["body"]
-		if distance < collider_radius and body == null and not made_body:
+		if distance < collider_radius and body == null:
 			entry["body"] = _make_body(entry)
-			made_body = true
-		elif distance > collider_radius + 140.0 and body != null and not freed_body:
+		elif distance > collider_radius + 140.0 and body != null:
 			(body as StaticBody3D).queue_free()
 			entry["body"] = null
-			freed_body = true
 
 
 ## Near chunks cast sun shadows; far chunks skip the shadow pass.
