@@ -971,6 +971,12 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 	var shop_building: bool = b.kind == 3 or b.kind == 4 or (b.kind == 0 and bseed > 0.25)
 	var parapet: bool = not pitched and b.kind != 5 and height >= 3.4 and poly.size() <= 24
 
+	# One road query per building (at its centre, reaching past the
+	# farthest edge) instead of one per wall edge: the front edge is the
+	# edge whose midpoint sits closest to that road's closest point.
+	var front_hit: Dictionary = _world.nearest_road(b.center, 20.0 + (span_u + span_v) * 0.5)
+	var front_pt: Vector2 = front_hit.get("point", Vector2(1.0e9, 1.0e9)) as Vector2
+	var front_road: RoadData = front_hit.get("road") as RoadData
 	# Walls, with parapets on flat roofs and awnings / hanging signs on shops.
 	var perimeter: float = 0.0
 	# Street-facing edge for houses: bays, garages and paths go where the
@@ -1025,20 +1031,17 @@ func _build_building(b: BuildingData, rect: Rect2) -> void:
 			_parapet(a, bb, nrm, height, color)
 		if shop_building and height >= 4.4 and edge_len >= 3.0:
 			_build_shop_edge(a, bb, nrm, edge_len, u0, b, wall_hash)
-		if edge_len >= 5.0:
-			var hit_f: Dictionary = _world.nearest_road(mid, 20.0)
-			if not hit_f.is_empty():
-				var dist_f: float = float(hit_f.get("distance", 999.0))
-				if dist_f < f_dist:
-					f_dist = dist_f
-					f_found = true
-					f_a = a
-					f_b = bb
-					f_nrm = nrm
-					f_u0 = u0
-					f_len = edge_len
-					var road_f: RoadData = hit_f.get("road") as RoadData
-					f_road_half = road_f.width * 0.5 if road_f != null else 3.5
+		if edge_len >= 5.0 and front_road != null:
+			var dist_f: float = mid.distance_to(front_pt)
+			if dist_f < f_dist:
+				f_dist = dist_f
+				f_found = true
+				f_a = a
+				f_b = bb
+				f_nrm = nrm
+				f_u0 = u0
+				f_len = edge_len
+				f_road_half = front_road.width * 0.5
 		perimeter += edge_len
 
 	# Front-of-house details on the street edge, like the real homes: a
